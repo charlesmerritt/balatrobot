@@ -1,0 +1,22 @@
+[project]
+name = "balatro-rl"
+version = "0.1.0"
+description = "Reinforcement-learning Balatro bot driving the BalatroBot JSON-RPC API"
+requires-python = ">=3.13"
+dependencies = [
+    "numpy>=2.1",
+    "torch>=2.5",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/balatro_rl"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

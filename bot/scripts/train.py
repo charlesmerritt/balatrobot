@@ -1,0 +1,488 @@
+"""PPO on the real game with parallel headless instances.
+
+    uv run python scripts/train.py --name ppo1 --init runs/bc/bc1/net.pt --instances 12 --deck RED
+    uv run python scripts/train.py --name ppo1 --resume          # continue from runs/rl/ppo1/ckpt.pt
+    kill -TERM <main pid>                                         # stop: checkpoint + stop instances
+
+Actors: one *process* per game instance (spawned; no torch inside). Each
+plays whole games through `GameRunner` with the expert as candidate
+generator and `NetPolicy` (numpy forward of the latest weights, reloaded at
+every game start) deciding the shop / pack / blind-select phases; the
+planner keeps the play phase. A fraction of games (`--eval-every`) is
+played greedily with the current weights and only used for the learning
+curve (never for training). Every game uses a fresh CSPRNG seed.
+
+Learner (main process, GPU): collects finished training games, recomputes
+V(s) with the current critic, GAE(gamma=1, lambda) per game on the
+network's own decision points (reward: +1 win at the end; optional
+potential-based shaping Phi = c * blinds_passed / 24 with Phi(terminal) = 0,
+which leaves the optimal policy unchanged), PPO clipped objective with the
+behaviour log-probs recorded by the actors, value loss, entropy bonus and a
+KL(pi || pi_BC) penalty to the frozen behaviour-cloning policy. Publishes
+new weights as runs/rl/<name>/policy_v<k>.npz + latest.json.
+
+Outputs (runs/rl/<name>/): train.log, metrics.jsonl (one line per update),
+eval.jsonl (one line per `--eval-window` greedy games, also appended to
+runs/eval_log.jsonl), ckpt.pt (+ ckpt_v<k>.pt every 10 updates), config.json.
+Per-game records: runs/eval/rl_<name>_{train,eval}.jsonl (seed logged only
+there, never in features).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import multiprocessing as mp
+import os
+import queue
+import signal
+import sys
+import time
+import traceback
+from collections import Counter, deque
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    if n == 0:
+        return 0.0, 0.0
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return max(0.0, c - h), min(1.0, c + h)
+
+
+# ---------------------------------------------------------------------------
+# actor
+# ---------------------------------------------------------------------------
+
+
+def actor(k: int, cfg: dict, out_q, stop_ev) -> None:
+    signal.signal(signal.SIGTERM, lambda *_: stop_ev.set())
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    from balatro_rl.client import Client
+    from balatro_rl.expert import Expert
+    from balatro_rl.policy_net import NumpyPolicy
+    from balatro_rl.pool import NativeInstance, set_port_range
+    from balatro_rl.rl_policy import NetPolicy
+    from balatro_rl.runner import Aborted, GameRunner, InfraError
+    from balatro_rl.seeds import random_seed
+
+    run_dir = ROOT / "runs/rl" / cfg["name"]
+    set_port_range(20000 + 125 * k, 20000 + 125 * (k + 1))  # disjoint from evaluate.py (14000-18000)
+    inst = NativeInstance(name=f"rl{cfg['name'][:8]}{k}", quiet_dt=True, idle_sleep=0.03)
+    phases = tuple(cfg["phases"])
+    try:
+        for attempt in range(3):
+            try:
+                inst.start()
+                break
+            except Exception as e:  # noqa: BLE001
+                out_q.put({"type": "log", "msg": f"a{k} start failed: {e}"})
+                time.sleep(3)
+        else:
+            return
+        client = Client(inst.port, timeout=60.0)
+        rs = (os.getpid() * 7919 + int(time.time() * 1000)) % (1 << 30)
+        version, net = -1, None
+        n_games = 0
+        while not stop_ev.is_set():
+            try:
+                latest = json.loads((run_dir / "latest.json").read_text())
+                if latest["version"] != version:
+                    net = NumpyPolicy.load(run_dir / latest["path"])
+                    version = latest["version"]
+            except Exception as e:  # noqa: BLE001 - file being replaced; retry
+                if net is None:
+                    time.sleep(1.0)
+                    continue
+                out_q.put({"type": "log", "msg": f"a{k} weights reload failed: {e}"})
+            n_games += 1
+            is_eval = cfg["eval_every"] > 0 and (n_games + k) % cfg["eval_every"] == 0
+            policy = NetPolicy(net, phases=phases, greedy=is_eval, record=not is_eval, seed=rs, version=version)
+            expert = Expert(seed=rs, plan_budget=cfg["budget"], n_build=cfg["n_build"],
+                            shop_cfg=cfg.get("shop_cfg") or {})
+            rs += 1
+            seed = random_seed()
+            gid = f"rl_{cfg['name']}-a{k}-{n_games:05d}"
+            runner = GameRunner(client, expert, policy, stop=stop_ev.is_set)
+            try:
+                res = runner.play(cfg["deck"], cfg["stake"], gid, seed=seed)
+                out_q.put({"type": "game", "eval": is_eval, "version": version, "rec": res.to_json(),
+                           "steps": policy.steps, "worker": k})
+            except Aborted:
+                break
+            except Exception as e:  # noqa: BLE001 - infra: game not counted
+                msg = str(e)[:300] if isinstance(e, (InfraError, ConnectionError, RuntimeError)) else "crash: " + traceback.format_exc()[-1500:]
+                out_q.put({"type": "infra", "worker": k, "game_id": gid, "msg": msg})
+                ok = False
+                for _ in range(2):
+                    try:
+                        inst.restart()
+                        client = Client(inst.port, timeout=60.0)
+                        ok = True
+                        break
+                    except Exception as e2:  # noqa: BLE001
+                        out_q.put({"type": "log", "msg": f"a{k} restart failed: {e2}"})
+                        time.sleep(5)
+                if not ok:
+                    break
+    finally:
+        inst.stop()
+        out_q.put({"type": "done", "worker": k})
+
+
+# ---------------------------------------------------------------------------
+# learner
+# ---------------------------------------------------------------------------
+
+
+def gae(games: list[dict], values: np.ndarray, lam: float, shaping: float) -> tuple[np.ndarray, np.ndarray]:
+    """Advantages and returns over the concatenated steps of `games`."""
+    adv = np.zeros(len(values), dtype=np.float32)
+    o = 0
+    for g in games:
+        steps = g["steps"]
+        T = len(steps)
+        won = 1.0 if g["rec"]["won"] else 0.0
+        last = 0.0
+        for t in range(T - 1, -1, -1):
+            v = values[o + t]
+            if t == T - 1:
+                r = won - shaping * steps[t]["prog"]  # Phi(terminal) = 0
+                v_next = 0.0
+            else:
+                r = shaping * (steps[t + 1]["prog"] - steps[t]["prog"])
+                v_next = values[o + t + 1]
+            delta = r + v_next - v
+            last = delta + lam * last
+            adv[o + t] = last
+        o += T
+    return adv, adv + values
+
+
+class Learner:
+    def __init__(self, args):
+        import torch
+
+        from balatro_rl.policy_net import build_torch_net, feat_version_of_state, load_state_into
+
+        self.torch = torch
+        self.args = args
+        self.dir = ROOT / "runs/rl" / args.name
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        torch.set_num_threads(2)
+        ck = self.dir / "ckpt.pt"
+        resume = args.resume and ck.exists()
+        src = torch.load(ck if resume else ROOT / args.init, map_location=self.dev)
+        src_sd = src.get("net") or src.get("state_dict")
+        # feature version: the checkpoint's (resume) or --feat-version (0 = the init's)
+        fv = feat_version_of_state(src_sd) if resume or not getattr(args, "feat_version", 0) else args.feat_version
+        self.feat_version = fv
+        self.net = build_torch_net(feat_version=fv).to(self.dev)
+        self.ref = build_torch_net(feat_version=fv).to(self.dev)
+        self.version = 0
+        self.counters = Counter()
+        if resume:
+            st = src
+            self.net.load_state_dict(st["net"])
+            self.ref.load_state_dict(st["ref"])
+            self.version = st["version"]
+            self.counters = Counter(st.get("counters", {}))
+            self.opt = self.make_opt()
+            self.opt.load_state_dict(st["opt"])
+            print(f"resumed v{self.version} from {ck}", flush=True)
+        else:
+            # a BC net.pt ({"state_dict"}) or another run's ckpt.pt ({"net", "ref"}):
+            # the policy starts there, the KL anchor stays the BC policy
+            init = src
+            load_state_into(self.net, init.get("state_dict") or init["net"])
+            if getattr(args, "ref", ""):
+                r = torch.load(ROOT / args.ref, map_location=self.dev)
+                load_state_into(self.ref, r.get("state_dict") or r["net"])
+            else:
+                load_state_into(self.ref, init.get("ref") or init.get("state_dict") or init["net"])
+            self.opt = self.make_opt()
+        for p in self.ref.parameters():
+            p.requires_grad_(False)
+        self.opt.param_groups[0]["lr"] = args.lr
+        self.opt.param_groups[1]["lr"] = args.vlr
+        self.publish()
+
+    def make_opt(self):
+        return self.torch.optim.Adam([{"params": list(self.net.policy_parameters()), "lr": self.args.lr},
+                                      {"params": list(self.net.value_parameters()), "lr": self.args.vlr}])
+
+    def publish(self) -> None:
+        from balatro_rl.policy_net import export_npz
+
+        name = f"policy_v{self.version}.npz"
+        export_npz(self.net, self.dir / name, {"phases": self.args.phases, "version": self.version, "source": "ppo"})
+        tmp = self.dir / "latest.json.tmp"
+        tmp.write_text(json.dumps({"version": self.version, "path": name}))
+        tmp.replace(self.dir / "latest.json")
+        old = self.dir / f"policy_v{self.version - 3}.npz"
+        if self.version - 3 >= 0 and (self.version - 3) % 10 != 0 and old.exists():
+            old.unlink()
+
+    def save(self) -> None:
+        st = {"net": self.net.state_dict(), "ref": self.ref.state_dict(), "opt": self.opt.state_dict(),
+              "version": self.version, "counters": dict(self.counters), "args": vars(self.args)}
+        tmp = self.dir / "ckpt.pt.tmp"
+        self.torch.save(st, tmp)
+        tmp.replace(self.dir / "ckpt.pt")
+        if self.version % 10 == 0:
+            self.torch.save(st, self.dir / f"ckpt_v{self.version}.pt")
+
+    def update(self, games: list[dict]) -> dict:
+        torch = self.torch
+        from balatro_rl.dataset import Ragged
+        from balatro_rl.policy_net import to_torch_batch
+
+        a = self.args
+        R = Ragged()
+        for g in games:
+            for s in g["steps"]:
+                R.add(s["f"], a=s["a"], logp=s["logp"], dev=int(s["a"] != s["expert"]))
+        data = R.freeze()
+        n = len(data)
+        act = data.col("a")
+        old_logp = data.col("logp").astype(np.float32)
+        # values with the current critic
+        vals = np.zeros(n, dtype=np.float32)
+        self.net.eval()
+        with torch.no_grad():
+            for s in range(0, n, 2048):
+                idx = np.arange(s, min(n, s + 2048))
+                _, v = self.net(to_torch_batch(data.batch(idx), self.dev))
+                vals[idx] = v.cpu().numpy()
+        self.net.train()
+        adv, ret = gae(games, vals, a.lam, a.shaping)
+        adv_n = (adv - adv.mean()) / (adv.std() + 1e-8)
+        stats = Counter()
+        nb = 0
+        rng = np.random.default_rng(self.version)
+        for ep in range(a.epochs):
+            perm = rng.permutation(n)
+            for s in range(0, n, a.minibatch):
+                idx = perm[s : s + a.minibatch]
+                if len(idx) < 32:
+                    continue
+                b = to_torch_batch(data.batch(idx), self.dev)
+                logits, v = self.net(b)
+                logp_all = torch.log_softmax(logits, dim=1)
+                at = torch.as_tensor(act[idx], device=self.dev)
+                logp = logp_all.gather(1, at[:, None]).squeeze(1)
+                olp = torch.as_tensor(old_logp[idx], device=self.dev)
+                A = torch.as_tensor(adv_n[idx], device=self.dev)
+                ratio = torch.exp(logp - olp)
+                pg = -torch.min(ratio * A, ratio.clamp(1 - a.clip, 1 + a.clip) * A).mean()
+                vloss = ((v - torch.as_tensor(ret[idx], device=self.dev)) ** 2).mean()
+                m = b["cm"] > 0
+                p_all = logp_all.exp()
+                ent = -(torch.where(m, p_all * logp_all, torch.zeros_like(p_all))).sum(1).mean()
+                with torch.no_grad():
+                    ref_logits, _ = self.ref(b)
+                ref_lp = torch.log_softmax(ref_logits, dim=1)
+                kl_ref = (torch.where(m, p_all * (logp_all - ref_lp), torch.zeros_like(p_all))).sum(1).mean()
+                if self.version < a.value_warmup:
+                    loss = a.vcoef * vloss  # critic warm-up: policy stays the BC policy
+                else:
+                    loss = pg + a.vcoef * vloss - a.ent * ent + a.kl_bc * kl_ref
+                self.opt.zero_grad()
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(self.net.parameters(), a.max_grad)
+                self.opt.step()
+                with torch.no_grad():
+                    stats["pg"] += float(pg)
+                    stats["vloss"] += float(vloss)
+                    stats["ent"] += float(ent)
+                    stats["kl_bc"] += float(kl_ref)
+                    stats["approx_kl"] += float(((ratio - 1) - torch.log(ratio)).mean())
+                    stats["clipfrac"] += float(((ratio - 1).abs() > a.clip).float().mean())
+                nb += 1
+        out = {k: round(v / max(1, nb), 5) for k, v in stats.items()}
+        out.update({"steps": n, "adv_std": round(float(adv.std()), 4), "v_mean": round(float(vals.mean()), 4),
+                    "ret_mean": round(float(ret.mean()), 4), "dev_rate": round(float(data.col("dev").mean()), 4)})
+        self.version += 1
+        self.publish()
+        self.save()
+        return out
+
+
+def summarize_games(recs: list[dict]) -> dict:
+    n = len(recs)
+    w = sum(1 for r in recs if r["won"])
+    lo, hi = wilson(w, n)
+    return {"games": n, "wins": w, "win_rate": round(w / n, 4) if n else 0.0, "ci95": [round(lo, 4), round(hi, 4)],
+            "mean_ante": round(sum(r["ante"] for r in recs) / n, 3) if n else 0.0,
+            "death_ante": dict(sorted(Counter(r["ante"] for r in recs if not r["won"]).items()))}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--name", required=True)
+    ap.add_argument("--init", default="runs/bc/bc1/net.pt")
+    ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--instances", type=int, default=12)
+    ap.add_argument("--deck", default="RED")
+    ap.add_argument("--stake", default="WHITE")
+    ap.add_argument("--phases", default="SHOP,SMODS_BOOSTER_OPENED,BLIND_SELECT")
+    ap.add_argument("--budget", type=float, default=0.8)
+    ap.add_argument("--n-build", type=int, default=16)
+    ap.add_argument("--expert-cfg", default="", help="shop.Valuer switches for the candidate generator: JSON or runs/cfg/<name>")
+    ap.add_argument("--feat-version", type=int, default=0, help="network input version (0 = that of --init)")
+    ap.add_argument("--ref", default="", help="KL anchor (BC net.pt); default: the init's ref / the init itself")
+    ap.add_argument("--games-per-update", type=int, default=48)
+    ap.add_argument("--epochs", type=int, default=3)
+    ap.add_argument("--minibatch", type=int, default=1024)
+    ap.add_argument("--lr", type=float, default=1e-4, help="policy learning rate")
+    ap.add_argument("--vlr", type=float, default=3e-4, help="critic learning rate")
+    ap.add_argument("--clip", type=float, default=0.2)
+    ap.add_argument("--vcoef", type=float, default=0.5)
+    ap.add_argument("--ent", type=float, default=0.002)
+    ap.add_argument("--kl-bc", type=float, default=0.05)
+    ap.add_argument("--lam", type=float, default=0.95)
+    ap.add_argument("--shaping", type=float, default=0.0)
+    ap.add_argument("--max-grad", type=float, default=0.5)
+    ap.add_argument("--value-warmup", type=int, default=3, help="first k updates train only the critic")
+    ap.add_argument("--eval-every", type=int, default=4, help="every k-th game per actor is a greedy eval game (0 = none)")
+    ap.add_argument("--eval-window", type=int, default=60)
+    ap.add_argument("--max-updates", type=int, default=100000)
+    args = ap.parse_args()
+    if args.instances > 16:
+        raise SystemExit("at most 16 instances")
+    run_dir = ROOT / "runs/rl" / args.name
+    if args.resume:
+        saved = json.loads((run_dir / "config.json").read_text())
+        for k in ("deck", "stake", "phases"):
+            setattr(args, k, saved[k] if k != "phases" else ",".join(saved[k]))
+    args.phases = [p for p in args.phases.split(",") if p]
+    spec = (args.expert_cfg or "").strip()
+    if args.resume and not spec:
+        saved_cfg = saved.get("shop_cfg") or {}
+        args.shop_cfg = saved_cfg
+    elif spec.startswith("{"):
+        args.shop_cfg = json.loads(spec)
+    elif spec:
+        args.shop_cfg = json.loads((ROOT / "runs/cfg" / f"{spec}.json").read_text())
+    else:
+        args.shop_cfg = {}
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "config.json").write_text(json.dumps(vars(args), indent=1))
+    learner = Learner(args)
+
+    ctx = mp.get_context("spawn")
+    stop_ev = ctx.Event()
+    out_q = ctx.Queue()
+    signal.signal(signal.SIGTERM, lambda *_: stop_ev.set())
+    signal.signal(signal.SIGINT, lambda *_: stop_ev.set())
+    cfg = {"name": args.name, "deck": args.deck, "stake": args.stake, "phases": args.phases, "budget": args.budget,
+           "n_build": args.n_build, "eval_every": args.eval_every, "shop_cfg": args.shop_cfg}
+    procs = []
+    for k in range(args.instances):
+        p = ctx.Process(target=actor, args=(k, cfg, out_q, stop_ev), daemon=False)
+        p.start()
+        procs.append(p)
+        time.sleep(0.5)
+    print(f"[{args.name}] {args.instances} actors, deck {args.deck}, phases {args.phases}, v{learner.version}", flush=True)
+    train_f = open(ROOT / "runs/eval" / f"rl_{args.name}_train.jsonl", "a")
+    eval_f = open(ROOT / "runs/eval" / f"rl_{args.name}_eval.jsonl", "a")
+    metrics_f = open(run_dir / "metrics.jsonl", "a")
+    buf: list[dict] = []
+    eval_buf: list[dict] = []
+    recent = deque(maxlen=200)
+    done = 0
+    t_start = time.time()
+    t_upd = time.time()
+    n_train_games = learner.counters["train_games"]
+    try:
+        while done < len(procs):
+            try:
+                m = out_q.get(timeout=5)
+            except queue.Empty:
+                if not any(p.is_alive() for p in procs):
+                    break
+                continue
+            if m["type"] == "game":
+                rec = m["rec"]
+                rec["version"] = m["version"]
+                rec["eval"] = m["eval"]
+                if m["eval"]:
+                    eval_f.write(json.dumps(rec) + "\n")
+                    eval_f.flush()
+                    eval_buf.append(rec)
+                    learner.counters["eval_games"] += 1
+                    if len(eval_buf) >= args.eval_window:
+                        vs = [r["version"] for r in eval_buf]
+                        summ = {"name": f"rl_{args.name}_eval_v{min(vs)}-{max(vs)}", "policy": "net-greedy",
+                                "deck": args.deck, "stake": args.stake, **summarize_games(eval_buf),
+                                "versions": [min(vs), max(vs)], "seeds": "random",
+                                "infra_failures_total": learner.counters["infra"],
+                                "hours": round((time.time() - t_start) / 3600, 2), "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                "note": f"PPO greedy eval games during training ({args.name})"}
+                        with open(run_dir / "eval.jsonl", "a") as f:
+                            f.write(json.dumps(summ) + "\n")
+                        with open(ROOT / "runs/eval_log.jsonl", "a") as f:
+                            f.write(json.dumps(summ) + "\n")
+                        print("EVAL " + json.dumps(summ), flush=True)
+                        eval_buf = []
+                else:
+                    train_f.write(json.dumps(rec) + "\n")
+                    train_f.flush()
+                    recent.append(rec)
+                    n_train_games += 1
+                    learner.counters["train_games"] = n_train_games
+                    if m["steps"]:
+                        buf.append({"rec": rec, "steps": m["steps"]})
+            elif m["type"] == "infra":
+                learner.counters["infra"] += 1
+                print(f"  infra {m['game_id']}: {m['msg'][:300]}", flush=True)
+            elif m["type"] == "log":
+                print("  " + m["msg"], flush=True)
+            elif m["type"] == "done":
+                done += 1
+            if len(buf) >= args.games_per_update and not stop_ev.is_set():
+                t0 = time.time()
+                st = learner.update(buf)
+                vers = Counter(g["rec"]["version"] for g in buf)
+                rw = summarize_games([g["rec"] for g in buf])
+                line = {"version": learner.version, "time": time.strftime("%H:%M:%S"),
+                        "hours": round((time.time() - t_start) / 3600, 3), "train_games": n_train_games,
+                        "eval_games": learner.counters["eval_games"], "infra": learner.counters["infra"],
+                        "batch_games": len(buf), "batch_win_rate": rw["win_rate"], "batch_mean_ante": rw["mean_ante"],
+                        "recent200": summarize_games(list(recent)), "stale": dict(vers),
+                        "games_per_hour": round(len(buf) / max(1e-6, (time.time() - t_upd) / 3600), 1),
+                        "update_s": round(time.time() - t0, 1), **st}
+                t_upd = time.time()
+                metrics_f.write(json.dumps(line) + "\n")
+                metrics_f.flush()
+                print("UPDATE " + json.dumps(line), flush=True)
+                buf = []
+                if learner.version >= args.max_updates:
+                    stop_ev.set()
+    finally:
+        stop_ev.set()
+        learner.counters["train_games"] = n_train_games
+        learner.save()
+        for p in procs:
+            p.join(timeout=90)
+            if p.is_alive():
+                p.terminate()
+        train_f.close()
+        eval_f.close()
+        metrics_f.close()
+        print(f"stopped at v{learner.version}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

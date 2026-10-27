@@ -6,8 +6,9 @@ import os
 import random
 import tempfile
 import uuid
+from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
-from typing import Any, AsyncGenerator, Generator
+from typing import Any
 
 import httpx
 import pytest
@@ -149,7 +150,7 @@ def port(worker_id) -> int:
 
 
 @pytest.fixture(scope="session")
-async def balatro_server(port: int, worker_id) -> AsyncGenerator[None, None]:
+async def balatro_server(port: int, worker_id) -> AsyncGenerator[None]:
     """Wait for pre-started Balatro instance to be healthy."""
     timeout = 10.0
     elapsed = 0.0
@@ -165,7 +166,7 @@ async def balatro_server(port: int, worker_id) -> AsyncGenerator[None, None]:
 
 
 @pytest.fixture
-def client(host: str, port: int, balatro_server) -> Generator[httpx.Client, None, None]:
+def client(host: str, port: int, balatro_server) -> Generator[httpx.Client]:
     """Create an HTTP client connected to Balatro game instance.
 
     Args:
