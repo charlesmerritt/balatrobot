@@ -7,7 +7,9 @@
   reach the policy / expert / decision features (only the eval JSONL);
 - training and headline evaluations use fresh random seeds; the fixed dev
   set (`dev_seeds.txt`, generated once with this module) is only for paired
-  A/B comparisons while tuning.
+  A/B comparisons while tuning. Exception: seeds the user queues by hand
+  from the dashboard (`seed_queue.py`, hand-picked hard cases) may join
+  training; eval windows never use them.
 """
 
 from __future__ import annotations

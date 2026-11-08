@@ -28,8 +28,15 @@ ALL_PHASES = ("SHOP", "SMODS_BOOSTER_OPENED", "BLIND_SELECT", "SELECTING_HAND")
 
 
 class NetPolicy:
-    def __init__(self, net: NumpyPolicy, phases=RL_PHASES, greedy: bool = True, record: bool = False,
-                 seed: int | None = None, version: int = 0):
+    def __init__(
+        self,
+        net: NumpyPolicy,
+        phases=RL_PHASES,
+        greedy: bool = True,
+        record: bool = False,
+        seed: int | None = None,
+        version: int = 0,
+    ):
         self.net = net
         self.phases = tuple(phases)
         self.greedy = greedy
@@ -37,6 +44,9 @@ class NetPolicy:
         self.rng = random.Random(seed)
         self.version = version
         self.steps: list[dict] = []
+        self.last_p: float | None = (
+            None  # probability of the network's last choice (None: the expert decided)
+        )
         self.expert = ExpertPolicy()
         self.name = "net" + ("" if greedy else "-sample")
         self.feat_version = feat_version_of((net.meta or {}).get("cfg"))
@@ -52,10 +62,17 @@ class NetPolicy:
 
     def choose(self, decision: Decision) -> int:
         cands = decision.candidates
+        self.last_p = None
         if decision.phase not in self.phases or len(cands) <= 1:
             return self.expert.choose(decision)
         cj = [a.to_json() for a in cands]
-        f = featurize(decision.phase, decision.summary, cj, decision.info, version=self.feat_version)
+        f = featurize(
+            decision.phase,
+            decision.summary,
+            cj,
+            decision.info,
+            version=self.feat_version,
+        )
         logits, v = self.net.forward(f)
         p = softmax(logits)
         if self.greedy:
@@ -76,4 +93,5 @@ class NetPolicy:
                     "expert": int(self.expert.choose(decision)),
                 }
             )
+        self.last_p = float(p[idx])
         return idx

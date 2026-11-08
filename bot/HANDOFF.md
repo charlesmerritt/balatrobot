@@ -26,6 +26,13 @@ Train with many headless instances in parallel. **Don't cheat.**
     `bot/dev_seeds.txt` (1000 CSPRNG seeds, generated once; `--seeds dev`)
     is only for paired A/B comparisons while tuning. **The headline win rate
     must come from a fresh-seed run of ≥ 500 games.**
+  - **Hand-queued seeds (user, 2026-11-08)**: the user may deliberately put
+    chosen seeds into training from the dashboard (`train` mode, n games
+    each: hand-picked hard cases). The rule above is about the pipeline
+    choosing seeds deterministically or by outcome, which skews learning by
+    training on the same seeds again and again; seeds the user inserts by
+    hand are a curriculum decision and are allowed. Eval windows and
+    headline numbers still use fresh random seeds only.
   - the seed is logged per game in `runs/eval/<name>.jsonl` (`seed`) so
     results are reproducible; not in decision logs.
   - Checked in game source: `G.GAME.seeded` (set when `args.seed` is given,
@@ -68,6 +75,79 @@ Train with many headless instances in parallel. **Don't cheat.**
       comparison + PPO launch in progress — see "Phase 3 status"
 - [~] Phase 4: build (shop) diagnosis + valuation fixes, BC/PPO on top,
       evaluation ≥ 500 games — see "Phase 4 status"
+- [x] Training dashboard + control panel (2026-11-06..08) — see "Dashboard
+      status". Reading at ppo2 v50 (2026-11-08): greedy win rate improving,
+      +1.3 points per 1k training games (95% CI +0.2..+2.4).
+
+## Dashboard status (2026-11-08) — learning curve, control panel
+
+- Run: `uv run python scripts/dashboard.py --run ppo2` (page + control
+  panel at http://127.0.0.1:8765/; it serves read-only with `--host
+  0.0.0.0`). `train.py --dashboard PORT` also serves it from a trainer,
+  read-only and off by default. Code: `src/balatro_rl/dashboard/` (stdlib
+  HTTP server + one HTML page; the page loads its fonts from Google Fonts).
+  Trainer outputs feeding it: `events.jsonl` (start / resume / stop with
+  hyperparameters and code version), `status.json` (heartbeat every ~5 s),
+  `ts` on metrics lines, eval windows and per-game records.
+- Learning curve: x-axis = training games consumed across the lineage
+  (ppo1 -> ppo2); the line pools the last K greedy games (Smoothing
+  200/500/1,000) with its Wilson band; single 60-game windows are faint
+  dots (about +-12 points each); dashed = least-squares trend; the verdict
+  ("Improving / No clear trend / Getting worse") comes from the trend's
+  95% CI, plus first-K vs last-K.
+  - 2026-11-07 (v21-v29): flat, +0.1 to +0.5 points per 1k training games
+    (CI about -2..+2.5); the 40-60% swings of single windows were seed
+    noise.
+  - 2026-11-08 (v50, 4,981 ppo2 training games; the machine shut down at
+    04:41 and the trainer stopped cleanly): improving, +1.3 points per 1k
+    (CI +0.2..+2.4); first 500 vs last 500 greedy games 45.4% -> 52.4%
+    (+7.0, CI +0.8..+13.2). Still short of the 60% goal.
+- Numbered (yellow) badges only for real changes: run starts, resumes whose
+  hyperparameters or training code changed (`code` = HEAD + fingerprint of
+  uncommitted src/scripts changes, dashboard/watch code excluded), and
+  procedure changes logged in the control panel (`runs/changelog.jsonl`).
+  Plain restarts and actor-count changes are not numbered.
+- "Why it loses" (last 800 finished games, training + greedy; reading
+  2026-11-08): 89% of losses are to bosses (a loss with no recorded blind
+  is not counted as one); the median loss reaches 74% of the blind's
+  score, 48% of losses reach 75%+; Violet Vessel (ante 8) is the top killer
+  at 56% reached, then Big Blind (86% reached) and The Needle; 72% of
+  losses die holding $20+ (mean $34; interest caps at $25 held, so part of
+  this is deliberate banking). Joker / hand lists are end-of-game
+  correlations.
+- Control panel:
+  - Resume / stop the trainer (one at a time: actor ports collide). Resume
+    runs `train.py --resume` with the run's saved settings passed as flags
+    (`control.resume_args`); `train.py`'s own CLI is unchanged.
+  - Actors: change the count live (`runs/rl/<name>/control.json`, polled
+    every ~5 s; a retired actor finishes its game first).
+  - Seeds: queue n games (1-1,000) on each given seed
+    (`balatro_rl/seed_queue.py`: `runs/rl/<name>/seed_queue.jsonl`
+    requests, `seed_queue_done.json` games played). `train` = extra
+    training games (hand-picked hard cases, `seeded` on their records);
+    `probe` = greedy, logged to `runs/eval/rl_<name>_probe.jsonl`, never
+    trained on or in the curve. Queued games go before the regular schedule
+    (up to two per working actor handed out at a time); the queue survives
+    a stop (the next trainer plays the rest; a game cut short by a stop is
+    replayed); "Clear queue" drops what has not started.
+  - Watch a game (`scripts/watch.py --run <run>`: one greedy game with the
+    run's newest weights in a visible window, separate from training; the
+    "Example game" panel tails `runs/watch/dash_*/plays.jsonl`); clicking a
+    seed in "Last greedy games" or the seed results replays it.
+  - Log a change (numbered badge at the current training position).
+- Reasoning rounds (`dashboard/advisor.py`): sends the setup, learning
+  status, changes and failure digest to OpenRouter (default
+  `anthropic/claude-opus-5.5`, reasoning effort high, ~$0.10-0.30 a round)
+  and shows the diagnosis + proposals; on request or automatically every N
+  finished games while training (off by default). Key:
+  `OPENROUTER_API_KEY` in the dashboard's environment or `bot/.env`.
+  Results + prompts: `runs/rl/<name>/insights.jsonl`. Proposals only.
+- Headless instances open no window (2026-11-07): `NativeInstance` sets
+  `SDL_VIDEODRIVER=offscreen` for headless games (`offscreen=False`
+  reverts). Before, the mod's minimize / 1x1 / off-screen calls were
+  ignored on Wayland (Hyprland), so every headless instance mapped an empty
+  floating 640x400 window. `train.py --watch` shows actor 0's training
+  games in a window instead.
 
 ## Phase 4 status (2026-10-26) — build diagnosis, shop v5, A/B
 
@@ -224,7 +304,8 @@ BLACK (-1 hand) dies early: the planner relies on hands.
   -TERM 2610046` (~2 min). Resume: `cd bot && setsid nohup uv run python
   scripts/train.py --name ppo2 --resume --lr 3e-4 --epochs 6 --kl-bc 0.01
   --games-per-update 96 --ent 0.003 >> runs/rl/ppo2/train.log 2>&1 < /dev/null &`
-  (hyperparameters are taken from the command line, not config.json).
+  (since 2026-11-07 `--resume` reuses config.json's settings unless a flag
+  overrides them; easiest: Resume / Stop in the dashboard's control panel).
   First update (v1, 96 games): approx_kl 0.0029 (ppo1: ~0.001), clipfrac
   3.5%, KL to BC 0.015, batch win rate 56% (54/96). Target approx_kl ~0.01:
   if it stays < 0.005, raise --lr to 5e-4 or --epochs to 8 (resume); if
@@ -317,14 +398,17 @@ BLACK (-1 hand) dies early: the planner relies on hands.
   4th game per actor greedy (eval only), eval window 60 games.
 - Start: `setsid nohup uv run python scripts/train.py --name ppo1 --init
   runs/bc/bc2/net.pt --instances 12 --deck CHECKERED >> runs/rl/ppo1/train.log
-  2>&1 < /dev/null &`. Resume: same with `--resume` (reads ckpt.pt and
-  config.json; deck/phases come from config). Stop: `kill -TERM <main pid>`
+  2>&1 < /dev/null &`. Resume: same with `--resume` (reads ckpt.pt; deck,
+  stake, phases and shop config come from config.json, every other setting
+  from the command line, so pass the saved ones: the dashboard's Resume
+  button does). Stop: `kill -TERM <main pid>`
   (checkpoints, stops actors and their instances within ~1 game; actors
   ignore SIGINT). Never two trainers with the same name.
 - Learning curve: `runs/rl/<name>/metrics.jsonl` (per update: batch and
   recent-200 training-game win rate, entropy, KL to BC, deviation rate from
   the expert, value loss), `runs/rl/<name>/eval.jsonl` and
   `runs/eval_log.jsonl` (greedy windows, Wilson CI).
+- Dashboard and control panel: see "Dashboard status" near the top.
 - Unfreezing the play phase later: `--phases
   SHOP,SMODS_BOOSTER_OPENED,BLIND_SELECT,SELECTING_HAND` (the planner's
   candidates + p_clear features are already in the BC data).

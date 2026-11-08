@@ -1,0 +1,236 @@
+"""Learning-curve and failure statistics for the dashboard (pure functions, stdlib only).
+
+Single 60-game eval windows have a 95% interval of about +-12 points, so the page plots a rolling pool of the
+last K greedy games against training progress (training games consumed), a least-squares trend with its
+interval, and a first-K vs last-K comparison, and says in words whether the data shows learning.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter, defaultdict
+from statistics import mean, median
+
+Z = 1.96
+BOSS_FREE = ("Small Blind", "Big Blind")
+
+
+def is_boss(blind: str | None) -> bool:
+    """A boss blind; a loss with no recorded blind (e.g. an infra timeout before any hand) is not one."""
+    return bool(blind) and blind != "unknown" and blind not in BOSS_FREE
+
+
+def wilson(k: int, n: int, z: float = Z) -> tuple[float, float]:
+    if n == 0:
+        return 0.0, 0.0
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return max(0.0, c - h), min(1.0, c + h)
+
+
+def rolling_curve(games: list[dict], k: int) -> list[dict]:
+    """Pooled win rate of the last `k` games at regular steps along `games` (sorted by training progress `x`).
+
+    Each point sits at the mean `x` of its pool (a trailing mean drawn at its end would lag the policy).
+    Early points pool fewer games, and their wider interval shows it.
+    """
+    n = len(games)
+    if not n:
+        return []
+    first = min(n, k, 120)
+    step = max(10, k // 25)
+    ends = list(range(first, n + 1, step))
+    if ends[-1] != n:
+        ends.append(n)
+    out = []
+    for i in ends:
+        pool = games[max(0, i - k) : i]
+        w = sum(1 for g in pool if g["won"])
+        lo, hi = wilson(w, len(pool))
+        vs = [g["version"] for g in pool if isinstance(g.get("version"), int)]
+        out.append(
+            {
+                "x": round(mean(g["x"] for g in pool), 1),
+                "x_end": pool[-1]["x"],
+                "t": pool[-1].get("ts"),
+                "n": len(pool),
+                "wins": w,
+                "p": w / len(pool),
+                "lo": lo,
+                "hi": hi,
+                "run": pool[-1].get("run"),
+                "v0": min(vs) if vs else None,
+                "v1": max(vs) if vs else None,
+            }
+        )
+    return out
+
+
+def trend(games: list[dict]) -> dict | None:
+    """Least-squares line through the 0/1 outcomes against training progress: slope per 1,000 training games."""
+    pts = [(g["x"], 1.0 if g["won"] else 0.0) for g in games if g.get("x") is not None]
+    n = len(pts)
+    if n < 30:
+        return None
+    mx = sum(x for x, _ in pts) / n
+    my = sum(y for _, y in pts) / n
+    sxx = sum((x - mx) ** 2 for x, _ in pts)
+    if sxx <= 0:
+        return None
+    b = sum((x - mx) * (y - my) for x, y in pts) / sxx
+    a = my - b * mx
+    s2 = sum((y - a - b * x) ** 2 for x, y in pts) / max(1, n - 2)
+    se = math.sqrt(s2 / sxx)
+    return {
+        "n": n,
+        "a": a,
+        "b": b,
+        "per_1k": b * 1000,
+        "lo": (b - Z * se) * 1000,
+        "hi": (b + Z * se) * 1000,
+        "x0": min(x for x, _ in pts),
+        "x1": max(x for x, _ in pts),
+    }
+
+
+def compare(games: list[dict], k: int) -> dict | None:
+    """The first `k` vs the last `k` games (k at most half of them), with a 95% interval on the difference."""
+    k = min(k, len(games) // 2)
+    if k < 30:
+        return None
+    a, b = games[:k], games[-k:]
+    pa = sum(1 for g in a if g["won"]) / k
+    pb = sum(1 for g in b if g["won"]) / k
+    half = Z * math.sqrt(pa * (1 - pa) / k + pb * (1 - pb) / k)
+    return {
+        "k": k,
+        "first": pa,
+        "last": pb,
+        "diff": pb - pa,
+        "lo": pb - pa - half,
+        "hi": pb - pa + half,
+    }
+
+
+def verdict(tr: dict | None, n: int) -> dict:
+    """Plain-language reading of the trend."""
+    if tr is None:
+        return {
+            "key": "early",
+            "text": f"Too few greedy games to read a trend yet ({n}).",
+        }
+    rng = f"{tr['per_1k'] * 100:+.1f} points per 1,000 training games (95% CI {tr['lo'] * 100:+.1f} to {tr['hi'] * 100:+.1f})"
+    if tr["lo"] > 0:
+        return {"key": "up", "text": f"Improving: {rng}."}
+    if tr["hi"] < 0:
+        return {"key": "down", "text": f"Getting worse: {rng}."}
+    return {
+        "key": "flat",
+        "text": f"No clear trend yet: {rng}. Ups and downs inside the band are seed noise.",
+    }
+
+
+def failure_digest(games: list[dict], top: int = 10) -> dict:
+    """Why runs end, from finished-game records (won, ante, death{blind, score, chips, ...}, jokers, money, levels)."""
+    n = len(games)
+    losses = [g for g in games if not g.get("won")]
+    wins = [g for g in games if g.get("won")]
+    out: dict = {"games": n, "wins": len(wins), "losses": len(losses)}
+    if not n:
+        return out
+
+    def frac(
+        g: dict,
+    ) -> float | None:  # share of the blind's score reached (after the last hand)
+        d = g.get("death") or {}
+        s = d.get("score")
+        c = d.get("final_chips") if d.get("final_chips") is not None else d.get("chips")
+        return (
+            min(1.0, c / s)
+            if isinstance(s, (int, float)) and s > 0 and isinstance(c, (int, float))
+            else None
+        )
+
+    by_ante = Counter(
+        str(min(max(int(g.get("ante") or 0), 1), 8))
+        for g in losses
+        if isinstance(g.get("ante"), int)
+    )
+    out["by_ante"] = {str(a): by_ante.get(str(a), 0) for a in range(1, 9)}
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for g in losses:
+        groups[(g.get("death") or {}).get("blind") or "unknown"].append(g)
+    blinds = []
+    for name, gs in sorted(groups.items(), key=lambda kv: -len(kv[1]))[:top]:
+        fr = [f for f in (frac(g) for g in gs) if f is not None]
+        antes = Counter(g.get("ante") for g in gs).most_common(1)
+        blinds.append(
+            {
+                "blind": name,
+                "boss": is_boss(name),
+                "losses": len(gs),
+                "share": len(gs) / len(losses),
+                "median_frac": median(fr) if fr else None,
+                "close": sum(1 for f in fr if f >= 0.75) / len(fr) if fr else None,
+                "typical_ante": antes[0][0] if antes else None,
+                "mean_jokers": mean(len(g.get("jokers") or []) for g in gs),
+            }
+        )
+    out["blinds"] = blinds
+    fr_all = [f for f in (frac(g) for g in losses) if f is not None]
+    if fr_all:
+        out["median_frac"] = median(fr_all)
+        out["close_losses"] = sum(1 for f in fr_all if f >= 0.75) / len(fr_all)
+        out["blowouts"] = sum(1 for f in fr_all if f < 0.4) / len(fr_all)
+    out["boss_deaths"] = (
+        sum(1 for g in losses if is_boss((g.get("death") or {}).get("blind")))
+        / len(losses)
+        if losses
+        else None
+    )
+    out["jokers"] = {
+        "wins": mean(len(g.get("jokers") or []) for g in wins) if wins else None,
+        "losses": mean(len(g.get("jokers") or []) for g in losses) if losses else None,
+    }
+    money = [g["money"] for g in losses if isinstance(g.get("money"), (int, float))]
+    out["money_at_death"] = (
+        {"mean": mean(money), "rich": sum(1 for m in money if m >= 20) / len(money)}
+        if money
+        else None
+    )
+
+    def main_hand(g: dict) -> str:
+        lv = g.get("levels") or {}
+        return max(lv, key=lambda h: lv[h]) if lv else "no leveled hand"
+
+    hands: dict[str, list[bool]] = defaultdict(list)
+    for g in games:
+        hands[main_hand(g)].append(bool(g.get("won")))
+    out["hands"] = sorted(
+        (
+            {"hand": h, "games": len(r), "win_rate": sum(r) / len(r)}
+            for h, r in hands.items()
+        ),
+        key=lambda r: -r["games"],
+    )[:8]
+    base = len(wins) / n
+    jk: dict[str, list[bool]] = defaultdict(list)
+    for g in games:
+        for j in set(g.get("jokers") or []):
+            jk[j].append(bool(g.get("won")))
+    lift = [
+        {
+            "joker": j,
+            "games": len(r),
+            "win_rate": sum(r) / len(r),
+            "lift": sum(r) / len(r) - base,
+        }
+        for j, r in jk.items()
+        if len(r) >= max(12, n // 40)
+    ]
+    lift.sort(key=lambda r: r["lift"])
+    out["jokers_worst"] = lift[:6]
+    out["jokers_best"] = lift[::-1][:6]
+    return out

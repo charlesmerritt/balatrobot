@@ -1,0 +1,459 @@
+"""Training dashboard: run snapshots from train.py outputs, heartbeat states, HTTP API."""
+
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from balatro_rl.dashboard import RunStore, make_server, serve_in_thread
+from balatro_rl.dashboard.data import JsonlTail, fill_clock_times, parent_run, wilson
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+
+def write_jsonl(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def game(
+    i: int, won: bool, ante: int = 6, blind: str = "The Wall", version: int = 0
+) -> dict:
+    return {
+        "game_id": f"g{i}",
+        "won": won,
+        "ante": 9 if won else ante,
+        "version": version,
+        "seconds": 100.0,
+        "death": {"blind": "Cerulean Bell" if won else blind},
+        "seed": "SECRET01",
+    }
+
+
+@pytest.fixture
+def runs(tmp_path: Path) -> Path:
+    """parent (BC init, lr 1e-4) -> child (from parent's checkpoint, lr 3e-4), written like train.py does."""
+    root = tmp_path / "runs"
+    t0 = datetime(2026, 10, 25, 23, 0, 0).timestamp()
+    base = {
+        "deck": "CHECKERED",
+        "stake": "WHITE",
+        "instances": 2,
+        "epochs": 3,
+        "games_per_update": 48,
+        "kl_bc": 0.05,
+        "ent": 0.002,
+        "phases": ["SHOP"],
+    }
+    for name, init, lr, start in (
+        ("parent", "runs/bc/bc2/net.pt", 1e-4, t0),
+        ("child", "runs/rl/parent/ckpt_final.pt", 3e-4, t0 + 7200),
+    ):
+        rd = root / "rl" / name
+        rd.mkdir(parents=True)
+        (rd / "config.json").write_text(
+            json.dumps({"name": name, "init": init, "lr": lr, **base})
+        )
+        write_jsonl(
+            rd / "events.jsonl",
+            [
+                {
+                    "ts": start,
+                    "kind": "start",
+                    "version": 0,
+                    "init": init,
+                    "hparams": {"lr": lr, **base},
+                }
+            ],
+        )
+        write_jsonl(
+            rd / "metrics.jsonl",
+            [
+                {
+                    "version": v,
+                    "ts": start + 600 * v,
+                    "time": "x",
+                    "recent200": {"win_rate": 0.4},
+                    "approx_kl": 0.002,
+                    "kl_bc": 0.01 * v,
+                    "games_per_hour": 200.0,
+                    "train_games": 48 * v,
+                }
+                for v in (1, 2, 3)
+            ],
+        )
+        write_jsonl(
+            rd / "eval.jsonl",
+            [
+                {
+                    "name": f"{name}_w",
+                    "games": 60,
+                    "wins": 27,
+                    "win_rate": 0.45,
+                    "ci95": [0.33, 0.58],
+                    "versions": [0, 2],
+                    "ts": start + 1800,
+                }
+            ],
+        )
+    # child: 10 greedy games -> 4 wins; losses in antes 5, 6, 6, 7, 8, 8
+    losses = [
+        (5, "The Wall"),
+        (6, "The Wall"),
+        (6, "Big Blind"),
+        (7, "The Wall"),
+        (8, "Violet Vessel"),
+        (8, "Big Blind"),
+    ]
+    games = [game(i, False, a, b, version=i) for i, (a, b) in enumerate(losses)]
+    games += [game(10 + i, True, version=6 + i) for i in range(4)]
+    write_jsonl(root / "eval" / "rl_child_eval.jsonl", games)
+    write_jsonl(
+        root / "eval_log.jsonl",
+        [
+            {
+                "name": "small",
+                "policy": "expert",
+                "deck": "CHECKERED",
+                "stake": "WHITE",
+                "games": 100,
+                "wins": 47,
+                "win_rate": 0.47,
+                "expert_cfg": {},
+            },
+            {
+                "name": "big",
+                "policy": "expert",
+                "deck": "CHECKERED",
+                "stake": "WHITE",
+                "games": 395,
+                "wins": 169,
+                "win_rate": 0.4278,
+                "expert_cfg": {},
+            },
+            {
+                "name": "tuned",
+                "policy": "expert",
+                "deck": "CHECKERED",
+                "stake": "WHITE",
+                "games": 999,
+                "wins": 1,
+                "win_rate": 0.001,
+                "expert_cfg": {"xb": 0.2},
+            },
+            {
+                "name": "red",
+                "policy": "expert",
+                "deck": "RED",
+                "stake": "WHITE",
+                "games": 2000,
+                "wins": 1,
+                "win_rate": 0.0005,
+            },
+        ],
+    )
+    return root
+
+
+def test_jsonl_tail_reads_complete_lines_incrementally(tmp_path: Path):
+    p = tmp_path / "x.jsonl"
+    p.write_text('{"a": 1}\n{"a": 2')  # writer mid-append
+    t = JsonlTail(p)
+    assert [r["a"] for r in t.read()] == [1]
+    with open(p, "a") as f:
+        f.write('}\nnot json\n{"a": 3}\n')
+    assert [r["a"] for r in t.read()] == [1, 2, 3]
+    p.write_text('{"a": 9}\n')  # truncated / rewritten -> start over
+    assert [r["a"] for r in t.read()] == [9]
+    p.unlink()
+    assert t.read() == []
+
+
+def test_clock_times_roll_over_midnight():
+    anchor = datetime(2026, 10, 25, 20, 0, 0).timestamp()
+    lines = [
+        {"time": "20:24:08"},
+        {"time": "23:59:00"},
+        {"time": "00:10:00"},
+        {"ts": 5.0e9},
+        {"time": "bad"},
+    ]
+    fill_clock_times(lines, anchor)
+    got = [datetime.fromtimestamp(ln["t"]) if ln["t"] else None for ln in lines]
+    assert got[0] == datetime(2026, 10, 25, 20, 24, 8)
+    assert got[1] == datetime(2026, 10, 25, 23, 59, 0)
+    assert got[2] == datetime(2026, 10, 26, 0, 10, 0)
+    assert lines[3]["t"] == 5.0e9 and lines[4]["t"] is None
+
+
+def test_parent_run():
+    assert parent_run("runs/rl/ppo1/ckpt_final.pt") == "ppo1"
+    assert parent_run("/abs/bot/runs/rl/ppo1/ckpt.pt") == "ppo1"
+    assert parent_run("runs/bc/bc2/net.pt") is None
+    assert parent_run(None) is None
+
+
+def test_snapshot_headline_lineage_and_outcomes(runs: Path):
+    snap = RunStore(runs).snapshot("child", window=500)
+    hl = snap["headline"]
+    assert (hl["games"], hl["wins"], hl["win_rate"]) == (10, 4, 0.4)
+    assert hl["ci95"] == pytest.approx(list(wilson(4, 10)))
+    assert hl["versions"] == [0, 9]
+    assert snap["lineage"] == ["parent", "child"]
+    assert [b["run"] for b in snap["boundaries"]] == ["child"]
+    assert {e["run"] for e in snap["evals"]} == {"parent", "child"}
+    assert [u["run"] for u in snap["updates"]] == ["parent"] * 3 + ["child"] * 3
+    assert snap["ends"] == {
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 0,
+        "5": 1,
+        "6": 2,
+        "7": 1,
+        "8": 2,
+        "won": 4,
+    }
+    assert snap["death_blinds"][0] == ("The Wall", 3)
+    assert snap["baseline"] == {
+        "label": "Expert",
+        "win_rate": 0.4278,
+        "games": 395,
+        "source": "big",
+    }
+    start = snap["events"][-1]
+    assert start["label"] == "child started from parent (ckpt_final.pt)"
+    assert start["changes"] == [["lr", "0.0001", "0.0003"]]
+    assert (
+        snap["recent_games"][-1]["seed"] == "SECRET01"
+    )  # "click a card to watch its seed again"
+    # a smaller window pools only the newest games
+    assert RunStore(runs).snapshot("child", window=4)["headline"]["wins"] == 4
+    assert RunStore(runs).snapshot("child", baseline=0.5)["baseline"]["win_rate"] == 0.5
+    with pytest.raises(KeyError):
+        RunStore(runs).snapshot("../child")
+
+
+def test_status_states(runs: Path):
+    store = RunStore(runs)
+    rd = runs / "rl" / "child"
+    assert store.status("child")["state"] == "unknown"
+    (rd / "train.log").write_text("UPDATE {}\nstopped at v3\n")
+    assert store.status("child")["state"] == "stopped"
+    now = time.time()
+    beat = {"pid": os.getpid(), "updated": now, "state": "running"}
+    (rd / "status.json").write_text(json.dumps(beat))
+    assert store.status("child")["state"] == "running"
+    (rd / "status.json").write_text(json.dumps({**beat, "updated": now - 600}))
+    assert store.status("child")["state"] == "stalled"
+    (rd / "status.json").write_text(
+        json.dumps({**beat, "updated": now - 600, "state": "stopping"})
+    )
+    assert store.status("child")["state"] == "stopping"
+    (rd / "status.json").write_text(json.dumps({**beat, "pid": 2**22 + 12345}))
+    assert store.status("child")["state"] == "lost"
+
+
+def test_train_events_and_heartbeat_feed_the_dashboard(runs: Path):
+    from train import hparams_of, log_event, write_status
+
+    rd = runs / "rl" / "child"
+    log_event(
+        rd,
+        "resume",
+        version=3,
+        init="runs/rl/parent/ckpt_final.pt",
+        hparams=hparams_of(
+            {"name": "child", "resume": True, "dashboard": 8765, "lr": 5e-4}
+        ),
+    )
+    log_event(rd, "stop", version=5)
+    write_status(rd, {"state": "stopped", "pid": os.getpid(), "updated": time.time()})
+    snap = RunStore(runs).snapshot("child")
+    resume, stop = snap["events"][-2:]
+    assert (
+        resume["label"] == "child resumed at v3"
+        and ["lr", "0.0003", "0.0005"] in resume["changes"]
+    )
+    assert stop["kind"] == "stop" and stop["label"] == "child stopped at v5"
+    assert snap["status"]["state"] == "stopped"
+    assert not (rd / "status.json.tmp").exists()
+
+
+def _post(
+    base: str, path: str, body: dict | None = None, headers: dict | None = None
+) -> tuple[int, dict]:
+    req = urllib.request.Request(
+        base + path,
+        data=json.dumps(body or {}).encode(),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "X-Dashboard": "1",
+            **(headers or {}),
+        },
+    )
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_watch_a_game_api(runs: Path):
+    """The "Watch a game" button: start / status / stop of one example game (fake launcher, no Balatro)."""
+    from balatro_rl.dashboard.spectate import Spectator
+
+    launched = []
+
+    def fake_launch(run: str, out: Path, seed: str | None) -> subprocess.Popen:
+        out.mkdir(parents=True)
+        (out / "session.json").write_text(
+            json.dumps({"version": 7, "deck": "CHECKERED", "stake": "WHITE"})
+        )
+        write_jsonl(
+            out / "plays.jsonl",
+            [
+                {
+                    "i": 1,
+                    "ante": 1,
+                    "round": 1,
+                    "phase": "BLIND_SELECT",
+                    "money": 4,
+                    "by": "policy",
+                    "p": 0.9,
+                    "label": "select Small Blind",
+                    "n": 2,
+                    "jokers": [],
+                },
+                {
+                    "i": 2,
+                    "ante": 1,
+                    "round": 1,
+                    "phase": "SELECTING_HAND",
+                    "money": 4,
+                    "by": "expert",
+                    "label": "play Flush",
+                    "n": 30,
+                    "jokers": [],
+                    "blind": "Small Blind",
+                    "score": [0, 300],
+                },
+            ],
+        )
+        launched.append((run, out))
+        return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+
+    (runs / "rl" / "child" / "latest.json").write_text(
+        json.dumps({"version": 7, "path": "policy_v7.npz"})
+    )
+    srv = serve_in_thread(runs, port=0, spectator=Spectator(runs, launch=fake_launch))
+    base = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        assert (
+            json.loads(urllib.request.urlopen(base + "/api/runs").read())["watch"]
+            is True
+        )
+        assert json.loads(urllib.request.urlopen(base + "/api/watch").read()) == {
+            "state": "idle"
+        }
+        # another site's page can neither add the header nor (after DNS rebinding) present a loopback Host
+        assert (
+            _post(base, "/api/watch", {"run": "child"}, {"X-Dashboard": "0"})[0] == 403
+        )
+        assert (
+            _post(base, "/api/watch", {"run": "child"}, {"Host": "evil.example:8765"})[
+                0
+            ]
+            == 403
+        )
+        assert _post(base, "/api/watch", {"run": "../child"})[0] == 404
+        code, err = _post(base, "/api/watch", {"run": "parent"})
+        assert code == 409 and "no published policy" in err["error"]
+        assert launched == []
+
+        code, st = _post(base, "/api/watch", {"run": "child"})
+        assert (
+            code == 200
+            and st["state"] == "playing"
+            and st["version"] == 7
+            and st["decisions"] == 2
+        )
+        assert [p["by"] for p in st["plays"]] == ["policy", "expert"]
+        assert (
+            _post(base, "/api/watch", {"run": "child"})[0] == 409
+        )  # one game at a time
+        code, st = _post(base, "/api/watch/stop")
+        assert code == 200 and st["state"] in ("stopping", "stopped")
+        deadline = time.time() + 5
+        while st["state"] != "stopped" and time.time() < deadline:
+            st = json.loads(urllib.request.urlopen(base + "/api/watch").read())
+        assert st["state"] == "stopped"
+
+        # a finished game lingering on its result screen is replaced by the next one
+        _post(base, "/api/watch", {"run": "child"})
+        out = launched[-1][1]
+        (out / "result.json").write_text(
+            json.dumps(
+                {
+                    "won": False,
+                    "ante": 6,
+                    "reason": "lost",
+                    "seed": "SECRET01",
+                    "death": {"blind": "The Wall"},
+                    "seconds": 400.0,
+                }
+            )
+        )
+        st = json.loads(urllib.request.urlopen(base + "/api/watch").read())
+        assert (
+            st["state"] == "finished"
+            and st["result"]["blind"] == "The Wall"
+            and "SECRET01" not in json.dumps(st)
+        )
+        code, st = _post(base, "/api/watch", {"run": "child"})
+        assert code == 200 and len(launched) == 3 and st["state"] == "playing"
+    finally:
+        srv.spectator.stop()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_watch_is_off_off_loopback(runs: Path):
+    srv = make_server(runs, host="0.0.0.0", port=0)  # bound, never served
+    try:
+        assert srv.spectator is None
+    finally:
+        srv.server_close()
+
+
+def test_http_api(runs: Path):
+    (runs / "rl" / "child" / "metrics.jsonl").write_text(
+        json.dumps({"version": 1, "ts": 1.0e9, "vloss": float("nan")}) + "\n"
+    )
+    srv = serve_in_thread(runs, port=0, default_run="child")
+    base = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        page = urllib.request.urlopen(base + "/").read().decode()
+        assert "<title>Training Dashboard</title>" in page
+        listing = json.loads(urllib.request.urlopen(base + "/api/runs").read())
+        assert {r["name"] for r in listing["runs"]} == {"parent", "child"} and listing[
+            "default"
+        ] == "child"
+        snap = json.loads(
+            urllib.request.urlopen(base + "/api/run?name=child&window=3").read()
+        )
+        assert snap["headline"]["games"] == 3
+        assert snap["updates"][-1]["vloss"] is None  # NaN -> null, still valid JSON
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(base + "/api/run?name=nope")
+        assert e.value.code == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()

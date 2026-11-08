@@ -76,6 +76,11 @@ class NativeInstance:
     # Off by default so older experiments stay comparable; --speed turns on.
     quiet_dt: bool = False
     idle_sleep: float = 0.0
+    # Headless instances never draw, but the mod's minimize / 1x1 / off-screen
+    # calls are ignored on Wayland, so each one still mapped an empty floating
+    # window (and a restarted one popped up on the current workspace). SDL's
+    # offscreen video driver creates no window at all and needs no display.
+    offscreen: bool = True
     port: int = 0
     proc: subprocess.Popen | None = field(default=None, repr=False)
 
@@ -93,11 +98,8 @@ class NativeInstance:
             save_dir.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(self.runtime / "profile", save_dir, dirs_exist_ok=True)
 
-    def start(self, health_timeout: float = 60.0) -> None:
-        if self.alive():
-            raise RuntimeError(f"instance {self.name} already running")
-        self._prepare_dirs()
-        self.port = allocate_port()
+    def env(self) -> dict[str, str]:
+        """Environment of the game process (for `self.port`)."""
         env = os.environ.copy()
         env.update(
             {
@@ -114,6 +116,16 @@ class NativeInstance:
             env["BALATROBOT_QUIET_DT"] = "1"
         if self.idle_sleep > 0:
             env["BALATROBOT_IDLE_SLEEP"] = str(self.idle_sleep)
+        if self.headless and self.offscreen:
+            env["SDL_VIDEODRIVER"] = "offscreen"
+        return env
+
+    def start(self, health_timeout: float = 60.0) -> None:
+        if self.alive():
+            raise RuntimeError(f"instance {self.name} already running")
+        self._prepare_dirs()
+        self.port = allocate_port()
+        env = self.env()
         with open(self.log_path, "w") as log:
             self.proc = subprocess.Popen(
                 [
