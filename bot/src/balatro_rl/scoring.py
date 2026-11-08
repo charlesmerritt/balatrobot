@@ -88,14 +88,79 @@ PLANET_HAND = {
 
 SUIT_WORD = {"Heart": "H", "Diamond": "D", "Club": "C", "Spade": "S"}
 RANK_WORD = {
-    "2": "2", "3": "3", "4": "4", "5": "5", "6": "6", "7": "7", "8": "8",
-    "9": "9", "10": "T", "Jack": "J", "Queen": "Q", "King": "K", "Ace": "A",
+    "2": "2",
+    "3": "3",
+    "4": "4",
+    "5": "5",
+    "6": "6",
+    "7": "7",
+    "8": "8",
+    "9": "9",
+    "10": "T",
+    "Jack": "J",
+    "Queen": "Q",
+    "King": "K",
+    "Ace": "A",
 }
 
 # Jokers that never change the score of the hand being played (economy,
 # hand size, shop, end-of-round...). Listed so they don't raise warnings.
 NO_SCORE_EFFECT = frozenset(
-    ["j_credit_card", "j_marble", "j_8_ball", "j_chaos", "j_delayed_grat", "j_egg", "j_burglar", "j_sixth_sense", "j_faceless", "j_superposition", "j_riff_raff", "j_cloud_9", "j_rocket", "j_luchador", "j_gift", "j_turtle_bean", "j_to_the_moon", "j_hallucination", "j_juggler", "j_drunkard", "j_golden", "j_mail", "j_diet_cola", "j_trading", "j_mr_bones", "j_troubadour", "j_certificate", "j_ring_master", "j_merry_andy", "j_satellite", "j_cartomancer", "j_astronomer", "j_burnt", "j_invisible", "j_chicot", "j_perkeo", "j_seance", "j_vagabond", "j_dna", "j_todo_list", "j_matador", "j_ticket", "j_rough_gem", "j_business", "j_reserved_parking", "j_four_fingers", "j_shortcut", "j_smeared", "j_splash", "j_pareidolia", "j_oops", "j_hiker", "j_midas_mask"]
+    [
+        "j_credit_card",
+        "j_marble",
+        "j_8_ball",
+        "j_chaos",
+        "j_delayed_grat",
+        "j_egg",
+        "j_burglar",
+        "j_sixth_sense",
+        "j_faceless",
+        "j_superposition",
+        "j_riff_raff",
+        "j_cloud_9",
+        "j_rocket",
+        "j_luchador",
+        "j_gift",
+        "j_turtle_bean",
+        "j_to_the_moon",
+        "j_hallucination",
+        "j_juggler",
+        "j_drunkard",
+        "j_golden",
+        "j_mail",
+        "j_diet_cola",
+        "j_trading",
+        "j_mr_bones",
+        "j_troubadour",
+        "j_certificate",
+        "j_ring_master",
+        "j_merry_andy",
+        "j_satellite",
+        "j_cartomancer",
+        "j_astronomer",
+        "j_burnt",
+        "j_invisible",
+        "j_chicot",
+        "j_perkeo",
+        "j_seance",
+        "j_vagabond",
+        "j_dna",
+        "j_todo_list",
+        "j_matador",
+        "j_ticket",
+        "j_rough_gem",
+        "j_business",
+        "j_reserved_parking",
+        "j_four_fingers",
+        "j_shortcut",
+        "j_smeared",
+        "j_splash",
+        "j_pareidolia",
+        "j_oops",
+        "j_hiker",
+        "j_midas_mask",
+    ]
 )
 
 
@@ -110,7 +175,9 @@ _RE_CUR_CHIPS = re.compile(r"Currently\s*\+?\s*" + _NUM + r"\s*Chips?")
 _RE_CUR_PLUS = re.compile(r"Currently\s*\+\s*" + _NUM)
 _RE_CUR_ANY = re.compile(r"Currently\s*[X+$]?\s*" + _NUM)
 _RE_SUIT = re.compile(r"\b(Heart|Diamond|Club|Spade)s?\b")
-_RE_IDOL = re.compile(r"\b(2|3|4|5|6|7|8|9|10|Jack|Queen|King|Ace) of (Heart|Diamond|Club|Spade)s?\b")
+_RE_IDOL = re.compile(
+    r"\b(2|3|4|5|6|7|8|9|10|Jack|Queen|King|Ace) of (Heart|Diamond|Club|Spade)s?\b"
+)
 
 
 def _f(m: re.Match | None) -> float | None:
@@ -216,10 +283,37 @@ def _parse_joker_value(key: str, effect: str) -> dict:
 
 FIRST_NUMBER_JOKERS = {"j_ramen": "x", "j_popcorn": "mult", "j_ice_cream": "chips"}
 X_TEXT_JOKERS = frozenset(
-    ["j_constellation", "j_madness", "j_vampire", "j_hologram", "j_obelisk", "j_lucky_cat", "j_campfire", "j_glass", "j_throwback", "j_hit_the_road", "j_ramen", "j_yorick", "j_stencil", "j_steel_joker", "j_caino"]
+    [
+        "j_constellation",
+        "j_madness",
+        "j_vampire",
+        "j_hologram",
+        "j_obelisk",
+        "j_lucky_cat",
+        "j_campfire",
+        "j_glass",
+        "j_throwback",
+        "j_hit_the_road",
+        "j_ramen",
+        "j_yorick",
+        "j_stencil",
+        "j_steel_joker",
+        "j_caino",
+    ]
 )
 MULT_TEXT_JOKERS = frozenset(
-    ["j_ceremonial", "j_ride_the_bus", "j_trousers", "j_green_joker", "j_red_card", "j_flash", "j_popcorn", "j_swashbuckler", "j_fortune_teller", "j_erosion"]
+    [
+        "j_ceremonial",
+        "j_ride_the_bus",
+        "j_trousers",
+        "j_green_joker",
+        "j_red_card",
+        "j_flash",
+        "j_popcorn",
+        "j_swashbuckler",
+        "j_fortune_teller",
+        "j_erosion",
+    ]
 )
 CHIPS_TEXT_JOKERS = frozenset(
     ["j_runner", "j_square", "j_wee", "j_ice_cream", "j_castle", "j_stone"]
@@ -254,7 +348,9 @@ class CardRT:
 
     @staticmethod
     def of(i: int, c: PlayingCard) -> CardRT:
-        return CardRT(i, c.rank, c.suit, c.enhancement, c.edition, c.seal, c.debuff, c.extra_chips)
+        return CardRT(
+            i, c.rank, c.suit, c.enhancement, c.edition, c.seal, c.debuff, c.extra_chips
+        )
 
     def as_card(self) -> PlayingCard:
         return PlayingCard(
@@ -478,7 +574,11 @@ class _Scorer:
             return False
         if c.enhancement == "WILD":
             return True
-        if self.rules.smeared and c.suit is not None and (c.suit in "HD") == (suit in "HD"):
+        if (
+            self.rules.smeared
+            and c.suit is not None
+            and (c.suit in "HD") == (suit in "HD")
+        ):
             return True
         return c.suit == suit
 
@@ -510,10 +610,17 @@ class _Scorer:
         # --- 2. blind.debuff_hand ---
         boss = inp.boss
         debuffed = False
-        if boss == "The Psychic" and len(played) < 5 or boss == "The Eye" and hl.played_this_round > 0:
+        if (
+            boss == "The Psychic"
+            and len(played) < 5
+            or boss == "The Eye"
+            and hl.played_this_round > 0
+        ):
             debuffed = True
         elif boss == "The Mouth":
-            other = [h for h, v in inp.hands.items() if v.played_this_round > 0 and h != name]
+            other = [
+                h for h, v in inp.hands.items() if v.played_this_round > 0 and h != name
+            ]
             if other:
                 debuffed = True
         elif boss == "The Arm" and hl.level > 1:
@@ -604,7 +711,11 @@ class _Scorer:
                 live = not c.debuff
                 if jr.key == "j_ramen":
                     jr.v["x"] = jr.v.get("x", 2.0) - 0.01
-                elif jr.key == "j_castle" and live and is_suit(c, jr.v.get("suit", "?"), self.rules.smeared):
+                elif (
+                    jr.key == "j_castle"
+                    and live
+                    and is_suit(c, jr.v.get("suit", "?"), self.rules.smeared)
+                ):
                     jr.v["chips"] = jr.v.get("chips", 0) + 3
                 elif jr.key == "j_hit_the_road" and live and card_id(c) == 11:
                     jr.v["x"] = jr.v.get("x", 1.0) + 0.5
@@ -1306,9 +1417,14 @@ def seeing_double_check(hand: list[PlayingCard], suit: str, smeared: bool) -> bo
     return tally[suit] > 0 and any(v > 0 for s, v in tally.items() if s != suit)
 
 
-JOKER_KNOWN = frozenset(MAIN) | frozenset(INDIVIDUAL) | frozenset(REPETITION) | frozenset(
-    BEFORE
-) | NO_SCORE_EFFECT | {"j_blueprint", "j_brainstorm", "j_baseball"}
+JOKER_KNOWN = (
+    frozenset(MAIN)
+    | frozenset(INDIVIDUAL)
+    | frozenset(REPETITION)
+    | frozenset(BEFORE)
+    | NO_SCORE_EFFECT
+    | {"j_blueprint", "j_brainstorm", "j_baseball"}
+)
 
 
 # --------------------------------------------------------------------------
@@ -1317,7 +1433,19 @@ JOKER_KNOWN = frozenset(MAIN) | frozenset(INDIVIDUAL) | frozenset(REPETITION) | 
 
 
 _HOOK_SENSITIVE = frozenset(
-    ["j_baron", "j_shoot_the_moon", "j_raised_fist", "j_blackboard", "j_reserved_parking", "j_ramen", "j_castle", "j_hit_the_road", "j_green_joker", "j_yorick", "j_mime"]
+    [
+        "j_baron",
+        "j_shoot_the_moon",
+        "j_raised_fist",
+        "j_blackboard",
+        "j_reserved_parking",
+        "j_ramen",
+        "j_castle",
+        "j_hit_the_road",
+        "j_green_joker",
+        "j_yorick",
+        "j_mime",
+    ]
 )
 
 
@@ -1369,7 +1497,9 @@ def score_run(run: Run, played_idx: list[int]) -> ScoreResult:
     return score_play(ScoreInput.from_run(run, played_idx))
 
 
-def best_play(run: Run, max_size: int | None = None, key: str = "exp") -> tuple[tuple[int, ...], ScoreResult]:
+def best_play(
+    run: Run, max_size: int | None = None, key: str = "exp"
+) -> tuple[tuple[int, ...], ScoreResult]:
     """Brute-force the best-scoring subset of the hand (by `key`)."""
     from balatro_rl.poker import all_subsets
 

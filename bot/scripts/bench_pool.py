@@ -20,7 +20,9 @@ def dumb_games(port: int, seconds: float, out: list) -> None:
             if s == "BLIND_SELECT":
                 gs = c.call("select")
             elif s == "SELECTING_HAND":
-                gs = c.call("play", {"cards": list(range(min(5, len(gs["hand"]["cards"]))))})
+                gs = c.call(
+                    "play", {"cards": list(range(min(5, len(gs["hand"]["cards"]))))}
+                )
             elif s == "ROUND_EVAL":
                 gs = c.call("cash_out")
             elif s == "SHOP":
@@ -39,7 +41,9 @@ t = time.monotonic()
 starters = [threading.Thread(target=i.start) for i in pool]
 [s.start() for s in starters]
 [s.join() for s in starters]
-print(f"started {n} in {time.monotonic() - t:.1f}s; alive={sum(i.alive() for i in pool)}")
+print(
+    f"started {n} in {time.monotonic() - t:.1f}s; alive={sum(i.alive() for i in pool)}"
+)
 out: list = []
 ths = [threading.Thread(target=dumb_games, args=(i.port, secs, out)) for i in pool]
 t = time.monotonic()
@@ -47,6 +51,8 @@ t = time.monotonic()
 [x.join() for x in ths]
 el = time.monotonic() - t
 acts = sum(a for a, _ in out)
-print(f"n={n} actions={acts} games={sum(g for _, g in out)} -> {acts / el:.1f} actions/s total, {acts / el / n:.2f}/s per instance")
+print(
+    f"n={n} actions={acts} games={sum(g for _, g in out)} -> {acts / el:.1f} actions/s total, {acts / el / n:.2f}/s per instance"
+)
 for i in pool:
     i.stop()

@@ -56,7 +56,10 @@ def strip(gs: dict) -> dict:
     gs.pop("seed", None)
     hands = gs.get("hands")
     if isinstance(hands, dict):
-        gs["hands"] = {k: {kk: vv for kk, vv in v.items() if kk != "example"} for k, v in hands.items()}
+        gs["hands"] = {
+            k: {kk: vv for kk, vv in v.items() if kk != "example"}
+            for k, v in hands.items()
+        }
     return gs
 
 
@@ -105,7 +108,11 @@ class Worker:
         run = parse(gs)
         # Certificate's extra card can arrive even after this refetch: on the
         # first hand of a round wait until the hand exceeds hand size.
-        if run.has_joker("j_certificate") and run.round.hands_played == 0 and run.round.discards_used == 0:
+        if (
+            run.has_joker("j_certificate")
+            and run.round.hands_played == 0
+            and run.round.discards_used == 0
+        ):
             for _ in range(20):
                 if len(run.hand) > run.hand_limit:
                     break
@@ -117,7 +124,11 @@ class Worker:
             k = self.rng.randrange(len(run.consumables))
             n = len(run.hand)
             tgt = sorted(self.rng.sample(range(n), min(n, self.rng.randint(1, 3))))
-            for params in ({"consumable": k, "cards": tgt}, {"consumable": k}, {"consumable": k, "cards": tgt[:1]}):
+            for params in (
+                {"consumable": k, "cards": tgt},
+                {"consumable": k},
+                {"consumable": k, "cards": tgt[:1]},
+            ):
                 try:
                     return c.call("use", params)
                 except BalatroError:
@@ -137,7 +148,11 @@ class Worker:
             and self.rng.random() < 0.85
         ):
             keep = self.keep_set(run, idx, res)
-            others = [i for i in range(len(run.hand)) if i not in keep and not run.hand[i].forced]
+            others = [
+                i
+                for i in range(len(run.hand))
+                if i not in keep and not run.hand[i].forced
+            ]
             others.sort(key=lambda i: run.hand[i].nominal)
             disc = others[:5]
             if disc:
@@ -152,13 +167,21 @@ class Worker:
         """Cheap draw heuristic: chase a flush/straight, else keep sets."""
         hand = run.hand
         known = [i for i, c in enumerate(hand) if c.known and not c.is_stone]
-        if res.hand_name in ("Straight", "Flush", "Full House", "Four of a Kind", "Straight Flush"):
+        if res.hand_name in (
+            "Straight",
+            "Flush",
+            "Full House",
+            "Four of a Kind",
+            "Straight Flush",
+        ):
             return set(idx)
         by_suit: dict[str, list[int]] = {}
         for i in known:
             by_suit.setdefault(hand[i].suit, []).append(i)
         best_suit = max(by_suit.values(), key=len, default=[])
-        if len(best_suit) >= 4 or (len(best_suit) == 3 and run.round.discards_left >= 2):
+        if len(best_suit) >= 4 or (
+            len(best_suit) == 3 and run.round.discards_left >= 2
+        ):
             return set(sorted(best_suit, key=lambda i: -hand[i].nominal)[:5])
         ranks: dict[int, list[int]] = {}
         for i in known:
@@ -178,8 +201,12 @@ class Worker:
         forced = [i for i, cc in enumerate(run.hand) if cc.forced]
         played = sorted(set(idx) | set(forced))[: run.highlighted_limit]
         pre = strip(gs)
-        post = self.client.call("play", {"cards": [i for i in played if i not in forced]})
-        delta = (post.get("round") or {}).get("chips", 0) - (gs.get("round") or {}).get("chips", 0)
+        post = self.client.call(
+            "play", {"cards": [i for i in played if i not in forced]}
+        )
+        delta = (post.get("round") or {}).get("chips", 0) - (gs.get("round") or {}).get(
+            "chips", 0
+        )
         rec = {
             "pre": pre,
             "played": played,
@@ -259,12 +286,18 @@ class Worker:
                         sellable = [
                             i
                             for i, j in enumerate(run.jokers)
-                            if not j.eternal and j.key not in ("j_invisible", "j_diet_cola", "j_luchador")
+                            if not j.eternal
+                            and j.key
+                            not in ("j_invisible", "j_diet_cola", "j_luchador")
                         ]
                         if not sellable:
                             continue
-                        useless = [i for i in sellable if run.jokers[i].key in NO_SCORE_EFFECT]
-                        gs = c.call("sell", {"joker": self.rng.choice(useless or sellable)})
+                        useless = [
+                            i for i in sellable if run.jokers[i].key in NO_SCORE_EFFECT
+                        ]
+                        gs = c.call(
+                            "sell", {"joker": self.rng.choice(useless or sellable)}
+                        )
                     gs = c.call("buy", {"card": it.index})
                 elif kind == "card":
                     gs = c.call("buy", {"card": it.index})
@@ -300,14 +333,28 @@ class Worker:
             order = list(range(len(pack)))
             self.rng.shuffle(order)
             # prefer jokers we have room for
-            order.sort(key=lambda i: 0 if pack[i].set == "JOKER" and len(run.jokers) < run.joker_limit else 1)
+            order.sort(
+                key=lambda i: (
+                    0
+                    if pack[i].set == "JOKER" and len(run.jokers) < run.joker_limit
+                    else 1
+                )
+            )
             n = len(run.hand)
             tried = False
             for k in order[:3]:
                 if pack[k].set == "JOKER" and len(run.jokers) >= run.joker_limit:
                     continue
-                tgt = sorted(self.rng.sample(range(n), min(n, self.rng.randint(1, 2)))) if n else []
-                for params in ({"card": k}, {"card": k, "targets": tgt}, {"card": k, "targets": tgt[:1]}):
+                tgt = (
+                    sorted(self.rng.sample(range(n), min(n, self.rng.randint(1, 2))))
+                    if n
+                    else []
+                )
+                for params in (
+                    {"card": k},
+                    {"card": k, "targets": tgt},
+                    {"card": k, "targets": tgt[:1]},
+                ):
                     try:
                         gs = c.call("pack", params)
                         tried = True
@@ -396,8 +443,16 @@ def main() -> None:
     alive = [i for i in pool if i.alive()]
     print(f"started {len(alive)}/{n} instances", flush=True)
     deadline = time.monotonic() + minutes * 60
-    workers = [Worker(inst, k * 7919 + int(time.time()), OUT / f"plays_{tag}_{k}.jsonl", target) for k, inst in enumerate(alive)]
-    ths = [threading.Thread(target=w.run_games, args=(deadline,), daemon=True) for w in workers]
+    workers = [
+        Worker(
+            inst, k * 7919 + int(time.time()), OUT / f"plays_{tag}_{k}.jsonl", target
+        )
+        for k, inst in enumerate(alive)
+    ]
+    ths = [
+        threading.Thread(target=w.run_games, args=(deadline,), daemon=True)
+        for w in workers
+    ]
     for t in ths:
         t.start()
     try:

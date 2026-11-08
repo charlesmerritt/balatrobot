@@ -136,7 +136,9 @@ class Report:
             f"overall_ok={100 * self.overall_rate:.2f}%",
             "per joker: key det_ok/det rnd_ok/rnd",
         ]
-        for k, (d, dok, r, rok) in sorted(self.per_joker.items(), key=lambda kv: -(kv[1][0] + kv[1][2])):
+        for k, (d, dok, r, rok) in sorted(
+            self.per_joker.items(), key=lambda kv: -(kv[1][0] + kv[1][2])
+        ):
             flag = "" if dok == d and rok == r else "  <--"
             out.append(f"  {k:24s} {dok:4d}/{d:<4d} {rok:4d}/{r:<4d}{flag}")
         out.append("per card modifier: ok/n")

@@ -3,8 +3,8 @@
 import random
 
 from balatro_rl.planner import Planner
-from balatro_rl.sim import Ctx, fast_plays, p_all_ranks, p_at_least
 from balatro_rl.scoring import best_play
+from balatro_rl.sim import Ctx, fast_plays, p_all_ranks, p_at_least
 from helpers import cards, full_deck_specs, hands, joker, make_run
 
 
@@ -34,7 +34,9 @@ def test_fast_plays_cover_best_play():
 
 
 def test_plays_winning_hand_now():
-    run = make_run("AH AD KS 7C 5D 4H 3S 2C", full_deck_specs("AH AD KS 7C 5D 4H 3S 2C"), score=60)
+    run = make_run(
+        "AH AD KS 7C 5D 4H 3S 2C", full_deck_specs("AH AD KS 7C 5D 4H 3S 2C"), score=60
+    )
     out = Planner(budget=0.3, seed=1).plan(run)
     best = max(out, key=lambda p: p.value)
     assert best.kind == "play" and best.certain
@@ -43,7 +45,11 @@ def test_plays_winning_hand_now():
 
 def test_prefers_keeping_gold_cards_when_winning():
     # pair of aces wins; the Gold king should stay in hand ($3 at round end)
-    run = make_run("AH AD KS+GOLD 7C 5D 4H 3S 2C", full_deck_specs("AH AD KS 7C 5D 4H 3S 2C"), score=60)
+    run = make_run(
+        "AH AD KS+GOLD 7C 5D 4H 3S 2C",
+        full_deck_specs("AH AD KS 7C 5D 4H 3S 2C"),
+        score=60,
+    )
     out = Planner(budget=0.3, seed=1).plan(run)
     best = max(out, key=lambda p: p.value)
     assert 2 not in best.idx
@@ -51,8 +57,14 @@ def test_prefers_keeping_gold_cards_when_winning():
 
 def test_chases_flush_draw():
     hand = "AH KH 9H 4H 7C 8D 2S 3D"
-    run = make_run(hand, full_deck_specs(hand), score=900, hands_left=1, discards_left=3,
-                   levels={"Flush": 4})
+    run = make_run(
+        hand,
+        full_deck_specs(hand),
+        score=900,
+        hands_left=1,
+        discards_left=3,
+        levels={"Flush": 4},
+    )
     out = Planner(budget=1.0, seed=2).plan(run)
     best = max(out, key=lambda p: p.value)
     assert best.kind == "discard", [(p.label, p.value) for p in out[:5]]
@@ -69,7 +81,9 @@ def test_psychic_plays_five_cards():
 
 
 def test_masked_cards_never_targeted_by_plays():
-    run = make_run("AH AD KS 7C 5D 4H 3S 2C", full_deck_specs("AH AD KS 7C 5D 4H 3S 2C"), score=60)
+    run = make_run(
+        "AH AD KS 7C 5D 4H 3S 2C", full_deck_specs("AH AD KS 7C 5D 4H 3S 2C"), score=60
+    )
     from dataclasses import replace
 
     from balatro_rl.state import PlayingCard
@@ -90,14 +104,30 @@ def test_held_key_cache_is_exact():
     rng = random.Random(5)
     deck = [c for c in cards(full_deck_specs())]
     deck += cards("KH+STEEL QS+STEEL 7D+STEEL#RED")
-    jk = [joker("j_raised_fist"), joker("j_shoot_the_moon"), joker("j_baron"), joker("j_mime"), joker("j_blackboard")]
+    jk = [
+        joker("j_raised_fist"),
+        joker("j_shoot_the_moon"),
+        joker("j_baron"),
+        joker("j_mime"),
+        joker("j_blackboard"),
+    ]
     ctx = Ctx(jokers=jk, hands=hands(), held_steel_possible=True)
     for _ in range(300):
         hand = rng.sample(deck, 8)
         k = rng.randint(1, 5)
         played, held = hand[:k], hand[k:]
         got = ctx.score(played, held, 2, 1, 40)[0]
-        want = score_play(ScoreInput(played=played, held=held, jokers=jk, hands=hands(), hands_left=2, discards_left=1, deck_size=40)).exp
+        want = score_play(
+            ScoreInput(
+                played=played,
+                held=held,
+                jokers=jk,
+                hands=hands(),
+                hands_left=2,
+                discards_left=1,
+                deck_size=40,
+            )
+        ).exp
         assert got == want
 
 
@@ -106,7 +136,14 @@ def test_blind_plays_under_the_mark_use_face_cards():
     from balatro_rl.state import PlayingCard
 
     hand = "KH KD 7C 5D 4H 3S 2C 9S"
-    run = make_run(hand, full_deck_specs(hand), score=10_000, hands_left=1, discards_left=0, boss="The Mark")
+    run = make_run(
+        hand,
+        full_deck_specs(hand),
+        score=10_000,
+        hands_left=1,
+        discards_left=0,
+        boss="The Mark",
+    )
     run.hand[0] = PlayingCard.unknown(90)
     run.hand[1] = PlayingCard.unknown(91)
     run.unseen_cards.extend(cards("KH KD"))

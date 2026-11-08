@@ -51,7 +51,15 @@ def round_table(decs: list[dict]) -> list[dict]:
                 }
                 rounds.append(cur)
             a = r["c"][r["i"]]
-            cur["actions"].append((s["chips"], s["hands_left"], s["discards_left"], a["label"], a["f"].get("p_clear")))
+            cur["actions"].append(
+                (
+                    s["chips"],
+                    s["hands_left"],
+                    s["discards_left"],
+                    a["label"],
+                    a["f"].get("p_clear"),
+                )
+            )
             cur["chips"] = s["chips"]
     return rounds
 
@@ -66,8 +74,14 @@ def main() -> None:
     games = [json.loads(l) for l in open(ROOT / "runs/eval" / f"{args.name}.jsonl")]
     decs = load_decisions(args.name)
     print(f"{len(games)} games, {sum(g['won'] for g in games)} wins")
-    print("death ante:", dict(sorted(Counter(g["ante"] for g in games if not g["won"]).items())))
-    print("death blind:", Counter(g["death"].get("blind") for g in games if not g["won"]).most_common(15))
+    print(
+        "death ante:",
+        dict(sorted(Counter(g["ante"] for g in games if not g["won"]).items())),
+    )
+    print(
+        "death blind:",
+        Counter(g["death"].get("blind") for g in games if not g["won"]).most_common(15),
+    )
     jk = Counter(k for g in games for k in g["jokers"])
     print("final jokers:", jk.most_common(25))
     lv = Counter()
@@ -81,16 +95,35 @@ def main() -> None:
             a = r["c"][r["i"]]
             kinds[(r["phase"], a["kind"])] += 1
     print("actions:", sorted(kinds.items()))
-    errs = Counter(e.split(":")[0] + ":" + e.split(":")[2] for g in games for e in g["error_log"])
+    errs = Counter(
+        e.split(":")[0] + ":" + e.split(":")[2] for g in games for e in g["error_log"]
+    )
     print("errors:", errs.most_common(10))
-    sel = [g for g in games if g["game_id"] == args.game] if args.game else [g for g in games if not g["won"]][: args.deaths]
+    sel = (
+        [g for g in games if g["game_id"] == args.game]
+        if args.game
+        else [g for g in games if not g["won"]][: args.deaths]
+    )
     for g in sel:
         print("=" * 100)
-        print(g["game_id"], "won" if g["won"] else "lost", "ante", g["ante"], "death", g["death"], "jokers", g["jokers"], "levels", g["levels"])
+        print(
+            g["game_id"],
+            "won" if g["won"] else "lost",
+            "ante",
+            g["ante"],
+            "death",
+            g["death"],
+            "jokers",
+            g["jokers"],
+            "levels",
+            g["levels"],
+        )
         gd = decs.get(g["game_id"], [])
         rt = round_table(gd)
         for rd in rt[-3:] if not args.game else rt:
-            print(f"  ante {rd['ante']} {rd['blind']} need {rd['score']} ${rd['money']} jokers {rd['jokers']}")
+            print(
+                f"  ante {rd['ante']} {rd['blind']} need {rd['score']} ${rd['money']} jokers {rd['jokers']}"
+            )
             for chips, h, d, lab, p in rd["actions"]:
                 print(f"      chips {chips:>7} h{h} d{d}  {lab}  p={p}")
         if args.shops:
@@ -98,8 +131,12 @@ def main() -> None:
                 if r["phase"] in ("SHOP", "SMODS_BOOSTER_OPENED"):
                     a = r["c"][r["i"]]
                     top = sorted(r["c"], key=lambda c: -c["f"].get("value", 0))[:3]
-                    print(f"   [{r['phase'][:4]} a{r['s']['ante']} ${r['s']['money']}] -> {a['label']} ({a['f'].get('value', 0):.3f}) | "
-                          + "; ".join(f"{c['label']}={c['f'].get('value', 0):.3f}" for c in top))
+                    print(
+                        f"   [{r['phase'][:4]} a{r['s']['ante']} ${r['s']['money']}] -> {a['label']} ({a['f'].get('value', 0):.3f}) | "
+                        + "; ".join(
+                            f"{c['label']}={c['f'].get('value', 0):.3f}" for c in top
+                        )
+                    )
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """Planner calibration: predicted P(clear) of chosen play/discard vs outcome.
 
-    uv run scripts/calibration.py NAME
+uv run scripts/calibration.py NAME
 """
 
 import glob
@@ -11,7 +11,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 name = sys.argv[1]
-games = {json.loads(l)["game_id"]: json.loads(l) for l in open(ROOT / "runs/eval" / f"{name}.jsonl")}
+games = {
+    json.loads(l)["game_id"]: json.loads(l)
+    for l in open(ROOT / "runs/eval" / f"{name}.jsonl")
+}
 bins = defaultdict(lambda: [0, 0])
 for f in glob.glob(str(ROOT / "runs/decisions" / name / "*.jsonl")):
     recs = [json.loads(l) for l in open(f)]

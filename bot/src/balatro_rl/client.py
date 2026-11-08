@@ -65,7 +65,9 @@ class Client:
             raise BalatroError(method, params, resp["error"])
         return resp["result"]
 
-    def new_run(self, deck: str, stake: str, attempts: int = 40, seed: str | None = None) -> dict:
+    def new_run(
+        self, deck: str, stake: str, attempts: int = 40, seed: str | None = None
+    ) -> dict:
         """Return to the menu if needed and start a fresh unseeded run.
 
         Right after boot (or after `menu`) the main menu is still being built
@@ -85,7 +87,9 @@ class Client:
                     time.sleep(1.0 + self._rng.uniform(0.0, 2.5))
                 params = {"deck": deck, "stake": stake}
                 if seed is not None:
-                    params["seed"] = seed  # CSPRNG seed (seeds.py), never chosen by outcome
+                    params["seed"] = (
+                        seed  # CSPRNG seed (seeds.py), never chosen by outcome
+                    )
                 return self.call("start", params)
             except BalatroError as e:
                 last = e

@@ -65,11 +65,20 @@ def compare(a_name: str, b_name: str) -> dict:
     md = sum(d) / n if n else 0.0
     sd = math.sqrt(sum((x - md) ** 2 for x in d) / max(1, n - 1)) if n > 1 else 0.0
     return {
-        "a": a_name, "b": b_name, "pairs": n,
-        "a_wins": wa, "a_rate": round(wa / n, 4) if n else 0, "a_ci": [round(x, 4) for x in wilson(wa, n)],
-        "b_wins": wb, "b_rate": round(wb / n, 4) if n else 0, "b_ci": [round(x, 4) for x in wilson(wb, n)],
-        "only_a": only_a, "only_b": only_b, "sign_p": round(sign_test(only_a, only_b), 4),
-        "blinds_diff": round(md, 3), "blinds_se": round(sd / math.sqrt(n), 3) if n else 0.0,
+        "a": a_name,
+        "b": b_name,
+        "pairs": n,
+        "a_wins": wa,
+        "a_rate": round(wa / n, 4) if n else 0,
+        "a_ci": [round(x, 4) for x in wilson(wa, n)],
+        "b_wins": wb,
+        "b_rate": round(wb / n, 4) if n else 0,
+        "b_ci": [round(x, 4) for x in wilson(wb, n)],
+        "only_a": only_a,
+        "only_b": only_b,
+        "sign_p": round(sign_test(only_a, only_b), 4),
+        "blinds_diff": round(md, 3),
+        "blinds_se": round(sd / math.sqrt(n), 3) if n else 0.0,
         "a_mean_ante": round(sum(A[s]["ante"] for s in seeds) / n, 3) if n else 0,
         "b_mean_ante": round(sum(B[s]["ante"] for s in seeds) / n, 3) if n else 0,
     }

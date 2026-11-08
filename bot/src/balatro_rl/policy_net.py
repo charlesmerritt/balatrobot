@@ -35,12 +35,18 @@ VHID = 64
 
 def _torch():
     import torch
-    import torch.nn as nn
+    from torch import nn
 
     return torch, nn
 
 
-def build_torch_net(emb: int = EMB, hid: int = HID, vemb: int = VEMB, vhid: int = VHID, feat_version: int = 1):
+def build_torch_net(
+    emb: int = EMB,
+    hid: int = HID,
+    vemb: int = VEMB,
+    vhid: int = VHID,
+    feat_version: int = 1,
+):
     torch, nn = _torch()
     G_DIM, CX_DIM = G_DIM_V[feat_version], CX_DIM_V[feat_version]
 
@@ -53,8 +59,17 @@ def build_torch_net(emb: int = EMB, hid: int = HID, vemb: int = VEMB, vhid: int 
     class PolicyNet(nn.Module):
         def __init__(self):
             super().__init__()
-            self.cfg = {"emb": emb, "hid": hid, "vemb": vemb, "vhid": vhid, "g_dim": G_DIM, "jx_dim": JX_DIM,
-                        "cx_dim": CX_DIM, "n_tokens": N_TOKENS, "feat_version": feat_version}
+            self.cfg = {
+                "emb": emb,
+                "hid": hid,
+                "vemb": vemb,
+                "vhid": vhid,
+                "g_dim": G_DIM,
+                "jx_dim": JX_DIM,
+                "cx_dim": CX_DIM,
+                "n_tokens": N_TOKENS,
+                "feat_version": feat_version,
+            }
             self.emb = nn.Embedding(N_TOKENS, emb)
             self.joker = mlp(emb + JX_DIM, hid, hid)
             self.state = mlp(G_DIM + 4 * emb + 2 * hid + emb, hid, hid)
@@ -72,7 +87,9 @@ def build_torch_net(emb: int = EMB, hid: int = HID, vemb: int = VEMB, vhid: int 
             jm = b["jm"].unsqueeze(-1)
             jsum = (jt * jm).sum(1)
             jmean = jsum / jm.sum(1).clamp(min=1.0)
-            jmax = (jt * jm).max(1).values  # ReLU outputs >= 0, so masked zeros are safe
+            jmax = (
+                (jt * jm).max(1).values
+            )  # ReLU outputs >= 0, so masked zeros are safe
             se = (emb(b["sid"]) * b["sm"].unsqueeze(-1)).sum(1)
             return state(torch.cat([b["g"], ge, jmean, jmax, se], dim=-1))
 
@@ -80,7 +97,9 @@ def build_torch_net(emb: int = EMB, hid: int = HID, vemb: int = VEMB, vhid: int 
             return self._encode(b, self.emb, self.joker, self.state)
 
         def value(self, b):
-            return self.vhead(self._encode(b, self.v_emb, self.v_joker, self.v_state)).squeeze(-1)
+            return self.vhead(
+                self._encode(b, self.v_emb, self.v_joker, self.v_state)
+            ).squeeze(-1)
 
         def value_parameters(self):
             for m in (self.v_emb, self.v_joker, self.v_state, self.vhead):
@@ -131,7 +150,10 @@ def load_state_into(net, sd: dict) -> list[str]:
     cfg = net.cfg
     old_g = old_cx = None
     for v in G_DIM_V:
-        if sd["state.0.weight"].shape[1] == G_DIM_V[v] + 4 * cfg["emb"] + 2 * cfg["hid"] + cfg["emb"]:
+        if (
+            sd["state.0.weight"].shape[1]
+            == G_DIM_V[v] + 4 * cfg["emb"] + 2 * cfg["hid"] + cfg["emb"]
+        ):
             old_g = G_DIM_V[v]
         if sd["cand.0.weight"].shape[1] == CX_DIM_V[v] + 2 * cfg["emb"]:
             old_cx = CX_DIM_V[v]
@@ -194,7 +216,9 @@ class NumpyPolicy:
     def load(path: str | Path) -> NumpyPolicy:
         z = np.load(path)
         W = {k: z[k].astype(np.float64) for k in z.files if k != "__meta__"}
-        meta = json.loads(bytes(z["__meta__"]).decode()) if "__meta__" in z.files else {}
+        meta = (
+            json.loads(bytes(z["__meta__"]).decode()) if "__meta__" in z.files else {}
+        )
         return NumpyPolicy(W, meta)
 
     def _encode(self, f: dict, emb: str, joker: str, state: str) -> np.ndarray:
@@ -208,7 +232,9 @@ class NumpyPolicy:
             H = W[joker + ".2.bias"].shape[0]
             jmean = jmax = np.zeros(H)
         se = E[f["sid"]].sum(0) if len(f["sid"]) else np.zeros(E.shape[1])
-        return _mlp_np(W, state, np.concatenate([f["g"], ge, jmean, jmax, se])[None, :])[0]
+        return _mlp_np(
+            W, state, np.concatenate([f["g"], ge, jmean, jmax, se])[None, :]
+        )[0]
 
     def forward(self, f: dict) -> tuple[np.ndarray, float]:
         """Logits over this decision's candidates and V(s) for one featurize() dict."""
@@ -220,7 +246,9 @@ class NumpyPolicy:
         ce = E[f["cid"]].reshape(K, -1)
         h = _mlp_np(W, "cand", np.concatenate([f["cx"], ce], axis=-1))
         sk = np.broadcast_to(s, h.shape)
-        logits = _mlp_np(W, "head", np.concatenate([sk, h, sk * h], axis=-1), out_act=False)[:, 0]
+        logits = _mlp_np(
+            W, "head", np.concatenate([sk, h, sk * h], axis=-1), out_act=False
+        )[:, 0]
         v = float(_mlp_np(W, "vhead", sv[None, :], out_act=False)[0, 0])
         return logits, v
 

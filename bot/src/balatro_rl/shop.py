@@ -45,15 +45,69 @@ LAMBDA = 0.5
 #   late_money  money / interest worth scaled by the shops still to come
 #   showdown    the ante-8 boss target is a mixture (Violet Vessel x6: 1/5)
 X_JOKERS = frozenset(
-    "j_duo j_trio j_family j_order j_tribe j_constellation j_madness j_vampire j_hologram j_obelisk j_lucky_cat "
-    "j_campfire j_glass j_throwback j_hit_the_road j_ramen j_yorick j_stencil j_steel_joker j_caino j_cavendish "
-    "j_card_sharp j_loyalty_card j_flower_pot j_seeing_double j_blackboard j_acrobat j_drivers_license j_baseball "
-    "j_ancient j_idol j_photograph j_triboulet j_bloodstone j_baron".split()
+    [
+        "j_duo",
+        "j_trio",
+        "j_family",
+        "j_order",
+        "j_tribe",
+        "j_constellation",
+        "j_madness",
+        "j_vampire",
+        "j_hologram",
+        "j_obelisk",
+        "j_lucky_cat",
+        "j_campfire",
+        "j_glass",
+        "j_throwback",
+        "j_hit_the_road",
+        "j_ramen",
+        "j_yorick",
+        "j_stencil",
+        "j_steel_joker",
+        "j_caino",
+        "j_cavendish",
+        "j_card_sharp",
+        "j_loyalty_card",
+        "j_flower_pot",
+        "j_seeing_double",
+        "j_blackboard",
+        "j_acrobat",
+        "j_drivers_license",
+        "j_baseball",
+        "j_ancient",
+        "j_idol",
+        "j_photograph",
+        "j_triboulet",
+        "j_bloodstone",
+        "j_baron",
+    ]
 )
 SCALING = frozenset(
-    "j_green_joker j_ride_the_bus j_runner j_square j_wee j_constellation j_hologram j_vampire j_obelisk "
-    "j_lucky_cat j_campfire j_yorick j_flash j_red_card j_fortune_teller j_trousers j_madness j_castle j_hiker "
-    "j_glass j_throwback j_caino".split()
+    [
+        "j_green_joker",
+        "j_ride_the_bus",
+        "j_runner",
+        "j_square",
+        "j_wee",
+        "j_constellation",
+        "j_hologram",
+        "j_vampire",
+        "j_obelisk",
+        "j_lucky_cat",
+        "j_campfire",
+        "j_yorick",
+        "j_flash",
+        "j_red_card",
+        "j_fortune_teller",
+        "j_trousers",
+        "j_madness",
+        "j_castle",
+        "j_hiker",
+        "j_glass",
+        "j_throwback",
+        "j_caino",
+    ]
 )
 
 DECK_HANDS = {"BLUE": 1, "BLACK": -1}
@@ -125,22 +179,46 @@ STRUCT = {
 
 
 # bosses whose rules the build simulation can apply (cfg boss_aware)
-BOSS_DEBUFF_SUIT = {"The Goad": "S", "The Head": "H", "The Club": "C", "The Window": "D"}
-SIM_BOSSES = frozenset(list(BOSS_DEBUFF_SUIT) + ["The Plant", "The Water", "The Manacle", "The Psychic", "The Eye",
-                                                 "The Mouth", "The Flint", "The Arm", "The Serpent", "The Hook"])
+BOSS_DEBUFF_SUIT = {
+    "The Goad": "S",
+    "The Head": "H",
+    "The Club": "C",
+    "The Window": "D",
+}
+SIM_BOSSES = frozenset(
+    list(BOSS_DEBUFF_SUIT)
+    + [
+        "The Plant",
+        "The Water",
+        "The Manacle",
+        "The Psychic",
+        "The Eye",
+        "The Mouth",
+        "The Flint",
+        "The Arm",
+        "The Serpent",
+        "The Hook",
+    ]
+)
 _FACES = frozenset("JQK")
 
 
 def _xj(v: float) -> Joker:
-    return Joker(id=-1, key="j_hologram", label="proj", effect=f"(Currently X{v:.2f} Mult)")
+    return Joker(
+        id=-1, key="j_hologram", label="proj", effect=f"(Currently X{v:.2f} Mult)"
+    )
 
 
 def _mj(v: float) -> Joker:
-    return Joker(id=-1, key="j_ceremonial", label="proj", effect=f"(Currently +{int(v)} Mult)")
+    return Joker(
+        id=-1, key="j_ceremonial", label="proj", effect=f"(Currently +{int(v)} Mult)"
+    )
 
 
 def _cj(v: float) -> Joker:
-    return Joker(id=-1, key="j_stone", label="proj", effect=f"(Currently +{int(v)} Chips)")
+    return Joker(
+        id=-1, key="j_stone", label="proj", effect=f"(Currently +{int(v)} Chips)"
+    )
 
 
 def _cur(j: Joker, kind: str, default: float) -> float:
@@ -196,11 +274,7 @@ def project(j: Joker, ante: int, deck: list[PlayingCard] | None = None) -> Joker
         proj = _xj(1.5)
     elif k == "j_madness":
         proj = _xj(_cur(j, "x", 1.0) + 0.5)
-    elif k == "j_throwback":
-        proj = _xj(max(1.0, _cur(j, "x", 1.0)))
-    elif k == "j_glass":
-        proj = _xj(max(1.0, _cur(j, "x", 1.0)))
-    elif k == "j_caino":
+    elif k == "j_throwback" or k == "j_glass" or k == "j_caino":
         proj = _xj(max(1.0, _cur(j, "x", 1.0)))
     elif k == "j_popcorn":
         proj = _mj(max(0.0, _cur(j, "mult", 20) - 8))
@@ -362,8 +436,16 @@ class BuildEval:
                 need=1e18,
                 hand_size=hs,
             )
-            _, _, tot = rollout(ctx, rs, rng, ms, total_mode=True, log=log,
-                                serpent=b.boss == "The Serpent", hook=b.boss == "The Hook")
+            _, _, tot = rollout(
+                ctx,
+                rs,
+                rng,
+                ms,
+                total_mode=True,
+                log=log,
+                serpent=b.boss == "The Serpent",
+                hook=b.boss == "The Hook",
+            )
             totals.append(tot)
             best.append(max((e[1] for e in log), default=0.0))
             for e in log:
@@ -409,7 +491,9 @@ class BuildEval:
         self.cache[key] = st
         return st
 
-    def _boss_piles(self, piles: list[list[PlayingCard]], boss: str) -> list[list[PlayingCard]]:
+    def _boss_piles(
+        self, piles: list[list[PlayingCard]], boss: str
+    ) -> list[list[PlayingCard]]:
         """The same draw orders with the boss's card debuffs applied (CRN)."""
         suit = BOSS_DEBUFF_SUIT.get(boss)
         if suit is None and boss != "The Plant":
@@ -417,6 +501,7 @@ class BuildEval:
         key = ("boss_piles", id(piles), boss)
         out = self.cache.get(key)
         if out is None:
+
             def hit(c: PlayingCard) -> bool:
                 if not c.known or c.is_stone:
                     return False
@@ -522,7 +607,9 @@ def money_value(m: float, run: Run, late: bool = False) -> float:
     return lin + ci * min(max(0, int(m) // 5), cap)
 
 
-def build_value(st: Stats, targets, st_boss: Stats | None = None, boss_idx: frozenset = frozenset()) -> float:
+def build_value(
+    st: Stats, targets, st_boss: Stats | None = None, boss_idx: frozenset = frozenset()
+) -> float:
     # a negative width marks a single-hand target (The Needle); targets in
     # boss_idx (this ante's boss) are scored on st_boss when given
     v = LAMBDA * st.mlog
@@ -533,10 +620,36 @@ def build_value(st: Stats, targets, st_boss: Stats | None = None, boss_idx: froz
 
 
 _X_ORDER = frozenset(
-    ["j_duo", "j_trio", "j_family", "j_order", "j_tribe", "j_constellation", "j_madness", "j_vampire",
-     "j_hologram", "j_obelisk", "j_lucky_cat", "j_campfire", "j_glass", "j_throwback", "j_hit_the_road",
-     "j_ramen", "j_yorick", "j_stencil", "j_steel_joker", "j_caino", "j_cavendish", "j_card_sharp",
-     "j_loyalty_card", "j_flower_pot", "j_seeing_double", "j_blackboard", "j_acrobat", "j_drivers_license"]
+    [
+        "j_duo",
+        "j_trio",
+        "j_family",
+        "j_order",
+        "j_tribe",
+        "j_constellation",
+        "j_madness",
+        "j_vampire",
+        "j_hologram",
+        "j_obelisk",
+        "j_lucky_cat",
+        "j_campfire",
+        "j_glass",
+        "j_throwback",
+        "j_hit_the_road",
+        "j_ramen",
+        "j_yorick",
+        "j_stencil",
+        "j_steel_joker",
+        "j_caino",
+        "j_cavendish",
+        "j_card_sharp",
+        "j_loyalty_card",
+        "j_flower_pot",
+        "j_seeing_double",
+        "j_blackboard",
+        "j_acrobat",
+        "j_drivers_license",
+    ]
 )
 
 
@@ -606,15 +719,26 @@ class Valuer:
         self.sim_boss: str | None = None
         self.boss_idx: frozenset = frozenset()
         bb = run.blinds.get("boss")
-        if (self.cfg.get("boss_aware") and bb is not None and bb.status in ("SELECT", "UPCOMING", "CURRENT")
-                and bb.name in SIM_BOSSES and not run.has_joker("j_chicot")):
+        if (
+            self.cfg.get("boss_aware")
+            and bb is not None
+            and bb.status in ("SELECT", "UPCOMING", "CURRENT")
+            and bb.name in SIM_BOSSES
+            and not run.has_joker("j_chicot")
+        ):
             self.sim_boss = bb.name
-            self.boss_idx = frozenset(i for i, (q, _, _) in enumerate(self.targets) if q == float(bb.score))
+            self.boss_idx = frozenset(
+                i for i, (q, _, _) in enumerate(self.targets) if q == float(bb.score)
+            )
         hs, h, d = round_struct(run)
         mods = struct_mods([j.key for j in run.jokers if not j.debuff])
         self.base_hs = hs - mods[0]
         self.base_h = h - mods[1]
-        self.base_d = d - mods[2] if not mods[3] else 3 + DECK_DISCARDS.get(run.deck_name or "", 0)
+        self.base_d = (
+            d - mods[2]
+            if not mods[3]
+            else 3 + DECK_DISCARDS.get(run.deck_name or "", 0)
+        )
         self.base_d = max(0, self.base_d)
         self.deck = ev.deck
         self._base: float | None = None
@@ -663,7 +787,9 @@ class Valuer:
     def value(self, b: Build) -> float:
         st = self.ev.stats(b)
         if self.sim_boss and self.boss_idx:
-            return build_value(st, self.targets, self.ev.stats(self.boss_build(b)), self.boss_idx)
+            return build_value(
+                st, self.targets, self.ev.stats(self.boss_build(b)), self.boss_idx
+            )
         return build_value(st, self.targets)
 
     @property
@@ -698,7 +824,11 @@ class Valuer:
     def main_hands(self) -> set[str]:
         out = {self.main_type()}
         if self.cfg.get("flush_main"):
-            cnt = Counter(c.suit for c in self.deck if c.known and not c.is_stone and not c.is_wild)
+            cnt = Counter(
+                c.suit
+                for c in self.deck
+                if c.known and not c.is_stone and not c.is_wild
+            )
             n = sum(cnt.values())
             if n and max(cnt.values()) / n >= 0.4:
                 out.add("Flush")
@@ -710,11 +840,15 @@ class Valuer:
             return 0.0
         rounds_left = max(1, (8 - self.run.ante) * 3 + 2)
         c = 0.008 if self.run.ante >= 3 else 0.011  # early money buys growth
-        rich = max(0.25, 1 - max(0, self.run.money - 30) / 60)  # money is plenty already
+        rich = max(
+            0.25, 1 - max(0, self.run.money - 30) / 60
+        )  # money is plenty already
         return per * min(rounds_left, 10) * c * 0.5 * rich
 
     # ---- jokers ------------------------------------------------------------------
-    def joker_options(self, j: Joker, price: int, max_swaps: int = 2) -> list[tuple[float, int | None, dict]]:
+    def joker_options(
+        self, j: Joker, price: int, max_swaps: int = 2
+    ) -> list[tuple[float, int | None, dict]]:
         """[(value, sell_index or None, features)] for acquiring joker j."""
         run = self.run
         base = self.base
@@ -725,13 +859,27 @@ class Valuer:
         # Negative one; Negative only adds a slot once owned
         free = len(run.jokers) < run.joker_limit
         if free:
-            v = self.value(self.build(jokers=run.jokers + [j], joker_limit=run.joker_limit + negative))
+            v = self.value(
+                self.build(
+                    jokers=run.jokers + [j], joker_limit=run.joker_limit + negative
+                )
+            )
             dv = v - base + util
-            out.append((dv + self.dmoney(-price), None, {"dv": round(dv, 4), "util": round(util, 4)}))
+            out.append(
+                (
+                    dv + self.dmoney(-price),
+                    None,
+                    {"dv": round(dv, 4), "util": round(util, 4)},
+                )
+            )
         else:
             # only consider replacing the weakest owned jokers (cost control)
             contrib = self.joker_contrib()
-            sellable = [k for k, o in enumerate(run.jokers) if not o.eternal and o.key != "j_invisible"]
+            sellable = [
+                k
+                for k, o in enumerate(run.jokers)
+                if not o.eternal and o.key != "j_invisible"
+            ]
             sellable.sort(key=lambda k: contrib[k])
             for k in sellable[: max_swaps + (1 if len(run.jokers) >= 6 else 0)]:
                 old = run.jokers[k]
@@ -751,7 +899,11 @@ class Valuer:
     def joker_contrib(self) -> list[float]:
         """Value lost by removing each owned joker (for selling decisions)."""
         run = self.run
-        sig = ("contrib", tuple((j.key, j.effect, j.edition) for j in run.jokers), run.money // 10)
+        sig = (
+            "contrib",
+            tuple((j.key, j.effect, j.edition) for j in run.jokers),
+            run.money // 10,
+        )
         c = self.ev.cache.get(sig)
         if c is not None:
             return c
@@ -760,7 +912,13 @@ class Valuer:
         for k, old in enumerate(run.jokers):
             jk = run.jokers[:k] + run.jokers[k + 1 :]
             v = self.value(self.build(jokers=jk))
-            out.append(base - v + UTILITY.get(old.key, 0.0) + self.econ(old.key) + self.jbonus(old))
+            out.append(
+                base
+                - v
+                + UTILITY.get(old.key, 0.0)
+                + self.econ(old.key)
+                + self.jbonus(old)
+            )
         self.ev.cache[sig] = out
         return out
 
@@ -768,13 +926,25 @@ class Valuer:
     def planet_value(self, key: str, n_levels: int = 1) -> float:
         hand = PLANET_HAND.get(key)
         if key == "c_black_hole":
-            return sum(self.planet_value(k) for k in PLANET_HAND if PLANET_HAND[k] in self.run.hands) * 0.8
+            return (
+                sum(
+                    self.planet_value(k)
+                    for k in PLANET_HAND
+                    if PLANET_HAND[k] in self.run.hands
+                )
+                * 0.8
+            )
         if hand is None or hand not in self.run.hands:
             return 0.0
         hl = self.run.hands[hand]
         _, _, l_c, l_m = HAND_BASE[hand]
         hands = dict(self.run.hands)
-        hands[hand] = replace(hl, level=hl.level + n_levels, chips=hl.chips + l_c * n_levels, mult=hl.mult + l_m * n_levels)
+        hands[hand] = replace(
+            hl,
+            level=hl.level + n_levels,
+            chips=hl.chips + l_c * n_levels,
+            mult=hl.mult + l_m * n_levels,
+        )
         base_b = self.build()
         st = self.ev.rescore(self.build(hands=hands), base_b)
         st0 = self.ev.rescore(base_b, base_b)
@@ -782,7 +952,9 @@ class Valuer:
             bb = self.boss_build(base_b)
             sb = self.ev.rescore(self.boss_build(self.build(hands=hands)), bb)
             sb0 = self.ev.rescore(bb, bb)
-            dv = build_value(st, self.targets, sb, self.boss_idx) - build_value(st0, self.targets, sb0, self.boss_idx)
+            dv = build_value(st, self.targets, sb, self.boss_idx) - build_value(
+                st0, self.targets, sb0, self.boss_idx
+            )
         else:
             dv = build_value(st, self.targets) - build_value(st0, self.targets)
         # long-run: a level keeps paying; small bonus for the main hand type
@@ -814,7 +986,9 @@ class Valuer:
             v *= 0.5
         if key == "v_telescope":
             v += 0.0
-        late = max(0.4, 1.0 - 0.08 * max(0, run.ante - 3))  # long-run vouchers fade late
+        late = max(
+            0.4, 1.0 - 0.08 * max(0, run.ante - 3)
+        )  # long-run vouchers fade late
         return v * late
 
     # ---- packs (simulated: same scale as joker / planet values) --------------------
@@ -823,13 +997,22 @@ class Valuer:
         value = joker_options at price 0: added to a free slot, or replacing
         the weakest owned joker when full). Cached per joker set."""
         run = self.run
-        sig = ("rj", tuple((j.key, j.effect, j.edition) for j in run.jokers), run.ante, run.money // 10)
+        sig = (
+            "rj",
+            tuple((j.key, j.effect, j.edition) for j in run.jokers),
+            run.ante,
+            run.money // 10,
+        )
         c = self.ev.cache.get(sig)
         if c is not None:
             return c
         rng = random.Random(len(self.ev.piles) * 131 + run.ante)
         owned = {j.key for j in run.jokers}
-        pool = [(key, info.rarity) for key, info in JOKERS.items() if info.rarity < 4 and key not in owned]
+        pool = [
+            (key, info.rarity)
+            for key, info in JOKERS.items()
+            if info.rarity < 4 and key not in owned
+        ]
         by_r: dict[int, list[str]] = {}
         for key, r in pool:
             by_r.setdefault(r, []).append(key)
@@ -840,7 +1023,11 @@ class Valuer:
             r = 1 if x < 0.70 else 2 if x < 0.95 else 3
             key = rng.choice(by_r.get(r) or by_r[1])
             j = Joker(id=-3, key=key, label=key, effect="")
-            opts = self.joker_options(j, 0, max_swaps=1) if full else self.joker_options(j, 0)
+            opts = (
+                self.joker_options(j, 0, max_swaps=1)
+                if full
+                else self.joker_options(j, 0)
+            )
             out.append((max((o[0] for o in opts), default=0.0), JOKERS[key].cost))
         self.ev.cache[sig] = out
         return out
@@ -856,14 +1043,21 @@ class Valuer:
         joker with p≈0.71), net of its price, counting only jokers we could
         still afford after paying the reroll; the reroll cost is separate."""
         budget = self.run.money if budget is None else budget
-        vals = [v + self.dmoney(-price) if price <= budget else 0.0 for v, price in self.random_jokers()]
+        vals = [
+            v + self.dmoney(-price) if price <= budget else 0.0
+            for v, price in self.random_jokers()
+        ]
         if not vals:
             return 0.0
         mix = vals + [0.0] * max(1, round(len(vals) * 0.29 / 0.71))
         return 0.85 * _expected_top(mix, slots, 1, with_replacement=True)
 
     def planet_values(self) -> dict[str, float]:
-        sig = ("pv", tuple(sorted((h, v.level) for h, v in self.run.hands.items())), tuple((j.key, j.effect) for j in self.run.jokers))
+        sig = (
+            "pv",
+            tuple(sorted((h, v.level) for h, v in self.run.hands.items())),
+            tuple((j.key, j.effect) for j in self.run.jokers),
+        )
         c = self.ev.cache.get(sig)
         if c is not None:
             return c
@@ -886,7 +1080,9 @@ class Valuer:
             if not vals:
                 return 0.0
             n = 2 if size == "normal" else 4
-            picks = 2 if size == "mega" and run.joker_limit - len(run.jokers) >= 2 else 1
+            picks = (
+                2 if size == "mega" and run.joker_limit - len(run.jokers) >= 2 else 1
+            )
             return _expected_top(vals, n, picks, with_replacement=True)
         if "celestial" in key:
             pv = self.planet_values()
@@ -900,7 +1096,11 @@ class Valuer:
                 tk = next((k for k, h in PLANET_HAND.items() if h == best_played), None)
                 tv = pv.get(tk, 0.0) if tk else 0.0
                 rest = [v for k, v in pv.items() if k != tk]
-                e = _expected_top(rest + [tv] * 0, n - 1, 1, with_replacement=False) if rest else 0.0
+                e = (
+                    _expected_top(rest + [tv] * 0, n - 1, 1, with_replacement=False)
+                    if rest
+                    else 0.0
+                )
                 return max(tv, e) + (0.5 * min(tv, e) if picks == 2 else 0.0)
             return _expected_top(vals, n, picks, with_replacement=False)
         if "arcana" in key:
@@ -912,7 +1112,9 @@ class Valuer:
         return 0.0
 
     # ---- deck changes --------------------------------------------------------------
-    def deck_change_value(self, remove: list[PlayingCard], add: list[PlayingCard]) -> float:
+    def deck_change_value(
+        self, remove: list[PlayingCard], add: list[PlayingCard]
+    ) -> float:
         deck = list(self.deck)
         for c in remove:
             for i, d in enumerate(deck):
@@ -924,7 +1126,9 @@ class Valuer:
         return v - self.base
 
 
-def _expected_top(vals: list[float], n: int, picks: int, with_replacement: bool) -> float:
+def _expected_top(
+    vals: list[float], n: int, picks: int, with_replacement: bool
+) -> float:
     """E[sum of the best `picks` values among n draws] from the list `vals`
     (exact order statistics; values below 0 count as 0 — we can skip)."""
     v = sorted(max(0.0, x) for x in vals)
@@ -940,14 +1144,17 @@ def _expected_top(vals: list[float], n: int, picks: int, with_replacement: bool)
             if picks >= 2 and n >= 2:
                 # P(second largest <= v_i) = P(at most one draw above v_i)
                 a, b = i / m, (i - 1) / m
-                f2 = lambda q: q**n + n * q ** (n - 1) * (1 - q)  # noqa: E731
+                f2 = lambda q: q**n + n * q ** (n - 1) * (1 - q)
                 e2 += v[i - 1] * (f2(a) - f2(b))
         return e1 + (e2 if picks >= 2 else 0.0)
     n = min(n, m)
     tot = math.comb(m, n)
     e1 = sum(v[i - 1] * math.comb(i - 1, n - 1) for i in range(n, m + 1)) / tot
     if picks >= 2 and n >= 2:
-        e2 = sum(v[i - 1] * math.comb(i - 1, n - 2) * (m - i) for i in range(n - 1, m)) / tot
+        e2 = (
+            sum(v[i - 1] * math.comb(i - 1, n - 2) * (m - i) for i in range(n - 1, m))
+            / tot
+        )
         return e1 + e2
     return e1
 
@@ -956,7 +1163,9 @@ def deck_of(run: Run) -> list[PlayingCard]:
     """All playing cards we know of (deck + hand), canonical order."""
     from balatro_rl.state import _canon_key
 
-    cards = list(run.unseen_cards) + [replace(c, id=0, forced=False) for c in run.hand if c.known]
+    cards = list(run.unseen_cards) + [
+        replace(c, id=0, forced=False) for c in run.hand if c.known
+    ]
     cards.sort(key=_canon_key)
     return cards
 

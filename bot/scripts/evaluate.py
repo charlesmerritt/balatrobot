@@ -71,11 +71,15 @@ def make_policy(name: str):
         from balatro_rl.rl_policy import NetPolicy
 
         parts = name.split(":")
-        return NetPolicy.from_file(parts[1], greedy=not (len(parts) > 2 and parts[2] == "sample"))
+        return NetPolicy.from_file(
+            parts[1], greedy=not (len(parts) > 2 and parts[2] == "sample")
+        )
     raise SystemExit(f"unknown policy {name}")
 
 
-def worker(k: int, args, counters, lock, results: mp.Queue, stop_ev, work: mp.Queue) -> None:
+def worker(
+    k: int, args, counters, lock, results: mp.Queue, stop_ev, work: mp.Queue
+) -> None:
     signal.signal(signal.SIGTERM, lambda *_: stop_ev.set())
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     from balatro_rl.client import Client
@@ -87,7 +91,11 @@ def worker(k: int, args, counters, lock, results: mp.Queue, stop_ev, work: mp.Qu
     pb = args.port_base
     set_port_range(pb + 250 * k, pb + 250 * (k + 1))
 
-    inst = NativeInstance(name=f"{args.name[:12]}{k}", quiet_dt=args.speed, idle_sleep=0.03 if args.speed else 0.0)
+    inst = NativeInstance(
+        name=f"{args.name[:12]}{k}",
+        quiet_dt=args.speed,
+        idle_sleep=0.03 if args.speed else 0.0,
+    )
     log_f = None
     if args.log_decisions:
         d = ROOT / "runs/decisions" / args.name
@@ -119,12 +127,24 @@ def worker(k: int, args, counters, lock, results: mp.Queue, stop_ev, work: mp.Qu
                 counters["running"].value += 1
             # random mode: a fresh CSPRNG seed per attempt (never re-used,
             # never chosen by outcome); dev mode: the slot's fixed seed
-            game_seed = seed if seed is not None else (random_seed() if args.seeds == "random" else None)
+            game_seed = (
+                seed
+                if seed is not None
+                else (random_seed() if args.seeds == "random" else None)
+            )
             gid = f"{args.name}-{slot:05d}"
-            expert = Expert(seed=rs, plan_budget=args.budget, n_build=args.n_build,
-                            prior_bonus=args.prior, hl_weight=args.hl_weight, shop_cfg=args.shop_cfg)
+            expert = Expert(
+                seed=rs,
+                plan_budget=args.budget,
+                n_build=args.n_build,
+                prior_bonus=args.prior,
+                hl_weight=args.hl_weight,
+                shop_cfg=args.shop_cfg,
+            )
             rs += 1
-            runner = GameRunner(client, expert, policy, log_file=log_f, stop=stop_ev.is_set)
+            runner = GameRunner(
+                client, expert, policy, log_file=log_f, stop=stop_ev.is_set
+            )
             try:
                 res = runner.play(deck, args.stake, gid, seed=game_seed)
                 with lock:
@@ -136,15 +156,30 @@ def worker(k: int, args, counters, lock, results: mp.Queue, stop_ev, work: mp.Qu
                     counters["running"].value -= 1
                 break
             except Exception as e:  # noqa: BLE001 - infra (or an expert bug): re-queue the slot
-                msg = str(e)[:300] if isinstance(e, (InfraError, ConnectionError, RuntimeError)) else "crash: " + traceback.format_exc()[-1500:]
+                msg = (
+                    str(e)[:300]
+                    if isinstance(e, (InfraError, ConnectionError, RuntimeError))
+                    else "crash: " + traceback.format_exc()[-1500:]
+                )
                 work.put((slot, seed, deck))
                 with lock:
                     counters["running"].value -= 1
                     counters["infra"].value += 1
                 if msg.startswith("crash"):
                     with open(ROOT / "runs/logs" / f"{args.name}.crash.log", "a") as cf:
-                        cf.write(f"=== {gid} seed={game_seed}\n{traceback.format_exc()}\n")
-                results.put({"type": "infra", "game_id": gid, "worker": k, "seed": game_seed, "deck": deck, "msg": msg})
+                        cf.write(
+                            f"=== {gid} seed={game_seed}\n{traceback.format_exc()}\n"
+                        )
+                results.put(
+                    {
+                        "type": "infra",
+                        "game_id": gid,
+                        "worker": k,
+                        "seed": game_seed,
+                        "deck": deck,
+                        "msg": msg,
+                    }
+                )
                 ok = False
                 for _ in range(2):
                     try:
@@ -153,7 +188,9 @@ def worker(k: int, args, counters, lock, results: mp.Queue, stop_ev, work: mp.Qu
                         ok = True
                         break
                     except Exception as e2:  # noqa: BLE001
-                        results.put({"type": "log", "msg": f"w{k} restart failed: {e2}"})
+                        results.put(
+                            {"type": "log", "msg": f"w{k} restart failed: {e2}"}
+                        )
                         time.sleep(5)
                 if not ok:
                     break
@@ -164,7 +201,14 @@ def worker(k: int, args, counters, lock, results: mp.Queue, stop_ev, work: mp.Qu
         results.put({"type": "done", "worker": k})
 
 
-def summarize(name: str, args, games: list[dict], infra: list[dict], t_start: float, deck: str | None = None) -> dict:
+def summarize(
+    name: str,
+    args,
+    games: list[dict],
+    infra: list[dict],
+    t_start: float,
+    deck: str | None = None,
+) -> dict:
     n = len(games)
     wins = sum(1 for g in games if g["won"])
     lo, hi = wilson(wins, n)
@@ -187,7 +231,9 @@ def summarize(name: str, args, games: list[dict], infra: list[dict], t_start: fl
         "infra_failures": len(infra),
         "minutes": round((time.time() - t_start) / 60, 1),
         "mean_game_s": round(sum(g["seconds"] for g in games) / n, 1) if n else 0.0,
-        "mean_decide_s": round(sum(g["decide_seconds"] for g in games) / n, 1) if n else 0.0,
+        "mean_decide_s": round(sum(g["decide_seconds"] for g in games) / n, 1)
+        if n
+        else 0.0,
         "budget": args.budget,
         "n_build": args.n_build,
         "prior": args.prior,
@@ -208,19 +254,45 @@ def main() -> None:
     ap.add_argument("--deck", default="RED")
     ap.add_argument("--stake", default="WHITE")
     ap.add_argument("--name", default=None)
-    ap.add_argument("--budget", type=float, default=0.8, help="planner seconds per decision")
-    ap.add_argument("--n-build", type=int, default=16, help="sampled rounds per build evaluation")
+    ap.add_argument(
+        "--budget", type=float, default=0.8, help="planner seconds per decision"
+    )
+    ap.add_argument(
+        "--n-build", type=int, default=16, help="sampled rounds per build evaluation"
+    )
     ap.add_argument("--timeout", type=float, default=60.0)
-    ap.add_argument("--prior", type=float, default=None, help="planner bonus for the rollout policy's action (default 0.01; 0 = v3)")
-    ap.add_argument("--hl-weight", type=float, default=0.003, help="planner value per hand left (v4: 0.001; lost the A/B)")
-    ap.add_argument("--no-speed", dest="speed", action="store_false",
-                    help="disable runtime patch 3 (quiet LONG DT + idle sleep); on by default since 2026-10-25 18:20")
+    ap.add_argument(
+        "--prior",
+        type=float,
+        default=None,
+        help="planner bonus for the rollout policy's action (default 0.01; 0 = v3)",
+    )
+    ap.add_argument(
+        "--hl-weight",
+        type=float,
+        default=0.003,
+        help="planner value per hand left (v4: 0.001; lost the A/B)",
+    )
+    ap.add_argument(
+        "--no-speed",
+        dest="speed",
+        action="store_false",
+        help="disable runtime patch 3 (quiet LONG DT + idle sleep); on by default since 2026-10-25 18:20",
+    )
     ap.add_argument("--log-decisions", action="store_true")
-    ap.add_argument("--expert-cfg", default="", help="JSON dict of shop.Valuer switches (default {} = v3/v4 expert); "
-                    "a bare name loads runs/cfg/<name>.json")
-    ap.add_argument("--port-base", type=int, default=14000,
-                    help="first port of this run's range (250 per worker); concurrent runs need disjoint ranges, "
-                    "e.g. 14000 and 16000 with <= 8 workers each")
+    ap.add_argument(
+        "--expert-cfg",
+        default="",
+        help="JSON dict of shop.Valuer switches (default {} = v3/v4 expert); "
+        "a bare name loads runs/cfg/<name>.json",
+    )
+    ap.add_argument(
+        "--port-base",
+        type=int,
+        default=14000,
+        help="first port of this run's range (250 per worker); concurrent runs need disjoint ranges, "
+        "e.g. 14000 and 16000 with <= 8 workers each",
+    )
     ap.add_argument("--note", default="")
     ap.add_argument(
         "--seeds",
@@ -233,7 +305,10 @@ def main() -> None:
     if args.instances > 16:
         raise SystemExit("at most 16 instances")
     decks = [d.strip().upper() for d in args.deck.split(",") if d.strip()]
-    name = args.name or f"{args.policy}_{args.deck.lower()}_{time.strftime('%Y%m%d_%H%M%S')}"
+    name = (
+        args.name
+        or f"{args.policy}_{args.deck.lower()}_{time.strftime('%Y%m%d_%H%M%S')}"
+    )
     args.name = name
     out_dir = ROOT / "runs/eval"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -242,7 +317,10 @@ def main() -> None:
     ctx = mp.get_context("fork")
     stop_ev = ctx.Event()
     lock = ctx.Lock()
-    counters = {k: ctx.Value("i", 0, lock=False) for k in ("valid", "running", "infra", "started")}
+    counters = {
+        k: ctx.Value("i", 0, lock=False)
+        for k in ("valid", "running", "infra", "started")
+    }
     results: mp.Queue = ctx.Queue()
     work: mp.Queue = ctx.Queue()
     if args.seeds == "dev":
@@ -257,12 +335,22 @@ def main() -> None:
         raise SystemExit(f"bad --seeds {args.seeds}")
     signal.signal(signal.SIGTERM, lambda *_: stop_ev.set())
     signal.signal(signal.SIGINT, lambda *_: stop_ev.set())
-    procs = [ctx.Process(target=worker, args=(k, args, counters, lock, results, stop_ev, work), daemon=False) for k in range(args.instances)]
+    procs = [
+        ctx.Process(
+            target=worker,
+            args=(k, args, counters, lock, results, stop_ev, work),
+            daemon=False,
+        )
+        for k in range(args.instances)
+    ]
     t_start = time.time()
     for p in procs:
         p.start()
         time.sleep(0.5)
-    print(f"[{name}] {args.instances} workers, {args.games} games, deck {args.deck}", flush=True)
+    print(
+        f"[{name}] {args.instances} workers, {args.games} games, deck {args.deck}",
+        flush=True,
+    )
     games: list[dict] = []
     infra: list[dict] = []
     done = 0
@@ -282,12 +370,17 @@ def main() -> None:
                 gf.flush()
             elif m["type"] == "infra":
                 infra.append(m)
-                print(f"  infra {m['game_id']} w{m['worker']}: {m['msg'][:400]}", flush=True)
+                print(
+                    f"  infra {m['game_id']} w{m['worker']}: {m['msg'][:400]}",
+                    flush=True,
+                )
             elif m["type"] == "log":
                 print("  " + m["msg"], flush=True)
             elif m["type"] == "done":
                 done += 1
-            if time.time() - last_print > 60 or (m["type"] == "game" and len(games) % 10 == 0):
+            if time.time() - last_print > 60 or (
+                m["type"] == "game" and len(games) % 10 == 0
+            ):
                 last_print = time.time()
                 n = len(games)
                 w = sum(1 for g in games if g["won"])
@@ -295,9 +388,15 @@ def main() -> None:
                 print(
                     f"{time.strftime('%H:%M:%S')} games={n} wins={w} ({(w / n if n else 0):.1%}) infra={len(infra)} "
                     f"death={dict(sorted(da.items()))} mean_s={sum(g['seconds'] for g in games) / max(1, n):.0f}"
-                    + ("" if len(decks) == 1 else " " + " ".join(
-                        f"{d}:{sum(1 for g in games if g['deck'] == d and g['won'])}/{sum(1 for g in games if g['deck'] == d)}"
-                        for d in decks)),
+                    + (
+                        ""
+                        if len(decks) == 1
+                        else " "
+                        + " ".join(
+                            f"{d}:{sum(1 for g in games if g['deck'] == d and g['won'])}/{sum(1 for g in games if g['deck'] == d)}"
+                            for d in decks
+                        )
+                    ),
                     flush=True,
                 )
     for p in procs:
@@ -313,8 +412,14 @@ def main() -> None:
     else:
         for d in decks:
             dn = f"{name}_{d.lower()}"
-            summ = summarize(dn, args, [g for g in games if g["deck"] == d],
-                             [m for m in infra if m.get("deck") == d], t_start, deck=d)
+            summ = summarize(
+                dn,
+                args,
+                [g for g in games if g["deck"] == d],
+                [m for m in infra if m.get("deck") == d],
+                t_start,
+                deck=d,
+            )
             (out_dir / f"{dn}.summary.json").write_text(json.dumps(summ, indent=1))
             with open(ROOT / "runs/eval_log.jsonl", "a") as f:
                 f.write(json.dumps(summ) + "\n")

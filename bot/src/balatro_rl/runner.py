@@ -25,7 +25,13 @@ from dataclasses import asdict, dataclass, field
 from balatro_rl.actions import Action, Decision, Policy
 from balatro_rl.client import BalatroError, Client
 
-DECISION_PHASES = ("BLIND_SELECT", "SELECTING_HAND", "SHOP", "SMODS_BOOSTER_OPENED", "ROUND_EVAL")
+DECISION_PHASES = (
+    "BLIND_SELECT",
+    "SELECTING_HAND",
+    "SHOP",
+    "SMODS_BOOSTER_OPENED",
+    "ROUND_EVAL",
+)
 
 
 class InfraError(Exception):
@@ -108,14 +114,25 @@ class GameRunner:
         st = gs.get("state")
         if st == "SELECTING_HAND":
             rnd = gs.get("round") if isinstance(gs.get("round"), dict) else {}
-            first = int(rnd.get("hands_played", 0) or 0) == 0 and int(rnd.get("discards_used", 0) or 0) == 0
-            jokers = (gs.get("jokers") or {}).get("cards") if isinstance(gs.get("jokers"), dict) else []
+            first = (
+                int(rnd.get("hands_played", 0) or 0) == 0
+                and int(rnd.get("discards_used", 0) or 0) == 0
+            )
+            jokers = (
+                (gs.get("jokers") or {}).get("cards")
+                if isinstance(gs.get("jokers"), dict)
+                else []
+            )
             cert = any((j or {}).get("key") == "j_certificate" for j in (jokers or []))
             if first:
                 deadline = time.monotonic() + (2.0 if cert else 0.6)
                 while time.monotonic() < deadline:
                     hand = gs.get("hand") if isinstance(gs.get("hand"), dict) else {}
-                    n = len(hand.get("cards") or []) if isinstance(hand.get("cards"), list) else 0
+                    n = (
+                        len(hand.get("cards") or [])
+                        if isinstance(hand.get("cards"), list)
+                        else 0
+                    )
                     limit = int(hand.get("limit", 8) or 8)
                     if (cert and n > limit) or (not cert and _hand_size_ready(gs)):
                         break
@@ -148,7 +165,12 @@ class GameRunner:
                     break
                 except BalatroError as e:
                     # "cannot be used at this time": controller still locked
-                    if method == "use" and e.name == "NOT_ALLOWED" and "at this time" in e.message and attempt < 2:
+                    if (
+                        method == "use"
+                        and e.name == "NOT_ALLOWED"
+                        and "at this time" in e.message
+                        and attempt < 2
+                    ):
                         time.sleep(0.4)
                         continue
                     raise
@@ -162,25 +184,43 @@ class GameRunner:
         if phase == "SHOP":
             return Action("leave", [("next_round", {})], "fallback leave", {"value": 0})
         if phase == "SMODS_BOOSTER_OPENED":
-            return Action("skip_pack", [("pack", {"skip": True})], "fallback skip", {"value": 0})
+            return Action(
+                "skip_pack", [("pack", {"skip": True})], "fallback skip", {"value": 0}
+            )
         if phase == "BLIND_SELECT":
             return Action("select", [("select", {})], "fallback select", {"value": 0})
         if phase == "ROUND_EVAL":
-            return Action("cash_out", [("cash_out", {})], "fallback cash_out", {"value": 0})
-        hand = (gs.get("hand") or {}).get("cards") if isinstance(gs.get("hand"), dict) else []
+            return Action(
+                "cash_out", [("cash_out", {})], "fallback cash_out", {"value": 0}
+            )
+        hand = (
+            (gs.get("hand") or {}).get("cards")
+            if isinstance(gs.get("hand"), dict)
+            else []
+        )
         n = max(1, min(5, len(hand or [])))
-        return Action("play", [("play", {"cards": list(range(n))})], "fallback play", {"value": 0})
+        return Action(
+            "play", [("play", {"cards": list(range(n))})], "fallback play", {"value": 0}
+        )
 
     def log(self, rec: dict) -> None:
         if self.log_file is not None:
             self.log_file.write(json.dumps(rec, separators=(",", ":")) + "\n")
 
     # ------------------------------------------------------------------
-    def play(self, deck: str, stake: str, game_id: str, seed: str | None = None) -> GameResult:
+    def play(
+        self, deck: str, stake: str, game_id: str, seed: str | None = None
+    ) -> GameResult:
         """Play one game. `seed`: a CSPRNG seed from seeds.py (or None for
         the game's own unseeded start). It is never shown to the generator,
         the policy or the decision log."""
-        res = GameResult(game_id=game_id, deck=deck, stake=stake, policy=getattr(self.policy, "name", "?"), seed=seed)
+        res = GameResult(
+            game_id=game_id,
+            deck=deck,
+            stake=stake,
+            policy=getattr(self.policy, "name", "?"),
+            seed=seed,
+        )
         t0 = time.monotonic()
         try:
             gs = self.client.new_run(deck, stake, seed=seed)
@@ -238,8 +278,12 @@ class GameRunner:
             if st == "SELECTING_HAND":
                 last_hand_state = {
                     "ante": dec.run.ante,
-                    "blind": dec.run.current_blind.name if dec.run.current_blind else None,
-                    "score": dec.run.current_blind.score if dec.run.current_blind else 0,
+                    "blind": dec.run.current_blind.name
+                    if dec.run.current_blind
+                    else None,
+                    "score": dec.run.current_blind.score
+                    if dec.run.current_blind
+                    else 0,
                     "chips": dec.run.round.chips,
                     "hands_left": dec.run.round.hands_left,
                     "discards_left": dec.run.round.discards_left,
@@ -277,9 +321,17 @@ class GameRunner:
         res.round = int(gs.get("round_num", 0) or 0)
         res.money = int(gs.get("money", 0) or 0)
         jk = gs.get("jokers") if isinstance(gs.get("jokers"), dict) else {}
-        res.jokers = [c.get("key") for c in (jk.get("cards") or [])] if isinstance(jk.get("cards"), list) else []
+        res.jokers = (
+            [c.get("key") for c in (jk.get("cards") or [])]
+            if isinstance(jk.get("cards"), list)
+            else []
+        )
         hands = gs.get("hands") if isinstance(gs.get("hands"), dict) else {}
-        res.levels = {k: v.get("level") for k, v in hands.items() if isinstance(v, dict) and v.get("level", 1) > 1}
+        res.levels = {
+            k: v.get("level")
+            for k, v in hands.items()
+            if isinstance(v, dict) and v.get("level", 1) > 1
+        }
         rnd = gs.get("round") if isinstance(gs.get("round"), dict) else {}
         res.death = dict(last_hand_state or {})
         res.death["final_chips"] = rnd.get("chips")

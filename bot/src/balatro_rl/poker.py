@@ -113,7 +113,11 @@ def get_flush(cards: list[PlayingCard], rules: HandRules) -> list[list[int]]:
     if len(cards) < need:
         return []
     for suit in _FLUSH_SUIT_ORDER:
-        t = [i for i, c in enumerate(cards) if is_suit(c, suit, rules.smeared, flush_calc=True)]
+        t = [
+            i
+            for i, c in enumerate(cards)
+            if is_suit(c, suit, rules.smeared, flush_calc=True)
+        ]
         if len(t) >= need:
             return [t]
     return []
@@ -215,7 +219,9 @@ def evaluate(cards: list[PlayingCard], rules: HandRules = HandRules()) -> HandEv
 
     results: dict[str, list[list[int]]] = {
         "Flush Five": [_merge(p5, flush)] if p5 and flush else [],
-        "Flush House": [_merge(all_pairs, flush)] if p3 and len(p2) >= 2 and flush else [],
+        "Flush House": [_merge(all_pairs, flush)]
+        if p3 and len(p2) >= 2 and flush
+        else [],
         "Five of a Kind": p5,
         "Straight Flush": [_merge(straight, flush)] if straight and flush else [],
         "Four of a Kind": p4,

@@ -26,18 +26,48 @@ ENHANCE = {
     "c_devil": ("GOLD", 1),
     "c_tower": ("STONE", 1),
 }
-ENH_VALUE = {"LUCKY": 0.025, "MULT": 0.035, "BONUS": 0.018, "WILD": 0.03, "STEEL": 0.05, "GLASS": 0.06, "GOLD": 0.03, "STONE": 0.0}
+ENH_VALUE = {
+    "LUCKY": 0.025,
+    "MULT": 0.035,
+    "BONUS": 0.018,
+    "WILD": 0.03,
+    "STEEL": 0.05,
+    "GLASS": 0.06,
+    "GOLD": 0.03,
+    "STONE": 0.0,
+}
 SUITCONV = {"c_star": "D", "c_moon": "C", "c_sun": "H", "c_world": "S"}
-SEALS = {"c_talisman": "GOLD", "c_deja_vu": "RED", "c_trance": "BLUE", "c_medium": "PURPLE"}
+SEALS = {
+    "c_talisman": "GOLD",
+    "c_deja_vu": "RED",
+    "c_trance": "BLUE",
+    "c_medium": "PURPLE",
+}
 NEEDS_HAND = frozenset(
     list(ENHANCE)
     + list(SUITCONV)
     + list(SEALS)
-    + ["c_strength", "c_hanged_man", "c_death", "c_cryptid", "c_aura", "c_familiar", "c_grim", "c_incantation",
-       "c_sigil", "c_ouija", "c_immolate"]
+    + [
+        "c_strength",
+        "c_hanged_man",
+        "c_death",
+        "c_cryptid",
+        "c_aura",
+        "c_familiar",
+        "c_grim",
+        "c_incantation",
+        "c_sigil",
+        "c_ouija",
+        "c_immolate",
+    ]
 )
 # consumables that need selected hand cards (use endpoint requires SELECTING_HAND)
-TARGETED = frozenset(list(ENHANCE) + list(SUITCONV) + list(SEALS) + ["c_strength", "c_hanged_man", "c_death", "c_cryptid", "c_aura"])
+TARGETED = frozenset(
+    list(ENHANCE)
+    + list(SUITCONV)
+    + list(SEALS)
+    + ["c_strength", "c_hanged_man", "c_death", "c_cryptid", "c_aura"]
+)
 
 
 def play_likelihood(c: PlayingCard, msuit: str, flushy: bool) -> float:
@@ -78,13 +108,22 @@ def use_plan(
         return None, valuer.planet_value(key) if valuer is not None else 0.3
     if key in ENHANCE:
         enh, k = ENHANCE[key]
-        if enh == "STONE" and not (run.has_joker("j_stone") or run.has_joker("j_marble")):
+        if enh == "STONE" and not (
+            run.has_joker("j_stone") or run.has_joker("j_marble")
+        ):
             return None
-        cands = [i for i in idx_known if hand[i].enhancement is None and not hand[i].is_stone]
+        cands = [
+            i for i in idx_known if hand[i].enhancement is None and not hand[i].is_stone
+        ]
         if not cands:
             return None
         if enh in ("STEEL", "GOLD"):
-            cands.sort(key=lambda i: play_likelihood(hand[i], msuit, flushy) - (8 if hand[i].rank == "K" else 0))
+            cands.sort(
+                key=lambda i: (
+                    play_likelihood(hand[i], msuit, flushy)
+                    - (8 if hand[i].rank == "K" else 0)
+                )
+            )
         elif enh == "WILD":
             if flushy:
                 off = [i for i in cands if hand[i].suit != msuit]
@@ -100,7 +139,11 @@ def use_plan(
         s = SUITCONV[key]
         if s != msuit:
             return None
-        off = [i for i in idx_known if hand[i].suit != s and not hand[i].is_wild and not hand[i].is_stone]
+        off = [
+            i
+            for i in idx_known
+            if hand[i].suit != s and not hand[i].is_wild and not hand[i].is_stone
+        ]
         if not off:
             return None
         off.sort(key=lambda i: -(hand[i].rank_id + (5 if hand[i].enhancement else 0)))
@@ -117,16 +160,27 @@ def use_plan(
         if seal == "PURPLE":
             cands.sort(key=lambda i: play_likelihood(hand[i], msuit, flushy))
             return [cands[0]], 0.015
-        cands.sort(key=lambda i: -(play_likelihood(hand[i], msuit, flushy) + cval(hand[i]) * 0.3))
+        cands.sort(
+            key=lambda i: (
+                -(play_likelihood(hand[i], msuit, flushy) + cval(hand[i]) * 0.3)
+            )
+        )
         return [cands[0]], 0.05 if seal == "RED" else 0.04
     if key == "c_aura":
-        cands = [i for i in idx_known if hand[i].edition is None and not hand[i].is_stone]
+        cands = [
+            i for i in idx_known if hand[i].edition is None and not hand[i].is_stone
+        ]
         if not cands:
             return None
         cands.sort(key=lambda i: -play_likelihood(hand[i], msuit, flushy))
         return [cands[0]], 0.06
     if key == "c_cryptid":
-        cands = sorted(idx_known, key=lambda i: -(play_likelihood(hand[i], msuit, flushy) + cval(hand[i]) * 0.5))
+        cands = sorted(
+            idx_known,
+            key=lambda i: (
+                -(play_likelihood(hand[i], msuit, flushy) + cval(hand[i]) * 0.5)
+            ),
+        )
         if not cands:
             return None
         return [cands[0]], 0.04
@@ -137,12 +191,20 @@ def use_plan(
         cands = [i for i in idx_known if hand[i].rank_id < 14 and not hand[i].is_stone]
         if not cands:
             return None
-        cands.sort(key=lambda i: (-(ranks.get(hand[i].rank_id + 1, 0)), -hand[i].rank_id))
+        cands.sort(
+            key=lambda i: (-(ranks.get(hand[i].rank_id + 1, 0)), -hand[i].rank_id)
+        )
         return sorted(cands[:2]), 0.015
     if key == "c_hanged_man":
         if len(run.unseen_cards) + len(hand) < 34:
             return None
-        cands = [i for i in idx_known if hand[i].enhancement is None and hand[i].edition is None and hand[i].seal is None]
+        cands = [
+            i
+            for i in idx_known
+            if hand[i].enhancement is None
+            and hand[i].edition is None
+            and hand[i].seal is None
+        ]
         if flushy:
             cands = [i for i in cands if hand[i].suit != msuit]
         cands.sort(key=lambda i: play_likelihood(hand[i], msuit, flushy))

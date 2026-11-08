@@ -44,7 +44,9 @@ class Ragged:
     def freeze(self) -> Frozen:
         def cat(xs, shape, dtype):
             xs = [x for x in xs if len(x)]
-            return np.concatenate(xs).astype(dtype) if xs else np.zeros(shape, dtype=dtype)
+            return (
+                np.concatenate(xs).astype(dtype) if xs else np.zeros(shape, dtype=dtype)
+            )
 
         arrs = {
             "g": np.stack(self.g).astype(np.float32),
@@ -53,7 +55,9 @@ class Ragged:
             "jx": cat(self.jx, (0, JX_DIM), np.float32),
             "sid": cat(self.sid, (0,), np.int64),
             "cid": cat(self.cid, (0, 2), np.int64),
-            "cx": cat(self.cx, (0, self.cx[0].shape[1] if self.cx else CX_DIM), np.float32),
+            "cx": cat(
+                self.cx, (0, self.cx[0].shape[1] if self.cx else CX_DIM), np.float32
+            ),
             "nj": np.asarray(self.nj, dtype=np.int64),
             "ns": np.asarray(self.ns, dtype=np.int64),
             "nk": np.asarray(self.nk, dtype=np.int64),

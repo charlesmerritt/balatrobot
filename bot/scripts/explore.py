@@ -81,14 +81,20 @@ def step(c: Client, gs: dict, rng: random.Random) -> dict:
             return c.call(m, p)
         except BalatroError as e:
             with lock:
-                errors[f"{m}:{e.name}:{e.message[:60]}"] = errors.get(f"{m}:{e.name}:{e.message[:60]}", 0) + 1
+                errors[f"{m}:{e.name}:{e.message[:60]}"] = (
+                    errors.get(f"{m}:{e.name}:{e.message[:60]}", 0) + 1
+                )
             return c.call("next_round")
     if s == "SMODS_BOOSTER_OPENED":
         dump("pack", gs)
         pack = gs["pack"]["cards"]
         hand = gs["hand"]["cards"] if gs.get("hand") else []
         k = rng.randrange(len(pack))
-        tgt = rng.sample(range(len(hand)), min(len(hand), rng.randint(1, 2))) if hand else []
+        tgt = (
+            rng.sample(range(len(hand)), min(len(hand), rng.randint(1, 2)))
+            if hand
+            else []
+        )
         for params in ({"card": k}, {"card": k, "targets": tgt}, {"skip": True}):
             try:
                 return c.call("pack", params)
@@ -115,7 +121,9 @@ pool = make_pool(n, prefix="explore")
 ts = [threading.Thread(target=i.start) for i in pool]
 [t.start() for t in ts]
 [t.join() for t in ts]
-ws = [threading.Thread(target=worker, args=(i.port, games, k)) for k, i in enumerate(pool)]
+ws = [
+    threading.Thread(target=worker, args=(i.port, games, k)) for k, i in enumerate(pool)
+]
 [w.start() for w in ws]
 [w.join() for w in ws]
 for i in pool:

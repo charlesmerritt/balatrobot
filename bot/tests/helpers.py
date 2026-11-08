@@ -18,7 +18,14 @@ def card(spec: str, i: int = 0) -> PlayingCard:
         s, enh = s.split("+")
     extra = {"BONUS": 30, "STONE": 50}.get(enh, 0)
     return PlayingCard(
-        id=i, rank=s[0], suit=s[1], enhancement=enh, edition=ed, seal=seal, debuff=debuff, extra_chips=extra
+        id=i,
+        rank=s[0],
+        suit=s[1],
+        enhancement=enh,
+        edition=ed,
+        seal=seal,
+        debuff=debuff,
+        extra_chips=extra,
     )
 
 
@@ -26,11 +33,27 @@ def cards(specs: str) -> list[PlayingCard]:
     return [card(s, i) for i, s in enumerate(specs.split())]
 
 
-def joker(key: str, effect: str = "", edition: str | None = None, debuff: bool = False, sell: int = 1) -> Joker:
-    return Joker(id=0, key=key, label=key, effect=effect, edition=edition, debuff=debuff, sell=sell)
+def joker(
+    key: str,
+    effect: str = "",
+    edition: str | None = None,
+    debuff: bool = False,
+    sell: int = 1,
+) -> Joker:
+    return Joker(
+        id=0,
+        key=key,
+        label=key,
+        effect=effect,
+        edition=edition,
+        debuff=debuff,
+        sell=sell,
+    )
 
 
-def hands(levels: dict[str, int] | None = None, played: dict[str, int] | None = None) -> dict[str, HandLevel]:
+def hands(
+    levels: dict[str, int] | None = None, played: dict[str, int] | None = None
+) -> dict[str, HandLevel]:
     levels = levels or {}
     played = played or {}
     out = {}
@@ -63,15 +86,29 @@ def make_run(
     """A minimal parsed Run for planner/shop tests."""
     from collections import Counter
 
-    from balatro_rl.state import BlindInfo, Run, RoundInfo
+    from balatro_rl.state import BlindInfo, RoundInfo, Run
 
     hand = cards(hand_specs) if hand_specs else []
     deck = cards(deck_specs) if deck_specs else []
     btype = "BOSS" if boss else "SMALL"
     blinds = {
-        "small": BlindInfo("SMALL", "Small Blind", "CURRENT" if not boss else "DEFEATED", score, ""),
-        "big": BlindInfo("BIG", "Big Blind", "UPCOMING" if not boss else "DEFEATED", int(score * 1.5), ""),
-        "boss": BlindInfo("BOSS", boss or "The Hook", "CURRENT" if boss else "UPCOMING", score * 2 if not boss else score, ""),
+        "small": BlindInfo(
+            "SMALL", "Small Blind", "CURRENT" if not boss else "DEFEATED", score, ""
+        ),
+        "big": BlindInfo(
+            "BIG",
+            "Big Blind",
+            "UPCOMING" if not boss else "DEFEATED",
+            int(score * 1.5),
+            "",
+        ),
+        "boss": BlindInfo(
+            "BOSS",
+            boss or "The Hook",
+            "CURRENT" if boss else "UPCOMING",
+            score * 2 if not boss else score,
+            "",
+        ),
     }
     if state != "SELECTING_HAND":
         blinds["small"] = BlindInfo("SMALL", "Small Blind", "DEFEATED", score, "")
@@ -86,7 +123,9 @@ def make_run(
         stake="WHITE",
         won=False,
         hands=hands(levels),
-        round=RoundInfo(hands_left=hands_left, discards_left=discards_left, chips=chips),
+        round=RoundInfo(
+            hands_left=hands_left, discards_left=discards_left, chips=chips
+        ),
         blinds=blinds,
         jokers=list(jokers),
         joker_limit=5,

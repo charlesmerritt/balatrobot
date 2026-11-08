@@ -34,27 +34,69 @@ from balatro_rl.scoring import PLANET_HAND, parse_joker_value
 from balatro_rl.state import HAND_NAMES, RANKS, SUITS
 from balatro_rl.vocab import INDEX, blind_tok, tag_tok, tok
 
-PHASES = ("BLIND_SELECT", "SELECTING_HAND", "SHOP", "SMODS_BOOSTER_OPENED", "ROUND_EVAL")
-KINDS = (
-    "play", "discard", "use", "sell", "buy", "swap", "reroll", "leave", "pack", "skip_pack",
-    "select", "skip", "cash_out", "rearrange",
+PHASES = (
+    "BLIND_SELECT",
+    "SELECTING_HAND",
+    "SHOP",
+    "SMODS_BOOSTER_OPENED",
+    "ROUND_EVAL",
 )
-SETS = ("JOKER", "PLANET", "TAROT", "SPECTRAL", "VOUCHER", "BOOSTER", "DEFAULT", "ENHANCED")
+KINDS = (
+    "play",
+    "discard",
+    "use",
+    "sell",
+    "buy",
+    "swap",
+    "reroll",
+    "leave",
+    "pack",
+    "skip_pack",
+    "select",
+    "skip",
+    "cash_out",
+    "rearrange",
+)
+SETS = (
+    "JOKER",
+    "PLANET",
+    "TAROT",
+    "SPECTRAL",
+    "VOUCHER",
+    "BOOSTER",
+    "DEFAULT",
+    "ENHANCED",
+)
 STATUSES = ("SELECT", "CURRENT", "UPCOMING", "DEFEATED", "SKIPPED")
 BLIND_TYPES = ("SMALL", "BIG", "BOSS")
 ENHANCEMENTS = ("BONUS", "MULT", "WILD", "GLASS", "STEEL", "STONE", "GOLD", "LUCKY")
 EDITIONS = ("FOIL", "HOLO", "POLYCHROME", "NEGATIVE")
 SEALS = ("RED", "BLUE", "GOLD", "PURPLE")
 DECKS = (
-    "RED", "BLUE", "YELLOW", "GREEN", "BLACK", "MAGIC", "NEBULA", "GHOST", "ABANDONED", "CHECKERED",
-    "ZODIAC", "PAINTED", "ANAGLYPH", "PLASMA", "ERRATIC",
+    "RED",
+    "BLUE",
+    "YELLOW",
+    "GREEN",
+    "BLACK",
+    "MAGIC",
+    "NEBULA",
+    "GHOST",
+    "ABANDONED",
+    "CHECKERED",
+    "ZODIAC",
+    "PAINTED",
+    "ANAGLYPH",
+    "PLASMA",
+    "ERRATIC",
 )
 VOUCHERS = tuple(k for k in INDEX if k.startswith("v_"))
 HAND_IDX = {h: i for i, h in enumerate(HAND_NAMES)}
 RANK_IDX = {r: i for i, r in enumerate(RANKS)}
 SUIT_IDX = {s: i for i, s in enumerate(SUITS)}
 
-_CARD_RE = re.compile(r"^(?P<r>[2-9TJQKA])(?P<s>[HDCS])(?:\+(?P<e>[A-Z]+))?(?:~(?P<ed>[A-Z]+))?(?:#(?P<se>[A-Z]+))?(?P<d>!)?$")
+_CARD_RE = re.compile(
+    r"^(?P<r>[2-9TJQKA])(?P<s>[HDCS])(?:\+(?P<e>[A-Z]+))?(?:~(?P<ed>[A-Z]+))?(?:#(?P<se>[A-Z]+))?(?P<d>!)?$"
+)
 
 
 def _onehot(n: int, i: int | None) -> list[float]:
@@ -78,14 +120,16 @@ def _l(x: float, scale: float = 1.0) -> float:
 
 
 def _clip(x: float, lo: float, hi: float) -> float:
-    return lo if x < lo else hi if x > hi else x
+    return lo if x < lo else min(x, hi)
 
 
 # ---------------------------------------------------------------------------
 # deck / hand composition from card strings ("KD+GLASS~FOIL#RED!", "??")
 # ---------------------------------------------------------------------------
 
-COMP_DIM = 13 + 4 + 8 + 4 + 4 + 3  # ranks, suits, enh, editions, seals, (debuff, unknown, total)
+COMP_DIM = (
+    13 + 4 + 8 + 4 + 4 + 3
+)  # ranks, suits, enh, editions, seals, (debuff, unknown, total)
 
 
 def composition(cards: dict[str, int] | list[str]) -> list[float]:
@@ -181,11 +225,21 @@ def global_features(phase: str, s: dict, info: dict) -> list[float]:
     score = float(cur.get("score") or 0)
     chips = float(s.get("chips") or 0)
     f += _onehot(len(BLIND_TYPES), _idx(BLIND_TYPES, cur.get("type")))
-    f += [_l(score, 12.0), _clip(chips / score, 0.0, 2.0) if score > 0 else 0.0, _l(max(score - chips, 0.0), 12.0)]
+    f += [
+        _l(score, 12.0),
+        _clip(chips / score, 0.0, 2.0) if score > 0 else 0.0,
+        _l(max(score - chips, 0.0), 12.0),
+    ]
     levels = s.get("levels") or {}
     for h in HAND_NAMES:
         lv = levels.get(h) or [1, 0, 0, 0, 0]
-        f += [(float(lv[0]) - 1.0) / 5.0, _l(lv[1], 6.0), _l(lv[2], 4.0), _l(lv[3], 3.0), float(lv[4] or 0) / 2.0]
+        f += [
+            (float(lv[0]) - 1.0) / 5.0,
+            _l(lv[1], 6.0),
+            _l(lv[2], 4.0),
+            _l(lv[3], 3.0),
+            float(lv[4] or 0) / 2.0,
+        ]
     used = set(s.get("vouchers") or [])
     f += [1.0 if v in used else 0.0 for v in VOUCHERS]
     f += composition(s.get("unseen") or {})
@@ -217,7 +271,12 @@ def strength_features(info: dict) -> list[float]:
         return [0.0] * STRENGTH_DIM
     rel = [_clip(float(x) / 3.0, -3.0, 3.0) for x in st[:4]]
     ps = [_clip(float(x), 0.0, 1.0) for x in st[4:9]]
-    return [1.0] + rel + ps + [_clip(float(st[9]), 0.0, 3.0), _clip(float(st[10]) / 3.0, -3.0, 3.0)]
+    return (
+        [1.0]
+        + rel
+        + ps
+        + [_clip(float(st[9]), 0.0, 3.0), _clip(float(st[10]) / 3.0, -3.0, 3.0)]
+    )
 
 
 G_DIM_V = {1: G_DIM, 2: G_DIM + STRENGTH_DIM}
@@ -251,7 +310,11 @@ def joker_features(s: dict) -> tuple[list[int], list[list[float]]]:
         mult = val.get("mult")
         chips = val.get("chips")
         x = val.get("x")
-        other = [v for k, v in val.items() if k not in ("mult", "chips", "x") and isinstance(v, (int, float))]
+        other = [
+            v
+            for k, v in val.items()
+            if k not in ("mult", "chips", "x") and isinstance(v, (int, float))
+        ]
         xs.append(
             _onehot(4, _idx(EDITIONS, j.get("edition")))
             + [
@@ -284,15 +347,69 @@ CX_DIM = len(KINDS) + len(SETS) + 1 + 13 + 12 + len(HAND_NAMES)
 CAND2_DIM = 4
 CX_DIM_V = {1: CX_DIM, 2: CX_DIM + CAND2_DIM}
 _X_JOKERS = frozenset(
-    "j_duo j_trio j_family j_order j_tribe j_constellation j_madness j_vampire j_hologram j_obelisk j_lucky_cat "
-    "j_campfire j_glass j_throwback j_hit_the_road j_ramen j_yorick j_stencil j_steel_joker j_caino j_cavendish "
-    "j_card_sharp j_loyalty_card j_flower_pot j_seeing_double j_blackboard j_acrobat j_drivers_license j_baseball "
-    "j_ancient j_idol j_photograph j_triboulet j_bloodstone j_baron".split()
+    [
+        "j_duo",
+        "j_trio",
+        "j_family",
+        "j_order",
+        "j_tribe",
+        "j_constellation",
+        "j_madness",
+        "j_vampire",
+        "j_hologram",
+        "j_obelisk",
+        "j_lucky_cat",
+        "j_campfire",
+        "j_glass",
+        "j_throwback",
+        "j_hit_the_road",
+        "j_ramen",
+        "j_yorick",
+        "j_stencil",
+        "j_steel_joker",
+        "j_caino",
+        "j_cavendish",
+        "j_card_sharp",
+        "j_loyalty_card",
+        "j_flower_pot",
+        "j_seeing_double",
+        "j_blackboard",
+        "j_acrobat",
+        "j_drivers_license",
+        "j_baseball",
+        "j_ancient",
+        "j_idol",
+        "j_photograph",
+        "j_triboulet",
+        "j_bloodstone",
+        "j_baron",
+    ]
 )
 _SCALING = frozenset(
-    "j_green_joker j_ride_the_bus j_runner j_square j_wee j_constellation j_hologram j_vampire j_obelisk "
-    "j_lucky_cat j_campfire j_yorick j_flash j_red_card j_fortune_teller j_trousers j_madness j_castle j_hiker "
-    "j_glass j_throwback j_caino".split()
+    [
+        "j_green_joker",
+        "j_ride_the_bus",
+        "j_runner",
+        "j_square",
+        "j_wee",
+        "j_constellation",
+        "j_hologram",
+        "j_vampire",
+        "j_obelisk",
+        "j_lucky_cat",
+        "j_campfire",
+        "j_yorick",
+        "j_flash",
+        "j_red_card",
+        "j_fortune_teller",
+        "j_trousers",
+        "j_madness",
+        "j_castle",
+        "j_hiker",
+        "j_glass",
+        "j_throwback",
+        "j_caino",
+    ]
 )
 
 
@@ -305,7 +422,14 @@ def candidate_extra(c: dict, main: str | None) -> list[float]:
     x = (1.0 if item in _X_JOKERS else 0.0) - (1.0 if sold in _X_JOKERS else 0.0)
     sc = (1.0 if item in _SCALING else 0.0) - (1.0 if sold in _SCALING else 0.0)
     hand = PLANET_HAND.get(item)
-    return [x, sc, 1.0 if hand is not None and hand == main else 0.0, 1.0 if hand is not None else 0.0]
+    return [
+        x,
+        sc,
+        1.0 if hand is not None and hand == main else 0.0,
+        1.0 if hand is not None else 0.0,
+    ]
+
+
 _SELL_RE = re.compile(r"^sell ([a-z]_[a-z0-9_]+)")
 _USE_RE = re.compile(r"^use ([a-z]_[a-z0-9_]+)")
 
@@ -389,7 +513,9 @@ def candidate_features(cands: list[dict]) -> tuple[list[list[int]], list[list[fl
     return ids, xs
 
 
-def featurize(phase: str, s: dict, cands: list[dict], info: dict | None = None, version: int = 1) -> dict:
+def featurize(
+    phase: str, s: dict, cands: list[dict], info: dict | None = None, version: int = 1
+) -> dict:
     """version 1: the Phase 3 inputs; version 2 adds build strength (global)
     and candidate structure flags (see strength_features / candidate_extra)."""
     info = info or {}
@@ -398,7 +524,11 @@ def featurize(phase: str, s: dict, cands: list[dict], info: dict | None = None, 
     g = global_features(phase, s, info)
     if version >= 2:
         g = g + strength_features(info)
-        main = (info.get("main") or info.get("st_main")) if isinstance(info, dict) else None
+        main = (
+            (info.get("main") or info.get("st_main"))
+            if isinstance(info, dict)
+            else None
+        )
         cx = [x + candidate_extra(c, main) for x, c in zip(cx, cands)]
     cxd = CX_DIM_V[2 if version >= 2 else 1]
     return {

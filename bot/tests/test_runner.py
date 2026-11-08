@@ -1,7 +1,6 @@
 """GameRunner loop with a scripted fake client (no game instance)."""
 
 import pytest
-
 from balatro_rl.actions import Action, Decision, ExpertPolicy
 from balatro_rl.client import BalatroError
 from balatro_rl.runner import GameRunner, InfraError
@@ -9,7 +8,14 @@ from balatro_rl.state import parse
 
 
 def gs(state, won=False, ante=1):
-    return {"state": state, "won": won, "ante_num": ante, "round_num": 1, "money": 4, "hand": {"cards": [], "limit": 8}}
+    return {
+        "state": state,
+        "won": won,
+        "ante_num": ante,
+        "round_num": 1,
+        "money": 4,
+        "hand": {"cards": [], "limit": 8},
+    }
 
 
 class FakeClient:
@@ -42,8 +48,10 @@ class OneShot:
     def decide(self, g):
         run = parse(g)
         if g["state"] == "BLIND_SELECT":
-            c = [Action("select", [("select", {})], "select", {"value": 1}),
-                 Action("skip", [("skip", {})], "skip", {"value": 2})]
+            c = [
+                Action("select", [("select", {})], "select", {"value": 1}),
+                Action("skip", [("skip", {})], "skip", {"value": 2}),
+            ]
         else:
             c = [Action("cash_out", [("cash_out", {})], "cash_out", {"value": 1})]
         return Decision(g["state"], run, c)
@@ -63,7 +71,9 @@ def test_real_win_stops_the_loop():
 
 
 def test_error_bans_action_and_redecides():
-    err = BalatroError("skip", {}, {"code": -32003, "message": "nope", "data": {"name": "NOT_ALLOWED"}})
+    err = BalatroError(
+        "skip", {}, {"code": -32003, "message": "nope", "data": {"name": "NOT_ALLOWED"}}
+    )
     fc = FakeClient([("skip", err), ("select", gs("GAME_OVER"))])
     r = GameRunner(fc, OneShot(), ExpertPolicy()).play("RED", "WHITE", "t3")
     assert r.errors == 1 and not r.won
@@ -86,6 +96,8 @@ def test_seed_is_passed_but_hidden_from_generator():
 
     fc = FakeClient([("skip", gs("GAME_OVER"))])
     fc.state = dict(gs("BLIND_SELECT"), seed="ABCD1234")
-    r = GameRunner(fc, Spy(), ExpertPolicy()).play("RED", "WHITE", "t5", seed="ABCD1234")
+    r = GameRunner(fc, Spy(), ExpertPolicy()).play(
+        "RED", "WHITE", "t5", seed="ABCD1234"
+    )
     assert fc.seed == "ABCD1234" and r.seed == "ABCD1234"
     assert seen and not any(seen)

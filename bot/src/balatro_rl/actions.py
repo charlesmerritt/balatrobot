@@ -27,7 +27,12 @@ class Action:
         return float(self.features.get("value", 0.0))
 
     def to_json(self) -> dict:
-        return {"kind": self.kind, "calls": [[m, p] for m, p in self.calls], "label": self.label, "f": self.features}
+        return {
+            "kind": self.kind,
+            "calls": [[m, p] for m, p in self.calls],
+            "label": self.label,
+            "f": self.features,
+        }
 
 
 @dataclass
@@ -88,9 +93,19 @@ def summarize(run: Run) -> dict:
         "money": run.money,
         "deck_name": run.deck_name,
         "blind": (
-            {"type": blind.type, "name": blind.name, "score": blind.score, "effect": blind.effect} if blind else None
+            {
+                "type": blind.type,
+                "name": blind.name,
+                "score": blind.score,
+                "effect": blind.effect,
+            }
+            if blind
+            else None
         ),
-        "blinds": {k: {"name": b.name, "score": b.score, "status": b.status, "tag": b.tag_name} for k, b in run.blinds.items()},
+        "blinds": {
+            k: {"name": b.name, "score": b.score, "status": b.status, "tag": b.tag_name}
+            for k, b in run.blinds.items()
+        },
         "hands_left": run.round.hands_left,
         "discards_left": run.round.discards_left,
         "chips": run.round.chips,
@@ -98,17 +113,33 @@ def summarize(run: Run) -> dict:
         "hand": [card_str(c) for c in run.hand],
         "hand_limit": run.hand_limit,
         "jokers": [
-            {"key": j.key, "effect": j.effect, "edition": j.edition, "sell": j.sell, "eternal": j.eternal, "debuff": j.debuff}
+            {
+                "key": j.key,
+                "effect": j.effect,
+                "edition": j.edition,
+                "sell": j.sell,
+                "eternal": j.eternal,
+                "debuff": j.debuff,
+            }
             for j in run.jokers
         ],
         "joker_limit": run.joker_limit,
         "consumables": [{"key": c.key, "set": c.set} for c in run.consumables],
         "consumable_limit": run.consumable_limit,
-        "levels": {k: [v.level, v.chips, v.mult, v.played, v.played_this_round] for k, v in run.hands.items()},
+        "levels": {
+            k: [v.level, v.chips, v.mult, v.played, v.played_this_round]
+            for k, v in run.hands.items()
+        },
         "vouchers": sorted(run.used_vouchers),
         "unseen": deck,
-        "shop": [{"key": it.key, "set": it.set, "cost": it.cost, "edition": it.edition} for it in run.shop],
+        "shop": [
+            {"key": it.key, "set": it.set, "cost": it.cost, "edition": it.edition}
+            for it in run.shop
+        ],
         "shop_vouchers": [{"key": it.key, "cost": it.cost} for it in run.vouchers],
         "shop_packs": [{"key": it.key, "cost": it.cost} for it in run.packs],
-        "pack": [{"key": it.key, "set": it.set, "edition": it.edition, "label": it.label} for it in run.pack],
+        "pack": [
+            {"key": it.key, "set": it.set, "edition": it.edition, "label": it.label}
+            for it in run.pack
+        ],
     }

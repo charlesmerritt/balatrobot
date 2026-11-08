@@ -42,4 +42,6 @@ for t in ts:
 for t in ts:
     t.join()
 cnt = Counter(seeds)
-print(f"runs={len(seeds)} distinct={len(cnt)} repeated={[s for s, v in cnt.items() if v > 1]}")
+print(
+    f"runs={len(seeds)} distinct={len(cnt)} repeated={[s for s, v in cnt.items() if v > 1]}"
+)

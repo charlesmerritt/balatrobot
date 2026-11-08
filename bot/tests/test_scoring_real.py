@@ -21,7 +21,9 @@ def test_deterministic_exact_match(report):
     print()
     print(report.text(show=15))
     assert report.det > 0
-    assert report.det_rate >= TARGET_EXACT, f"exact match {report.det_rate:.3f} < {TARGET_EXACT}"
+    assert report.det_rate >= TARGET_EXACT, (
+        f"exact match {report.det_rate:.3f} < {TARGET_EXACT}"
+    )
 
 
 def test_random_plays_within_bounds(report):

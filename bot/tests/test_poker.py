@@ -46,7 +46,12 @@ def test_high_card_tie_breaks_by_suit_nominal():
 
 def test_contains_flags():
     ev = evaluate(cards("KD KS KC 3C 3D"))
-    assert "Full House" in ev and "Two Pair" in ev and "Pair" in ev and "Three of a Kind" in ev
+    assert (
+        "Full House" in ev
+        and "Two Pair" in ev
+        and "Pair" in ev
+        and "Three of a Kind" in ev
+    )
     assert "Four of a Kind" not in ev and "Flush" not in ev
     ev = evaluate(cards("KD KS KC KH 3D"))
     assert "Two Pair" not in ev  # a quad is a single group

@@ -360,7 +360,9 @@ def parse(gs: dict, mask_hidden: bool = True) -> Run:
         )
     hand_area = _obj(gs.get("hand"))
     hand = [PlayingCard.from_json(c, mask_hidden) for c in _area_cards(gs, "hand")]
-    deck_cards = [PlayingCard.from_json(c, mask_hidden=False) for c in _area_cards(gs, "cards")]
+    deck_cards = [
+        PlayingCard.from_json(c, mask_hidden=False) for c in _area_cards(gs, "cards")
+    ]
     deck = Counter(c.kind() for c in deck_cards)
     unseen = Counter(deck)
     unseen_list = [replace(c, id=0, hidden=False, forced=False) for c in deck_cards]
@@ -401,8 +403,12 @@ def parse(gs: dict, mask_hidden: bool = True) -> Run:
         deck_size=len(deck_cards),
         unseen=unseen,
         shop=[ShopItem.from_json(i, c) for i, c in enumerate(_area_cards(gs, "shop"))],
-        vouchers=[ShopItem.from_json(i, c) for i, c in enumerate(_area_cards(gs, "vouchers"))],
-        packs=[ShopItem.from_json(i, c) for i, c in enumerate(_area_cards(gs, "packs"))],
+        vouchers=[
+            ShopItem.from_json(i, c) for i, c in enumerate(_area_cards(gs, "vouchers"))
+        ],
+        packs=[
+            ShopItem.from_json(i, c) for i, c in enumerate(_area_cards(gs, "packs"))
+        ],
         pack=[ShopItem.from_json(i, c) for i, c in enumerate(_area_cards(gs, "pack"))],
         used_vouchers=frozenset(uv.keys()) if isinstance(uv, dict) else frozenset(),
         unseen_cards=unseen_list,

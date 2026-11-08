@@ -6,23 +6,37 @@ from helpers import cards, full_deck_specs, joker, make_run
 
 
 def shop_run(jokers=(), money=10, ante=1, levels=None):
-    return make_run("", full_deck_specs(), jokers=jokers, money=money, ante=ante, state="SHOP", levels=levels)
+    return make_run(
+        "",
+        full_deck_specs(),
+        jokers=jokers,
+        money=money,
+        ante=ante,
+        state="SHOP",
+        levels=levels,
+    )
 
 
 def test_jokers_add_value_and_planets_level_main_hand():
     run = shop_run()
     ev = BuildEval(cards(full_deck_specs()), n=16, seed=1)
     V = Valuer(run, ev)
-    (v_jolly, k, _), = V.joker_options(joker("j_jolly"), 3)
+    ((v_jolly, k, _),) = V.joker_options(joker("j_jolly"), 3)
     assert k is None and v_jolly > 0.1
     # a pure-economy joker with no scoring effect is worth less than Jolly early
-    (v_credit, _, _), = V.joker_options(joker("j_credit_card"), 1)
+    ((v_credit, _, _),) = V.joker_options(joker("j_credit_card"), 1)
     assert v_credit < v_jolly
     assert V.planet_value("c_mercury") > V.planet_value("c_neptune")
 
 
 def test_full_slots_offer_swaps():
-    jk = [joker("j_joker"), joker("j_jolly"), joker("j_zany"), joker("j_mad"), joker("j_credit_card")]
+    jk = [
+        joker("j_joker"),
+        joker("j_jolly"),
+        joker("j_zany"),
+        joker("j_mad"),
+        joker("j_credit_card"),
+    ]
     run = shop_run(jokers=jk, money=20)
     ev = BuildEval(cards(full_deck_specs()), n=12, seed=1)
     V = Valuer(run, ev)

@@ -29,10 +29,10 @@ from balatro_rl.scoring import score_run
 from balatro_rl.sim import (
     SUITS,
     Ctx,
-    default_action,
     RoundState,
     UnseenStats,
     cval,
+    default_action,
     hold_value,
     keep_options,
     rollout,
@@ -84,7 +84,9 @@ class PlayCand:
             "money": round(self.money, 2),
             "n_mc": self.n,
             "value": round(self.value, 5),
-            "mode": getattr(self, "mode", "mc" if self.n else ("win" if self.certain else "")),
+            "mode": getattr(
+                self, "mode", "mc" if self.n else ("win" if self.certain else "")
+            ),
             "prior": bool(getattr(self, "prior", False)),
         }
 
@@ -135,8 +137,13 @@ def most_played_hands(run: Run) -> set[str]:
 
 
 class Planner:
-    def __init__(self, budget: float = 0.8, seed: int | None = None, prior_bonus: float | None = None,
-                 hl_weight: float = 0.003):
+    def __init__(
+        self,
+        budget: float = 0.8,
+        seed: int | None = None,
+        prior_bonus: float | None = None,
+        hl_weight: float = 0.003,
+    ):
         self.budget = budget
         self.prior_bonus = PRIOR_BONUS if prior_bonus is None else prior_bonus
         self.hl_weight = hl_weight
@@ -173,7 +180,9 @@ class Planner:
                 padded.append(idx)
             subsets = padded
         if not subsets:
-            subsets = [tuple(range(min(n, limit if not ctx.psychic else 5)))] if n else []
+            subsets = (
+                [tuple(range(min(n, limit if not ctx.psychic else 5)))] if n else []
+            )
         for idx in set(subsets):
             r = score_run(run, list(idx))
             pc = PlayCand(
@@ -196,15 +205,23 @@ class Planner:
         best = ranked[0]
 
         # ---- 2. immediate win ---------------------------------------------
-        winners = [p for p in ranked if p.score_min >= need and not getattr(p, "blind", False)]
-        likely = [p for p in ranked if p.score >= need and not getattr(p, "blind", False)]
-        if winners or (likely and (run.round.hands_left <= 1 or run.round.discards_left == 0)):
+        winners = [
+            p for p in ranked if p.score_min >= need and not getattr(p, "blind", False)
+        ]
+        likely = [
+            p for p in ranked if p.score >= need and not getattr(p, "blind", False)
+        ]
+        if winners or (
+            likely and (run.round.hands_left <= 1 or run.round.discards_left == 0)
+        ):
             pool = winners or likely
             for p in pool:
                 p.certain = bool(winners)
                 p.p_clear = 1.0 if winners else 0.7
                 # prefer money, then fewer cards played, then score
-                p.value = p.p_clear + 0.004 * p.money - 0.0001 * len(p.idx) + 1e-9 * p.score
+                p.value = (
+                    p.p_clear + 0.004 * p.money - 0.0001 * len(p.idx) + 1e-9 * p.score
+                )
             others = [p for p in ranked if p not in pool][:3]
             for p in others:
                 p.value = 0.5 * min(1.0, p.score / max(need, 1)) * 0.9
@@ -234,7 +251,9 @@ class Planner:
                 if len(full) >= limit:
                     continue
                 rest = [i for i in range(n) if i not in full]
-                rest.sort(key=lambda i: (hand[i].known, cval(hand[i]) + hold_value(hand[i])))
+                rest.sort(
+                    key=lambda i: (hand[i].known, cval(hand[i]) + hold_value(hand[i]))
+                )
                 add = rest[: limit - len(full)]
                 idx = tuple(sorted(full + tuple(add)))
                 q = plays.get(idx)
@@ -243,7 +262,14 @@ class Planner:
                 if q is None:
                     # padded with face-down cards: scored per Monte Carlo
                     # sample once their identity is drawn
-                    q = PlayCand("play", tuple(i for i in idx if i not in forced), "", p.score, p.score_min, p.hand_name)
+                    q = PlayCand(
+                        "play",
+                        tuple(i for i in idx if i not in forced),
+                        "",
+                        p.score,
+                        p.score_min,
+                        p.hand_name,
+                    )
                     q._full = idx  # type: ignore[attr-defined]
                     q.money = p.money
                     q.blind = True  # type: ignore[attr-defined]
@@ -265,8 +291,14 @@ class Planner:
                     continue
                 seen_full.add(idx)
                 base = plays.get(tuple(full))
-                q = PlayCand("play", tuple(i for i in idx if i not in forced), "", base.score if base else 0.0, 0.0,
-                             base.hand_name if base else "High Card")
+                q = PlayCand(
+                    "play",
+                    tuple(i for i in idx if i not in forced),
+                    "",
+                    base.score if base else 0.0,
+                    0.0,
+                    base.hand_name if base else "High Card",
+                )
                 q._full = idx  # type: ignore[attr-defined]
                 q.blind = True  # type: ignore[attr-defined]
                 q.label = f"blind play {len(idx) - len(full)} face-down + {len(full)}"
@@ -277,7 +309,14 @@ class Planner:
             us = UnseenStats.of(unseen)
             max_disc = limit - (1 if forced else 0)
             keeps = keep_options(
-                hand, ctx, us, discards_left, msuit, max_discard=max_disc, made_score=best.score, exhaustive=True
+                hand,
+                ctx,
+                us,
+                discards_left,
+                msuit,
+                max_discard=max_disc,
+                made_score=best.score,
+                exhaustive=True,
             )
             keep_sets = [(tuple(k.keep), k.label) for k in keeps]
             for p in cands[:3]:
@@ -299,17 +338,34 @@ class Planner:
         prior = None
         if ctx.psychic is False and not hidden:
             kind, pidx = default_action(
-                ctx, list(hand), run.unseen_cards, hands_left, discards_left, need, msuit, run.deck_size
+                ctx,
+                list(hand),
+                run.unseen_cards,
+                hands_left,
+                discards_left,
+                need,
+                msuit,
+                run.deck_size,
             )
-            full_idx = tuple(sorted(set(pidx) | set(forced))) if kind == "play" else tuple(sorted(pidx))
+            full_idx = (
+                tuple(sorted(set(pidx) | set(forced)))
+                if kind == "play"
+                else tuple(sorted(pidx))
+            )
             for p in cands:
-                if p.kind == kind and (getattr(p, "_full", None) == full_idx if kind == "play" else p.idx == tuple(i for i in full_idx if i not in forced)):
+                if p.kind == kind and (
+                    getattr(p, "_full", None) == full_idx
+                    if kind == "play"
+                    else p.idx == tuple(i for i in full_idx if i not in forced)
+                ):
                     prior = p
                     break
             if prior is None and kind == "discard":
                 disc = tuple(i for i in full_idx if i not in forced)
                 if disc:
-                    prior = PlayCand("discard", disc, f"discard {len(disc)} (rollout policy)")
+                    prior = PlayCand(
+                        "discard", disc, f"discard {len(disc)} (rollout policy)"
+                    )
                     cands.append(prior)
             elif prior is None and kind == "play":
                 q = plays.get(full_idx)
@@ -330,7 +386,10 @@ class Planner:
                 p.p_clear = 0.99 if p is best else 0.5
                 p.value = p.p_clear + 0.004 * p.money
                 p.mode = "comfortable"  # type: ignore[attr-defined]
-            self.last_stats = {"mode": "comfortable", "ms": (time.perf_counter() - t0) * 1000}
+            self.last_stats = {
+                "mode": "comfortable",
+                "ms": (time.perf_counter() - t0) * 1000,
+            }
             return sorted(cands, key=lambda p: -p.value)
         deadline = t0 + self.budget
         unseen = list(run.unseen_cards)
@@ -358,7 +417,11 @@ class Planner:
                 break
             keep_n = max(2, len(alive) // 2) if stage == 0 else max(2, len(alive) // 2)
             # stop early when the leader is clear
-            if len(alive) >= 2 and alive[0].n >= 8 and alive[0].value - alive[1].value > 0.25:
+            if (
+                len(alive) >= 2
+                and alive[0].n >= 8
+                and alive[0].value - alive[1].value > 0.25
+            ):
                 alive = alive[:1]
                 break
             alive = alive[:keep_n]
@@ -385,7 +448,9 @@ class Planner:
 
     # ------------------------------------------------------------------
     @staticmethod
-    def _discard_for(hand, keep: set[int], forced: list[int], max_disc: int) -> tuple[int, ...]:
+    def _discard_for(
+        hand, keep: set[int], forced: list[int], max_disc: int
+    ) -> tuple[int, ...]:
         rest = [i for i in range(len(hand)) if i not in keep and i not in forced]
         # discard face-down / low cards first, keep Steel/Gold if possible
         rest.sort(key=lambda i: (hand[i].known, cval(hand[i]) + hold_value(hand[i])))
@@ -409,7 +474,11 @@ class Planner:
         boss = run.boss_name
         if boss == "The Tooth" and not run.has_joker("j_chicot"):
             m -= len(idx)
-        if boss == "The Ox" and r.hand_name in ox_names and not run.has_joker("j_chicot"):
+        if (
+            boss == "The Ox"
+            and r.hand_name in ox_names
+            and not run.has_joker("j_chicot")
+        ):
             m -= min(run.money, 30)
         if boss == "The Arm" and not run.has_joker("j_chicot"):
             lv = run.hands.get(r.hand_name)
@@ -427,7 +496,9 @@ class Planner:
             if not c.known:
                 j = len(pile) - 1
                 if mark:
-                    while j >= 0 and not (pile[j].rank in ("J", "Q", "K") and not pile[j].is_stone):
+                    while j >= 0 and not (
+                        pile[j].rank in ("J", "Q", "K") and not pile[j].is_stone
+                    ):
                         j -= 1
                     if j < 0:
                         j = len(pile) - 1

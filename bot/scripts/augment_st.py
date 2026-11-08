@@ -28,9 +28,20 @@ PHASES = ("SHOP", "BLIND_SELECT", "SMODS_BOOSTER_OPENED")
 
 
 def build_key(s: dict) -> str:
-    return json.dumps([s.get("jokers"), s.get("levels"), s.get("unseen") if not s.get("hand") else [s.get("unseen"), s.get("hand")],
-                       s.get("vouchers"), s.get("hand_limit"), s.get("joker_limit"), s.get("deck_name"),
-                       s.get("blinds"), s.get("ante")], sort_keys=True)
+    return json.dumps(
+        [
+            s.get("jokers"),
+            s.get("levels"),
+            s.get("unseen") if not s.get("hand") else [s.get("unseen"), s.get("hand")],
+            s.get("vouchers"),
+            s.get("hand_limit"),
+            s.get("joker_limit"),
+            s.get("deck_name"),
+            s.get("blinds"),
+            s.get("ante"),
+        ],
+        sort_keys=True,
+    )
 
 
 def work(fn: str) -> tuple[str, int, int]:
@@ -86,7 +97,10 @@ def main() -> None:
     t0 = time.time()
     with Pool(args.procs) as p:
         for fn, n_new, n_hit in p.imap_unordered(work, files):
-            print(f"{fn}: {n_new} evaluated, {n_hit} cached, {time.time() - t0:.0f}s", flush=True)
+            print(
+                f"{fn}: {n_new} evaluated, {n_hit} cached, {time.time() - t0:.0f}s",
+                flush=True,
+            )
 
 
 if __name__ == "__main__":
