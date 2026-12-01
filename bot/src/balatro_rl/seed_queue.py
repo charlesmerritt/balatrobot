@@ -1,12 +1,13 @@
 """Seeds queued by hand for a PPO run: the dashboard adds to the queue, the trainer works through it.
 
 The user may put chosen seeds into training on purpose (hard cases, n games each; see the seed rule in
-HANDOFF.md). Nothing here picks seeds automatically, and eval windows never use queued seeds.
+HANDOFF.md). The trainer's replay cycles also queue seeds here (`kind` "hard", picked by
+`balatro_rl.hard_cases`); requests from the dashboard have no kind. Eval windows never use queued seeds.
 
 Files in runs/rl/<name>/:
 
 - seed_queue.jsonl  requests, append-only (written by the dashboard):
-  {"batch", "ts", "mode": "probe" | "train", "seeds": [{"seed", "n"}]}, or {"clear": true, "ts"}, which
+  {"batch", "ts", "mode": "probe" | "train", "seeds": [{"seed", "n"}], "kind"?: "hard"}, or {"clear": true, "ts"}, which
   drops every earlier request's unplayed games;
 - seed_queue_done.json  games played per batch and seed, {batch: {seed: k}} (written by the trainer only).
 
@@ -75,6 +76,21 @@ class SeedQueue:
         self._append(req)
         return req
 
+    def add_counts(self, counts: dict[str, int], mode: str, kind: str) -> dict:
+        """Queue counts[seed] games on each seed in one request tagged `kind` (the trainer's replay cycles)."""
+        if mode not in MODES:
+            raise ValueError("mode is probe or train")
+        seeds = parse_seeds(list(counts))
+        req = {
+            "batch": f"{kind[:1]}{time.time_ns() // 1000 % 10**12}",
+            "ts": round(time.time(), 1),
+            "mode": mode,
+            "kind": kind,
+            "seeds": [{"seed": s, "n": max(1, min(MAX_N, int(counts[s])))} for s in seeds],
+        }
+        self._append(req)
+        return req
+
     def clear(self) -> int:
         """Drop every queued game not played yet; returns how many were dropped."""
         left = sum(p["left"] for p in self.pending())
@@ -84,7 +100,7 @@ class SeedQueue:
     # -- both ----------------------------------------------------------------------------------------------
 
     def pending(self) -> list[dict]:
-        """Games still to play, oldest request first: [{"batch", "mode", "seed", "n", "done", "left"}]."""
+        """Games still to play, oldest request first: [{"batch", "mode", "kind", "seed", "n", "done", "left"}]."""
         reqs: list[dict] = []
         for r in self._requests():
             if r.get("clear"):
@@ -111,6 +127,7 @@ class SeedQueue:
                         {
                             "batch": r["batch"],
                             "mode": r["mode"],
+                            "kind": r.get("kind"),
                             "seed": s["seed"],
                             "n": s["n"],
                             "done": k,

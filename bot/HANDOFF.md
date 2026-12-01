@@ -11,9 +11,22 @@ Train with many headless instances in parallel. **Don't cheat.**
 
 ### Fairness rules we hold ourselves to
 
-- Never call `set`, `add`, `load`, `save`.
-- **Seeds (user rule, 2026-10-25, replaces "never pass seed")**: passing
-  `seed` to `start` is allowed only if each seed is random:
+- **Two formulations (user, 2026-11-20, see
+  `docs/adr/0001-seed-observability-is-explicit.md`)**: Balatro is treated
+  as a POMDP whose observation either includes the seed or not, and every
+  run, model and evaluation declares which:
+  - **unseeded** (the main problem): the policy never observes the seed or
+    anything derived from it (deck order, RNG state, save files, outcomes of
+    other games on the same seed). The rules below apply to it.
+  - **seeded**: the seed is observable, so replaying a seed, `save` / `load`
+    snapshots and learning a policy for one seed are part of the problem.
+  - No API call is banned outright; what matters is which formulation a use
+    belongs to. Results of one formulation are never reported as the other.
+    `set` / `add` change the game itself, so a game using them belongs to
+    neither formulation (tests and diagnostics only).
+- **Seeds in the unseeded formulation (user rule, 2026-10-25, replaces
+  "never pass seed")**: passing `seed` to `start` is allowed only if each
+  seed is random:
   - generate each seed with a CSPRNG in the runner (`balatro_rl/seeds.py`:
     `secrets.choice`, 8 chars of the vanilla alphabet `1-9` + `A-Z` minus
     `O`, matching `random_string` in misc_functions.lua);
@@ -33,6 +46,15 @@ Train with many headless instances in parallel. **Don't cheat.**
     training on the same seeds again and again; seeds the user inserts by
     hand are a curriculum decision and are allowed. Eval windows and
     headline numbers still use fresh random seeds only.
+  - **Replay games (user, 2026-11-19/20, ADR 0001)**: a seed's first
+    training game is unseeded, even when queued by hand. Any further training
+    game on a seed training has already played is a replay game: a queued
+    seed's 2nd..nth game, hard cases (lost runs replayed on their seed or from
+    `save` snapshots, capped at 20% of training) and replays of recorded human
+    runs. Replay games are seeded experience: an unseeded policy may train on
+    them (it never observes the seed), but they are marked as replays, never
+    pooled with unseeded games, and never count in an unseeded evaluation or
+    the headline number.
   - the seed is logged per game in `runs/eval/<name>.jsonl` (`seed`) so
     results are reproducible; not in decision logs.
   - Checked in game source: `G.GAME.seeded` (set when `args.seed` is given,
@@ -78,6 +100,40 @@ Train with many headless instances in parallel. **Don't cheat.**
 - [x] Training dashboard + control panel (2026-11-06..08) — see "Dashboard
       status". Reading at ppo2 v50 (2026-11-08): greedy win rate improving,
       +1.3 points per 1k training games (95% CI +0.2..+2.4).
+
+## ppo3 status (2026-11-30) — play phase unfrozen, hard-case replay cycles
+
+- **Why**: the user asked for training on both the play and the shop phase,
+  and for lost / hard seeds to be remembered and replayed in cycles that
+  alternate with fresh random seeds.
+- **Play-phase repair first** (`scripts/distill_play.py`): ppo2 never trained
+  SELECTING_HAND, but its shared layers drifted. ppo2 v179's held-out
+  tie-aware agreement with the planner on plays was 87.4% (BC: 99.2%).
+  Fine-tuning ppo2 v179 for 20 epochs at lr 1e-3 (~50 s on the 3060) gave
+  98.0% on plays with 98.5% argmax agreement with ppo2 on the shop (99.0%
+  packs, 99.9% blind select). The critic was left unchanged. Output:
+  `runs/bc/ppo2play/net.pt`, copied to `runs/rl/ppo2/ckpt_v179_play.pt` so
+  the dashboard's lineage reads ppo1 -> ppo2 -> ppo3.
+- **Hard cases** (`balatro_rl/hard_cases.py`, `runs/rl/<name>/hard_cases.jsonl`):
+  a regular fresh-seed training game that is lost, or won on the last hand of
+  the last blind, adds its seed. Every `--replay-every 384` fresh-seed
+  training games, the trainer queues a cycle of `--replay-games 96` games on
+  pool seeds through the seed queue (kind "hard"), least replayed first. That
+  is 20% of training, the cap, which `train.py` enforces. A seed retires after
+  `--replay-max 3` replays or 2 replay wins. Replay records carry `replay:
+  "hard"` and `seeded.kind`, and are left out of `recent200`. Since this
+  change, hand-queued seeded games are also left out of `recent200`, so
+  `recent200` is fresh-seed only. Metrics lines add `batch_replay`,
+  `replay_games` and `hard_active`. Each cycle logs a `replay_cycle` event.
+- **Run `ppo3`** (started 2026-11-30, 12 actors, CHECKERED/WHITE):
+  `train.py --name ppo3 --init runs/rl/ppo2/ckpt_v179_play.pt --phases
+  SHOP,SMODS_BOOSTER_OPENED,BLIND_SELECT,SELECTING_HAND --lr 3e-4 --epochs 6
+  --kl-bc 0.01 --games-per-update 96 --ent 0.003 --value-warmup 2
+  --replay-every 384 --replay-games 96 --replay-max 3`. The KL anchor is
+  still bc2. Log: `runs/rl/ppo3/train.log`. Stop / resume from the
+  dashboard (`scripts/dashboard.py --run ppo3`) or `kill -TERM <pid>`.
+- Compare against ppo2's last greedy windows (v172-177: 55-58%, 60 games
+  each). Greedy eval now also lets the network choose plays.
 
 ## Dashboard status (2026-11-08) — learning curve, control panel
 

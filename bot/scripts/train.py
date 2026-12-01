@@ -8,8 +8,10 @@
 Actors: one *process* per game instance (spawned; no torch inside). Each
 plays whole games through `GameRunner` with the expert as candidate
 generator and `NetPolicy` (numpy forward of the latest weights, reloaded at
-every game start) deciding the shop / pack / blind-select phases; the
-planner keeps the play phase. A fraction of games (`--eval-every`) is
+every game start) deciding the phases in `--phases` (default shop / pack /
+blind select; add SELECTING_HAND to choose among the planner's plays too,
+after scripts/distill_play.py has re-taught a shop-only net the play phase);
+the expert decides the rest. A fraction of games (`--eval-every`) is
 played greedily with the current weights and only used for the learning
 curve (never for training). Every game uses a fresh CSPRNG seed.
 
@@ -43,6 +45,16 @@ runs/rl/<name>/seed_queue.jsonl holds seeds queued by hand, n games each
 never trained on. Queued games take precedence over the regular schedule and
 survive a stop (the next trainer plays the rest). Eval windows always use
 fresh random seeds.
+
+Replay cycles (`--replay-every N`, off by default): regular training games
+that are lost, or won only on the last hand of the last blind, add their seed
+to runs/rl/<name>/hard_cases.jsonl (`balatro_rl.hard_cases`). After every N
+fresh-seed training games the trainer queues a cycle of `--replay-games`
+games on those seeds (least replayed first; a seed retires after
+`--replay-max` replays or 2 replay wins) through the seed queue, kind "hard".
+Replays are replay games (ADR 0001): trained on, marked `replay` on their
+records, kept out of the recent-200 fresh-seed win rate, never in eval
+windows. Hard cases stay <= 20% of training games.
 
 --resume reads deck / stake / phases / shop config from config.json; every
 other setting takes its command-line value (the dashboard's Resume passes the
@@ -633,6 +645,14 @@ def main() -> None:
         help="every k-th game per actor is a greedy eval game (0 = none)",
     )
     ap.add_argument("--eval-window", type=int, default=60)
+    ap.add_argument(
+        "--replay-every",
+        type=int,
+        default=0,
+        help="after every N fresh-seed training games, queue a replay cycle of hard seeds (0 = off)",
+    )
+    ap.add_argument("--replay-games", type=int, default=96, help="games in one replay cycle")
+    ap.add_argument("--replay-max", type=int, default=3, help="replays of one hard seed at most")
     ap.add_argument("--max-updates", type=int, default=100000)
     ap.add_argument(
         "--dashboard",
@@ -660,6 +680,13 @@ def main() -> None:
     args = ap.parse_args()
     if args.instances > MAX_INSTANCES:
         raise SystemExit(f"at most {MAX_INSTANCES} instances")
+    from balatro_rl.hard_cases import MAX_REPLAY_SHARE
+
+    if args.replay_every and args.replay_games / (args.replay_every + args.replay_games) > MAX_REPLAY_SHARE + 1e-9:
+        raise SystemExit(
+            f"replay cycles would be {args.replay_games}/{args.replay_every + args.replay_games} of training; "
+            f"hard cases are capped at {MAX_REPLAY_SHARE:.0%}"
+        )
     run_dir = ROOT / "runs/rl" / args.name
     if args.resume:
         saved = json.loads((run_dir / "config.json").read_text())
@@ -755,9 +782,11 @@ def main() -> None:
     (run_dir / "control.json").write_text(
         json.dumps({"instances": target, "rev": control_rev})
     )
+    from balatro_rl.hard_cases import HardCases
     from balatro_rl.seed_queue import SeedQueue
 
     seed_queue = SeedQueue(run_dir)
+    hard = HardCases(run_dir, max_replays=args.replay_max)
     seeds_out: Counter = (
         Counter()
     )  # (batch, seed) -> games handed to actors and not finished yet
@@ -828,7 +857,9 @@ def main() -> None:
             k = (p["batch"], p["seed"])
             give = min(room, p["left"] - seeds_out[k])
             for _ in range(give):
-                seed_q.put({"batch": p["batch"], "seed": p["seed"], "mode": p["mode"]})
+                seed_q.put(
+                    {"batch": p["batch"], "seed": p["seed"], "mode": p["mode"], "kind": p.get("kind")}
+                )
             seeds_out[k] += max(0, give)
             room -= max(0, give)
 
@@ -844,6 +875,34 @@ def main() -> None:
             control_rev, target = c["rev"], want
             rescale(target)
             print(f"  control: {target} actors", flush=True)
+        feed_seeds()
+
+    def maybe_replay_cycle() -> None:
+        """Queue a replay cycle once `--replay-every` fresh-seed training games have passed since the last."""
+        if not args.replay_every or learner.counters["fresh_since_cycle"] < args.replay_every:
+            return
+        if any(p.get("kind") == "hard" for p in seed_queue.pending()):
+            return  # the last cycle is not finished yet
+        picks = hard.pick(args.replay_games)
+        if not picks:
+            return  # nothing hard yet: keep counting
+        req = seed_queue.add_counts(picks, "train", "hard")
+        learner.counters["fresh_since_cycle"] = 0
+        learner.counters["replay_cycles"] += 1
+        log_event(
+            run_dir,
+            "replay_cycle",
+            version=learner.version,
+            batch=req["batch"],
+            games=sum(picks.values()),
+            seeds=len(picks),
+            pool_active=len(hard.active()),
+            train_games=n_train_games,
+        )
+        print(
+            f"  replay cycle {req['batch']}: {sum(picks.values())} games on {len(picks)} hard seeds",
+            flush=True,
+        )
         feed_seeds()
 
     try:
@@ -883,8 +942,13 @@ def main() -> None:
                 rec["version"] = m["version"]
                 rec["eval"] = m["eval"]
                 rec["ts"] = round(time.time(), 1)
+                kind = (m.get("seeded") or {}).get("kind")
                 if m.get("seeded"):
                     rec["seeded"] = {"batch": m["seeded"].get("batch"), "mode": "train"}
+                    if kind:
+                        rec["seeded"]["kind"] = kind
+                if kind == "hard":
+                    rec["replay"] = "hard"
                 if m["eval"]:
                     eval_f.write(json.dumps(rec) + "\n")
                     eval_f.flush()
@@ -915,7 +979,14 @@ def main() -> None:
                 else:
                     train_f.write(json.dumps(rec) + "\n")
                     train_f.flush()
-                    recent.append(rec)
+                    if kind == "hard":
+                        hard.record_replay(rec, m["seeded"].get("batch"))
+                        learner.counters["replay_games"] += 1
+                    elif not m.get("seeded"):  # a fresh-seed game
+                        recent.append(rec)
+                        hard.consider(rec)
+                        learner.counters["fresh_since_cycle"] += 1
+                        maybe_replay_cycle()
                     n_train_games += 1
                     learner.counters["train_games"] = n_train_games
                     if m["steps"]:
@@ -943,6 +1014,9 @@ def main() -> None:
                     "eval_games": learner.counters["eval_games"],
                     "infra": learner.counters["infra"],
                     "batch_games": len(buf),
+                    "batch_replay": sum(1 for g in buf if g["rec"].get("replay")),
+                    "replay_games": learner.counters["replay_games"],
+                    "hard_active": len(hard.active()),
                     "batch_win_rate": rw["win_rate"],
                     "batch_mean_ante": rw["mean_ante"],
                     "recent200": summarize_games(list(recent)),
