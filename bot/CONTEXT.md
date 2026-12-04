@@ -19,7 +19,8 @@ A hand-written score of a candidate move, comparable only among the candidates o
 _Avoid_: expert value, reward
 
 **Planner**:
-The search over plays and discards within a round that uses the exact scoring engine.
+The search over plays and discards within a round that uses the exact scoring engine. A heuristic for tactics:
+it advises the policy's plays and discards, and does not make them.
 _Avoid_: solver, play policy
 
 **Heuristic**:
@@ -39,14 +40,24 @@ buy, how to use money, whether to skip a blind for its tag). Learned from experi
 _Avoid_: macro
 
 **Tactics**:
-Decisions aimed at winning the current round: which cards to play or discard, and the order of the jokers. Close
-to deterministic, so search with the scoring engine decides them.
+Decisions aimed at winning the current round: which cards to play or discard, and the order of the jokers. Made
+by the policy, which follows the planner closely early in a run and less so as the run goes on.
 _Avoid_: micro, hand play
 
 **Intent**:
 The learned, unnamed state the strategy level carries through a run and updates at each strategy decision;
 every move is chosen conditioned on it.
 _Avoid_: plan, goal, archetype
+
+**Build**:
+What a run owns that shapes how it scores: its jokers, hand levels, deck composition, vouchers and held
+consumables. Strategy decisions change the build; tactics use it.
+_Avoid_: deck (for the whole build), loadout
+
+**Synergy**:
+Pieces of a build whose combined effect exceeds the sum of their separate effects, such as a joker that rewards
+flushes together with levels of Flush. A property of the build, never of a single play.
+_Avoid_: combo, archetype, commitment
 
 **Run setup**:
 The deck and stake a run is played on. Part of what every decision sees, so one agent can play any setup.
@@ -90,6 +101,16 @@ _Avoid_: repeat, seeded game (for one game)
 Games whose results count in a reported win rate, always within one formulation. An unseeded evaluation uses
 fresh random seeds only.
 _Avoid_: test, benchmark (for a single seed)
+
+**Start state**:
+Where a training game begins: a fresh deal, a hard case or a staged start. Any start but a fresh deal makes the
+game a replay game.
+_Avoid_: checkpoint (that is a saved policy), save (for the concept)
+
+**Staged start**:
+A start state made by hand, holding part or all of a deep build, so the policy experiences builds it would rarely
+reach by chance. A person chooses where the game starts, never how it is played.
+_Avoid_: scenario, puzzle, curriculum (for one state)
 
 **Hard case**:
 An unfavourable state from a lost run, kept so training can replay it and learn the right moves when the run is
