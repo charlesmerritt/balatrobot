@@ -1,0 +1,1562 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Training Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Kreon:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #141c20;
+  --frame: #0f1619;
+  --panel: #2c4550;
+  --panel-2: #253c46;
+  --panel-3: #1e313a;
+  --grid: #3d5964;
+  --text: #ece7da;
+  --text-2: #c5cbc6;
+  --text-3: #95a6a8;
+  --gold: #f5d066;
+  --gold-2: #c9b06a;
+  --ink: #2a2116;
+  --coral: #f2675a;
+  --coral-hi: #ff8676;
+  --coral-lo: #c63c30;
+  --casing: #1d1715;
+  --chips: #4aa9ec;
+  --track: #2a2321;
+  --ok: #7dd08f;
+  --warn: #f2b046;
+  --bad: #ff8b7c;
+  --font: "Kreon", "Roboto Slab", "Rockwell", Georgia, serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }  /* also over author display rules (.ctl-grid, ...) */
+html, body { margin: 0; }
+body {
+  background: radial-gradient(ellipse at 50% -10%, #22323a 0%, var(--bg) 60%) fixed, var(--bg);
+  color: var(--text);
+  font: 16px/1.4 var(--font);
+  min-height: 100vh;
+}
+.wrap { max-width: 1120px; margin: 0 auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.panel {
+  position: relative;
+  min-width: 0;
+  padding: 18px 22px 20px;
+  background:
+    radial-gradient(rgba(255,255,255,.035) 1px, transparent 1.2px) 0 0 / 4px 4px,
+    linear-gradient(180deg, #304b57, var(--panel) 40%, #29414b);
+  border: 3px solid var(--frame);
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.05), inset 0 0 70px rgba(0,0,0,.28), 0 8px 20px rgba(0,0,0,.35);
+  transition: opacity .2s;
+}
+.loading .panel { opacity: .8; }
+h1, h2 { margin: 0; color: var(--gold); text-shadow: 0 2px 0 rgba(0,0,0,.45); font-weight: 700; }
+h1 { font-size: 34px; }
+h2 { font-size: 22px; }
+.hint { margin: 2px 0 12px; color: var(--text-3); font-size: 14px; }
+
+/* filters */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; font-size: 15px; color: var(--text-2); }
+.filters label { display: inline-flex; align-items: center; gap: 8px; }
+select, .seg button {
+  font: inherit; color: var(--text); background: var(--panel-3);
+  border: 2px solid var(--frame); border-radius: 8px; padding: 4px 10px; cursor: pointer;
+}
+.seg { display: inline-flex; gap: 0; align-items: center; }
+.seg .seg-label { margin-right: 8px; }
+.seg button { border-radius: 0; margin-left: -2px; }
+.seg button:first-of-type { border-radius: 8px 0 0 8px; margin-left: 0; }
+.seg button:last-of-type { border-radius: 0 8px 8px 0; }
+.seg button[aria-checked="true"] { background: var(--gold); color: var(--ink); font-weight: 700; }
+button:focus-visible, select:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.fresh { margin-left: auto; color: var(--text-3); font-size: 14px; }
+.fresh.err { color: var(--bad); }
+
+/* hero */
+.hero-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.title { display: flex; align-items: center; gap: 12px; }
+.icon { width: 48px; height: 48px; filter: drop-shadow(0 2px 0 rgba(0,0,0,.4)); }
+.meta { display: flex; align-items: center; gap: 12px; color: var(--text-2); font-size: 19px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; padding: 2px 10px; border-radius: 999px; background: var(--panel-3); border: 2px solid var(--frame); color: var(--text-2); }
+.pill::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--text-3); }
+.pill.running::before { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.pill.stalled::before, .pill.stopping::before { background: var(--warn); }
+.pill.lost::before { background: var(--bad); }
+.hero {
+  margin: 6px 0 0; font-weight: 700; line-height: .98; color: var(--coral);
+  font-size: clamp(76px, 14vw, 138px); letter-spacing: -1px;
+  text-shadow:
+    -3px -3px 0 #3c312b, 3px -3px 0 #3c312b, -3px 3px 0 #3c312b, 3px 3px 0 #3c312b,
+    0 -3px 0 #3c312b, 0 3px 0 #3c312b, -3px 0 0 #3c312b, 3px 0 0 #3c312b, 0 8px 0 rgba(0,0,0,.35);
+}
+.sub { margin: 6px 0 0; font-size: 22px; color: var(--text-2); overflow-wrap: anywhere; }
+.sub + .sub { margin-top: 2px; }
+
+/* meter */
+.meter { position: relative; margin: 20px 0 46px; }
+.track {
+  position: relative; height: 32px; background: var(--track); border: 3px solid var(--frame);
+  border-radius: 16px; box-shadow: inset 0 3px 6px rgba(0,0,0,.55), 0 0 0 2px #3f5c67;
+}
+.fill {
+  position: absolute; left: 3px; top: 3px; bottom: 3px; border-radius: 11px;
+  background: linear-gradient(180deg, var(--coral-hi), var(--coral) 45%, var(--coral-lo));
+  box-shadow: inset 0 2px 0 rgba(255,255,255,.28);
+}
+.ci-band { position: absolute; top: 3px; bottom: 3px; background: rgba(242,103,90,.30); border-radius: 11px; }
+.mark { position: absolute; top: -8px; bottom: -8px; width: 3px; border-radius: 2px; background: var(--gold); transform: translateX(-50%); box-shadow: 0 0 0 1px rgba(0,0,0,.4); }
+.mark.base { background: var(--gold-2); }
+.mark-label { position: absolute; top: 44px; color: var(--gold); font-size: 18px; white-space: nowrap; transform: translateX(-50%); }
+.mark-label.base { color: var(--gold-2); }
+.mark-label.low { top: 68px; }
+.meter.two-rows { margin-bottom: 70px; }
+
+/* charts */
+.chart { position: relative; margin-top: 4px; }
+.chart svg, .sig svg, .cols svg { display: block; overflow: visible; font-family: var(--font); }
+.empty { color: var(--text-3); font-size: 16px; padding: 48px 8px; text-align: center; }
+.grid { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
+.tick { fill: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.thr { fill: none; stroke-width: 2.5; stroke-dasharray: 10 7; }
+.thr.goal { stroke: var(--gold); }
+.thr.base { stroke: var(--gold-2); opacity: .85; }
+.thr-label { font-size: 14px; font-weight: 700; fill: var(--gold); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; }
+.thr-label.base { fill: var(--gold-2); }
+.bound { stroke: var(--text-3); stroke-width: 1.5; stroke-dasharray: 2 4; }
+.bound-label { fill: var(--text); font-size: 14px; font-weight: 700; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; }
+.band { fill: var(--coral); opacity: .17; }
+.line-case { fill: none; stroke: var(--casing); stroke-width: 7; stroke-linejoin: round; stroke-linecap: round; }
+.line { fill: none; stroke: var(--coral); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+.line.live { stroke-dasharray: 3 7; opacity: .75; }
+.dot { fill: var(--coral); stroke: var(--casing); stroke-width: 2.5; }
+.cross { stroke: var(--text-2); stroke-width: 1; pointer-events: none; }
+.brk { fill: rgba(0,0,0,.24); }
+.brk-label { fill: var(--text-3); }
+.stem { stroke: var(--gold); stroke-width: 2.5; }
+.badge { cursor: default; }
+.badge circle { fill: var(--gold); stroke: #2a2116; stroke-width: 2.5; }
+.badge text { fill: var(--ink); font-size: 13px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+.badge:hover circle, .badge:focus circle, .badge.on circle { stroke: #fff; }
+.badge:focus { outline: none; }
+
+/* tooltip */
+.tip {
+  position: fixed; z-index: 10; pointer-events: none; max-width: 340px;
+  background: #16232a; color: var(--text-2); border: 2px solid var(--frame); border-radius: 10px;
+  padding: 8px 12px; font-size: 14px; box-shadow: 0 8px 20px rgba(0,0,0,.45);
+}
+.tip .v { display: block; color: var(--text); font-size: 22px; font-weight: 700; line-height: 1.1; }
+.tip .r { display: block; }
+.tip .m { display: block; color: var(--text-3); }
+
+/* live */
+.live { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin-top: 12px; }
+.tile { background: var(--panel-3); border: 2px solid var(--frame); border-radius: 10px; padding: 10px 12px; }
+.tile .l { color: var(--text-3); font-size: 14px; }
+.tile .v { font-size: 26px; font-weight: 700; color: var(--text); }
+.tile .s { color: var(--text-3); font-size: 13px; }
+.mini { height: 8px; margin-top: 6px; background: var(--track); border-radius: 4px; overflow: hidden; }
+.mini > div { height: 100%; background: var(--chips); border-radius: 4px; }
+.note { margin: 12px 0 0; color: var(--text-2); }
+.note.warn { color: var(--warn); }
+.note.bad { color: var(--bad); }
+code { font-family: ui-monospace, "JetBrains Mono", Menlo, monospace; font-size: 13px; background: var(--panel-3); border: 1px solid var(--frame); padding: 1px 6px; border-radius: 6px; color: var(--text); overflow-wrap: anywhere; }
+
+/* signals */
+.signals { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.sig { background: var(--panel-3); border: 2px solid var(--frame); border-radius: 10px; padding: 9px 12px 8px; min-width: 0; }
+.sig-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.sig-title { color: var(--text-2); font-size: 15px; }
+.sig-val { color: var(--text); font-size: 19px; font-weight: 700; white-space: nowrap; }
+.sig-note { color: var(--text-3); font-size: 12.5px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sig-line { fill: none; stroke: var(--chips); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.sig-dot { fill: var(--chips); stroke: var(--panel-3); stroke-width: 2; }
+.sig-ref { stroke: var(--gold-2); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.sig-range { fill: var(--text-3); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+
+/* ends */
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.col-loss { fill: var(--coral); }
+.col-win { fill: var(--gold); }
+.col-hit { fill: transparent; }
+.col-hit:hover + .col-shape, .col-g:focus .col-shape { filter: brightness(1.15); }
+.col-g:focus { outline: none; }
+.col-val { fill: var(--text-2); font-size: 13px; text-anchor: middle; font-variant-numeric: tabular-nums; }
+.col-lab { fill: var(--text-2); font-size: 13px; text-anchor: middle; }
+.blinds { display: grid; grid-template-columns: max-content 1fr; gap: 7px 12px; align-items: center; margin-top: 4px; }
+.blinds .n { color: var(--text-2); font-size: 15px; white-space: nowrap; }
+.blinds .b { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.blinds .bar { height: 12px; background: var(--coral); border-radius: 0 4px 4px 0; min-width: 2px; }
+.blinds .c { color: var(--text-2); font-size: 14px; font-variant-numeric: tabular-nums; }
+
+/* pips */
+.pips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pip {
+  width: 28px; height: 36px; border-radius: 5px; display: grid; place-items: center;
+  font-weight: 700; font-size: 15px; border: 2px solid var(--frame); cursor: default;
+}
+.pip.win { background: linear-gradient(180deg, #fbe08d, var(--gold)); color: var(--ink); }
+.pip.loss { background: #3a302d; color: var(--text-2); }
+
+/* events, table, log */
+.events { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 6px; font-size: 15px; color: var(--text-2); }
+.events li { display: flex; gap: 10px; align-items: baseline; }
+.events .num {
+  flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--gold); color: var(--ink);
+  border: 2px solid #2a2116; display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; transform: translateY(4px);
+}
+.events .num.stop { background: var(--panel-3); border-color: var(--text-3); }
+.events .when { color: var(--text-3); white-space: nowrap; }
+.events strong { color: var(--text); font-weight: 600; }
+details { margin: 0; }
+details + details { margin-top: 10px; }
+summary { cursor: pointer; color: var(--gold); font-size: 18px; font-weight: 700; }
+.table-wrap { overflow-x: auto; margin-top: 10px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 5px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { color: var(--text-3); font-weight: 600; }
+th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+pre { margin: 10px 0 0; padding: 10px 12px; background: var(--panel-3); border: 2px solid var(--frame); border-radius: 10px; color: var(--text-2); font-size: 12.5px; line-height: 1.45; overflow-x: auto; max-height: 320px; }
+
+/* learning verdict + curve */
+.verdict { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin: 8px 0 0; font-size: 18px; color: var(--text); }
+.verdict .vi { flex: none; font-size: 15px; font-weight: 700; padding: 1px 10px; border-radius: 999px; border: 2px solid var(--frame); background: var(--panel-3); }
+.verdict.up .vi { color: var(--ok); }
+.verdict.down .vi { color: var(--bad); }
+.verdict.flat .vi, .verdict.early .vi { color: var(--warn); }
+.cmp { margin: 4px 0 10px; color: var(--text-2); font-size: 15px; }
+.raw { fill: var(--text-2); opacity: .3; }
+.trend { stroke: var(--text-2); stroke-width: 2; stroke-dasharray: 2 6; stroke-linecap: round; }
+.trend-label { fill: var(--text-2); font-size: 13px; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; }
+.axis-title { fill: var(--text-3); font-size: 12.5px; }
+.events .more { color: var(--text-3); font-size: 14px; display: block; }
+.chart-note { margin: 4px 0 0; color: var(--text-3); font-size: 13.5px; }
+
+/* control panel */
+.ctl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 10px; }
+.ctl-bar .grow { flex: 1; }
+.stepper { display: inline-flex; align-items: center; }
+.stepper .btn { width: 34px; padding: 4px 0; }
+.stepper input { width: 58px; text-align: center; margin: 0 4px; }
+input[type=text], input[type=number], textarea, .ctl-box select {
+  font: inherit; font-size: 15px; color: var(--text); background: var(--panel-3);
+  border: 2px solid var(--frame); border-radius: 8px; padding: 4px 8px; min-width: 0;
+}
+input[type=number] { width: 84px; }
+textarea { width: 100%; resize: vertical; min-height: 60px; font-family: ui-monospace, "JetBrains Mono", Menlo, monospace; font-size: 14px; }
+#note-detail { font-family: inherit; }
+.ctl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 16px; }
+.ctl-box { background: var(--panel-2); border: 2px solid var(--frame); border-radius: 10px; padding: 12px 14px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.ctl-box h3, .sub-h { margin: 0; color: var(--gold); font-size: 18px; }
+.ctl-box .hint { margin: 0; font-size: 13.5px; }
+.ctl-row { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; color: var(--text-2); font-size: 15px; }
+.ctl-row label { display: inline-flex; align-items: center; gap: 6px; }
+.ctl-msg { font-size: 14px; color: var(--text-2); min-height: 1.3em; margin-top: 4px; }
+.ctl-msg.bad { color: var(--bad); }
+.mini-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.mini-table td, .mini-table th { padding: 3px 6px; text-align: left; border-bottom: 1px solid var(--grid); }
+.mini-table th { color: var(--text-3); font-weight: 400; }
+.linkish { background: none; border: none; color: var(--gold); cursor: pointer; font: inherit; padding: 0; }
+.pip.clickable { cursor: pointer; }
+.pip.clickable:hover { filter: brightness(1.2); }
+
+/* why it loses */
+.fail-sum { color: var(--text-2); font-size: 16px; margin: 4px 0 14px; }
+.fail-table { width: 100%; border-collapse: collapse; font-size: 14.5px; margin-top: 6px; }
+.fail-table th { color: var(--text-3); font-weight: 400; text-align: left; padding: 4px 6px; border-bottom: 2px solid var(--frame); }
+.fail-table td { padding: 4px 6px; border-bottom: 1px solid var(--grid); color: var(--text-2); }
+.fail-table td:first-child { color: var(--text); }
+.fail-table .bar { display: inline-block; height: 10px; background: var(--coral); border-radius: 0 4px 4px 0; vertical-align: middle; margin-right: 8px; min-width: 2px; }
+.fail-table .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 18px; margin-top: 16px; }
+.lists h3 { margin: 0 0 6px; color: var(--gold); font-size: 16px; }
+.lists ol { margin: 0; padding-left: 22px; color: var(--text-2); font-size: 14px; display: grid; gap: 2px; }
+
+/* reasoning rounds */
+.adv-round { background: var(--panel-2); border: 2px solid var(--frame); border-radius: 10px; padding: 12px 14px; margin-top: 12px; }
+.adv-meta { color: var(--text-3); font-size: 13px; }
+.adv-tldr { color: var(--text); font-size: 18px; font-weight: 700; margin: 6px 0; }
+.adv-round summary { font-size: 15px; }
+.md h3 { color: var(--gold); font-size: 17px; margin: 12px 0 4px; }
+.md p, .md li { color: var(--text-2); font-size: 15px; line-height: 1.5; margin: 4px 0; }
+.md ul, .md ol { margin: 4px 0; padding-left: 22px; }
+.md strong { color: var(--text); }
+.pill.lost::before { background: var(--bad); }
+
+/* example game */
+.btn {
+  font: inherit; font-weight: 700; color: var(--ink); background: linear-gradient(180deg, #fbe08d, var(--gold));
+  border: 2px solid var(--frame); border-radius: 8px; padding: 4px 12px; cursor: pointer;
+  box-shadow: 0 2px 0 rgba(0,0,0,.45);
+}
+.btn.quiet { color: var(--text); background: var(--panel-3); font-weight: 400; }
+.btn:disabled { opacity: .55; cursor: default; }
+.btn:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+.watch-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.watch-head .grow { flex: 1; }
+.watch-meta { color: var(--text-3); font-size: 14px; }
+.pill.playing::before, .pill.starting::before { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.pill.won::before { background: var(--gold); box-shadow: 0 0 6px var(--gold); }
+.pill.lost::before, .pill.failed::before { background: var(--bad); }
+.watch-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin: 12px 0 4px; font-size: 20px; }
+.watch-now b { color: var(--gold); font-weight: 700; }
+.watch-now .score b { color: var(--chips); }
+.watch-now .money b { color: var(--gold); }
+.watch-now .result { font-size: 26px; font-weight: 700; color: var(--coral); }
+.watch-now .result.won { color: var(--gold); }
+.jokers { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.joker { font-size: 14px; padding: 2px 9px; border-radius: 6px; background: var(--panel-3); border: 2px solid var(--frame); color: var(--text-2); }
+.plays { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 3px; max-height: 360px; overflow-y: auto; }
+.play { display: grid; grid-template-columns: 62px 82px 58px minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 4px 10px; border-radius: 8px; font-size: 15px; color: var(--text-3); }
+.play.policy { background: rgba(245, 208, 102, .07); color: var(--text); }
+.play .ph { color: var(--text-3); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.play .who { font-size: 13px; }
+.play.policy .who { color: var(--gold); font-weight: 700; }
+.play .lbl { overflow-wrap: anywhere; }
+.play .alt { display: block; color: var(--coral-hi); font-size: 13px; }
+.play .st { font-size: 13px; text-align: right; }
+@media (max-width: 640px) {
+  .play { grid-template-columns: 74px minmax(0, 1fr); }
+  .play .st, .play .ph { display: none; }
+}
+
+@media (max-width: 640px) {
+  .panel { padding: 14px 14px 16px; }
+  h1 { font-size: 28px; }
+  .sub { font-size: 18px; }
+  .meta { font-size: 16px; }
+  .fresh { margin-left: 0; width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .panel { transition: none; } }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="filters" role="toolbar" aria-label="Dashboard filters">
+    <label>Run <select id="run" aria-label="Training run"></select></label>
+    <div class="seg" id="window-seg" role="radiogroup" aria-label="Headline window (greedy eval games)"></div>
+    <label><input type="checkbox" id="ancestors" checked> Ancestor runs</label>
+    <button class="btn" id="watch-btn" type="button" hidden>&#9654; Watch a game</button>
+    <span class="fresh" id="fresh" aria-live="polite"></span>
+  </div>
+
+  <section class="panel" id="watch-panel" aria-labelledby="h-watch" hidden>
+    <header class="watch-head">
+      <h2 id="h-watch">Example game</h2>
+      <span class="pill" id="watch-pill"></span>
+      <span class="watch-meta" id="watch-meta"></span>
+      <span class="grow"></span>
+      <button class="btn quiet" id="watch-stop" type="button">Stop</button>
+      <button class="btn" id="watch-again" type="button">&#9654; Another</button>
+      <button class="btn quiet" id="watch-close" type="button" aria-label="Close the example game panel">Close</button>
+    </header>
+    <div class="watch-now" id="watch-now" aria-live="polite"></div>
+    <div class="jokers" id="watch-jokers" aria-label="Jokers"></div>
+    <ol class="plays" id="plays" aria-label="Decisions, newest first"></ol>
+    <p class="hint" id="watch-hint"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="h-win">
+    <header class="hero-head">
+      <div class="title">
+        <svg class="icon" viewBox="0 0 48 48" aria-hidden="true">
+          <g transform="rotate(-10 24 24)">
+            <rect x="9" y="4" width="30" height="40" rx="5" fill="#f4efe4" stroke="#2a2116" stroke-width="3"/>
+            <path d="M24 35c-7-5-11-9-11-13.5a5.5 5.5 0 0 1 11-2.5a5.5 5.5 0 0 1 11 2.5C35 26 31 30 24 35z"
+                  fill="#f2675a" stroke="#8c2a22" stroke-width="1.5"/>
+          </g>
+        </svg>
+        <h1 id="h-win">Win rate</h1>
+      </div>
+      <div class="meta"><span id="deck"></span><span id="pill" class="pill">loading</span></div>
+    </header>
+    <div class="hero" id="hero">—</div>
+    <p class="sub" id="sub1"></p>
+    <p class="sub" id="sub2"></p>
+    <div class="meter" id="meter"></div>
+    <p class="verdict" id="verdict" aria-live="polite"></p>
+    <p class="cmp" id="cmp"></p>
+    <div class="chart" id="chart"></div>
+    <p class="chart-note" id="chart-note"></p>
+    <ol class="events" id="events" aria-label="Changes"></ol>
+  </section>
+
+  <section class="panel" aria-labelledby="h-ctl">
+    <h2 id="h-ctl">Control panel</h2>
+    <div class="ctl-bar" id="ctl-bar"></div>
+    <div class="ctl-msg" id="ctl-msg" aria-live="polite"></div>
+    <div id="live"></div>
+    <div class="ctl-grid" id="ctl-grid" hidden>
+      <div class="ctl-box">
+        <h3>Seeds</h3>
+        <p class="hint">Queue games on specific seeds, n times each, played with the current policy before the regular schedule. Train: the games join the PPO batches (hand-picked hard cases). Probe: greedy, never trained on and not in the curve. The queue survives a stop: the next trainer plays what is left. Eval windows always use fresh random seeds.</p>
+        <textarea id="seed-input" placeholder="e.g. ZWCPL4NX 7K2M9QAB" aria-label="Seeds" spellcheck="false"></textarea>
+        <div class="ctl-row">
+          <div class="seg" id="seed-mode" role="radiogroup" aria-label="What to do with the seeds"></div>
+          <label>Times each <input type="number" id="seed-n" min="1" max="1000" value="1"></label>
+        </div>
+        <div class="ctl-row">
+          <button class="btn" id="seed-queue" type="button">Queue games</button>
+          <button class="btn quiet" id="seed-watch" type="button">&#9654; Watch the first</button>
+        </div>
+        <div class="ctl-msg" id="seed-msg" aria-live="polite"></div>
+        <div id="seed-queued"></div>
+        <div id="probes"></div>
+      </div>
+      <div class="ctl-box">
+        <h3>Log a change</h3>
+        <p class="hint">Changes to the procedure (curriculum, rewards, features, code) get a numbered badge on the chart at the current training position, so their effect can be read off the curve.</p>
+        <div class="ctl-row">
+          <select id="note-kind" aria-label="Kind of change">
+            <option value="procedure">procedure</option>
+            <option value="curriculum">curriculum</option>
+            <option value="reward">reward</option>
+            <option value="features">features</option>
+            <option value="code">code</option>
+            <option value="hyperparameters">hyperparameters</option>
+            <option value="evaluation">evaluation</option>
+            <option value="other">other</option>
+          </select>
+          <label><input type="checkbox" id="note-run" checked> this run only</label>
+        </div>
+        <input type="text" id="note-title" maxlength="160" placeholder="What changed" aria-label="What changed">
+        <textarea id="note-detail" maxlength="2000" placeholder="Why, and what to expect (optional)" aria-label="Why, and what to expect"></textarea>
+        <div class="ctl-row"><button class="btn" id="note-add" type="button">Add to chart</button></div>
+        <div class="ctl-msg" id="note-msg" aria-live="polite"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="h-fail">
+    <h2 id="h-fail">Why it loses</h2>
+    <p class="fail-sum" id="fail-sum"></p>
+    <div class="two">
+      <div><h3 class="sub-h">Where runs end</h3><p class="hint" id="ends-hint"></p><div id="ends" class="cols"></div></div>
+      <div><h3 class="sub-h">Killer blinds</h3><div id="blinds"></div></div>
+    </div>
+    <div class="lists" id="fail-lists"></div>
+    <p class="hint">Jokers and hand levels are those held at the end of the game: wins last longer and hold their build longer, so these lists show correlation, not cause.</p>
+  </section>
+
+  <section class="panel" id="adv-panel" aria-labelledby="h-adv" hidden>
+    <header class="watch-head">
+      <h2 id="h-adv">Reasoning rounds</h2>
+      <span class="pill" id="adv-pill"></span>
+      <span class="watch-meta" id="adv-meta"></span>
+    </header>
+    <p class="hint" id="adv-hint"></p>
+    <div class="ctl-row">
+      <button class="btn" id="adv-run" type="button">Run a round now</button>
+      <label><input type="checkbox" id="adv-auto"> Automatically every</label>
+      <input type="number" id="adv-every" min="60" max="100000" step="50" aria-label="Finished games between automatic rounds">
+      <span class="watch-meta">games while training</span>
+      <label>Model <input type="text" id="adv-model" size="26" spellcheck="false" aria-label="OpenRouter model id"></label>
+      <button class="btn quiet" id="adv-save" type="button">Save</button>
+    </div>
+    <div class="ctl-msg" id="adv-msg" aria-live="polite"></div>
+    <div id="adv-rounds"></div>
+  </section>
+
+  <section class="panel" aria-labelledby="h-sig">
+    <h2 id="h-sig">Learning signals</h2>
+    <p class="hint">PPO diagnostics, one point per update, on the same training-games axis as the curve. Hover any chart to read them all at the same moment.</p>
+    <div id="signals" class="signals"></div>
+  </section>
+
+  <section class="panel" aria-labelledby="h-pips">
+    <h2 id="h-pips">Last greedy games</h2>
+    <p class="hint">Oldest to newest. Gold cards are wins; the number is the ante the run died in. Click a card to watch its seed again (same deal, current policy).</p>
+    <div id="pips" class="pips"></div>
+  </section>
+
+  <section class="panel">
+    <details id="table-details"><summary>Eval windows (table)</summary><div id="table" class="table-wrap"></div></details>
+    <details><summary>Trainer log</summary><pre id="log"></pre></details>
+  </section>
+</main>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+
+<script>
+'use strict';
+const $ = (sel) => document.querySelector(sel);
+const NS = 'http://www.w3.org/2000/svg';
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WINDOWS = [[200, '200'], [500, '500'], [1000, '1,000']];  // greedy games pooled per point
+const LIVE = ['running', 'stalled', 'stopping'];
+const STATE_LABEL = { running: 'Training', stalled: 'Stalled', stopping: 'Stopping', lost: 'Lost', stopped: 'Stopped', unknown: 'Idle' };
+
+const S = { runs: [], run: null, window: 500, ancestors: true, data: null, error: null, controls: false,
+            fetchedAt: 0, timer: null, hoverFns: [], seedMode: 'probe', actorsDraft: null, actorsFor: null };
+
+// ---- dom helpers (all text goes through textContent) ------------------------------------------
+function h(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids) if (c != null) e.append(c);
+  return e;
+}
+function s(tag, attrs = {}, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null) continue;
+    if (k === 'text') e.textContent = v; else e.setAttribute(k, v);
+  }
+  if (parent) parent.append(e);
+  return e;
+}
+const num = (v) => typeof v === 'number' && isFinite(v);
+const pct = (v, d = 1) => num(v) ? (v * 100).toFixed(d) + '%' : '—';
+const sig = (v, d = 3) => !num(v) ? '—' : Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : String(Number(v.toPrecision(d)));
+const pad2 = (n) => String(n).padStart(2, '0');
+const fmtDate = (t) => { const d = new Date(t * 1000); return `${MON[d.getMonth()]} ${d.getDate()}`; };
+const fmtClock = (t) => { const d = new Date(t * 1000); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+const fmtWhen = (t) => num(t) ? `${fmtDate(t)} ${fmtClock(t)}` : '—';
+const title = (x) => String(x || '').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+function ago(sec) {
+  sec = Math.max(0, sec);
+  if (sec < 90) return `${Math.round(sec)} s`;
+  if (sec < 90 * 60) return `${Math.round(sec / 60)} min`;
+  if (sec < 48 * 3600) return `${(sec / 3600).toFixed(1)} h`;
+  return `${Math.round(sec / 86400)} days`;
+}
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+async function getJSON(url) {
+  const r = await fetch(url, { cache: 'no-store' });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
+  return body;
+}
+
+// ---- tooltip ---------------------------------------------------------------------------------
+const tip = $('#tip');
+function showTip(x, y, rows) {
+  tip.replaceChildren(...rows.map(([cls, text]) => h('span', { class: cls, text })));
+  tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  let left = x + 14, top = y - r.height - 12;
+  if (left + r.width > innerWidth - 8) left = x - r.width - 14;
+  if (top < 8) top = y + 16;
+  tip.style.left = `${Math.max(8, left)}px`;
+  tip.style.top = `${Math.max(8, top)}px`;
+}
+function hideTip() { tip.hidden = true; }
+function tipOn(el, rows) {
+  const show = () => { const b = el.getBoundingClientRect(); showTip(b.left + b.width / 2, b.top, rows()); };
+  el.addEventListener('pointerenter', show);
+  el.addEventListener('focus', show);
+  el.addEventListener('pointerleave', hideTip);
+  el.addEventListener('blur', hideTip);
+}
+
+// ---- data loading ------------------------------------------------------------------------------
+async function init() {
+  const q = new URLSearchParams(location.search);
+  let runs;
+  try { runs = await getJSON('/api/runs'); } catch (e) { S.error = e.message; renderFresh(); return; }
+  S.runs = runs.runs;
+  const win = q.has('window') ? parseInt(q.get('window'), 10) : (runs.window ?? 500);
+  S.window = WINDOWS.some(([w]) => w === win) ? win : 500;
+  S.ancestors = q.get('ancestors') !== '0';
+  const names = S.runs.map((r) => r.name);
+  S.run = [q.get('run'), runs.default, names[0]].find((n) => n && names.includes(n)) || null;
+  S.controls = !!runs.controls;
+  buildFilters();
+  setupWatch(!!runs.watch);
+  if (S.controls) { setupControls(); setupAdvisor(); }
+  if (!S.run) {
+    $('#chart').replaceChildren(h('div', { class: 'empty', text: 'No PPO runs under runs/rl/ yet. Start one with scripts/train.py.' }));
+    $('#pill').textContent = 'no runs';
+    return;
+  }
+  await load();
+  addEventListener('resize', debounce(render, 120));
+  setInterval(renderFresh, 1000);
+}
+
+async function load() {
+  clearTimeout(S.timer);
+  document.body.classList.add('loading');
+  try {
+    const [d, runs] = await Promise.all([
+      getJSON(`/api/run?name=${encodeURIComponent(S.run)}&window=${S.window}`),
+      getJSON('/api/runs'),
+    ]);
+    let n = 0;
+    for (const e of d.events) if (e.kind !== 'stop') e.num = ++n;
+    S.data = d;
+    S.runs = runs.runs;
+    S.error = null;
+    S.fetchedAt = Date.now();
+    buildRunSelect();
+  } catch (e) {
+    S.error = e.message || String(e);
+  }
+  document.body.classList.remove('loading');
+  if (S.data) render();
+  renderFresh();
+  const live = S.data && LIVE.includes(S.data.status.state);
+  S.timer = setTimeout(load, S.error ? 5000 : live ? 10000 : 60000);
+}
+
+// ---- example game ("Watch a game") -------------------------------------------------------------
+const PHASE_LABEL = { SHOP: 'Shop', SMODS_BOOSTER_OPENED: 'Pack', BLIND_SELECT: 'Blind', SELECTING_HAND: 'Hand',
+                      ROUND_EVAL: 'Cash out' };
+const PACK_SIZE = { normal: '', jumbo: 'Jumbo ', mega: 'Mega ' };
+function prettyKey(k) {  // j_red_card -> Red Card, p_celestial_normal_3 -> Celestial Pack
+  const m = /^p_([a-z]+)_(normal|jumbo|mega)(?:_\d+)?$/.exec(k);
+  if (m) return `${PACK_SIZE[m[2]]}${title(m[1])} Pack`;
+  return title(k.replace(/^[a-z]_/, '').replace(/_/g, ' '));
+}
+const pretty = (label) => String(label ?? '').replace(/\b[cjpv]_[a-z0-9_]+/g, prettyKey);
+const WATCH_LIVE = ['starting', 'playing', 'stopping'];
+const WATCH_LABEL = { starting: 'Opening', playing: 'Playing', stopping: 'Stopping', won: 'Won', lost: 'Lost',
+                      stopped: 'Stopped', failed: 'Ended early' };
+const W = { on: false, st: { state: 'idle' }, timer: null, busy: false, err: null, dismissed: null };
+
+async function postJSON(url, body) {
+  const r = await fetch(url, { method: 'POST', cache: 'no-store', body: JSON.stringify(body || {}),
+                               headers: { 'Content-Type': 'application/json', 'X-Dashboard': '1' } });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
+  return out;
+}
+
+function setupWatch(enabled) {
+  W.on = enabled;
+  $('#watch-btn').hidden = !enabled;
+  if (!enabled) return;
+  $('#watch-btn').onclick = () => startWatch();
+  $('#watch-again').onclick = () => startWatch(W.st.seed || null);
+  $('#watch-stop').onclick = async () => {
+    try { W.st = await postJSON('/api/watch/stop'); } catch (e) { W.err = e.message; }
+    renderWatch();
+    pollWatch();
+  };
+  $('#watch-close').onclick = () => { W.dismissed = W.st.session || null; W.err = null; renderWatch(); };
+  pollWatch();
+}
+
+async function startWatch(seed) {
+  if (W.busy || !S.run) return;
+  W.busy = true;
+  W.err = null;
+  renderWatch();
+  try { W.st = await postJSON('/api/watch', { run: S.run, seed: seed || null }); W.dismissed = null; } catch (e) { W.err = e.message; }
+  scrollTo({ top: 0, behavior: 'smooth' });
+  W.busy = false;
+  renderWatch();
+  pollWatch();
+}
+
+async function pollWatch() {
+  clearTimeout(W.timer);
+  if (!W.on) return;
+  try { W.st = await getJSON('/api/watch'); } catch (e) { /* the run poll reports a lost connection */ }
+  renderWatch();
+  W.timer = setTimeout(pollWatch, WATCH_LIVE.includes(W.st.state) ? 1500 : 15000);
+}
+
+function renderWatch() {
+  const st = W.st || { state: 'idle' };
+  const live = WATCH_LIVE.includes(st.state);
+  const btn = $('#watch-btn');
+  btn.disabled = W.busy || live;
+  btn.textContent = W.busy ? 'Starting…' : live ? 'Watching…' : '▶ Watch a game';
+  btn.title = `Play one greedy game with ${S.run || 'the run'}'s newest policy in a window on this machine`;
+  const panel = $('#watch-panel');
+  panel.hidden = !(W.err || (st.state !== 'idle' && st.state !== 'off' && st.session !== W.dismissed));
+  if (panel.hidden) return;
+
+  const r = st.result;
+  const key = W.err ? 'failed' : r ? (r.won ? 'won' : 'lost') : st.state;
+  $('#watch-pill').className = `pill ${key}`;
+  $('#watch-pill').textContent = W.err ? 'Error' : WATCH_LABEL[key] || key;
+  $('#watch-meta').textContent = st.run ? [`${st.run}${num(st.version) ? ' v' + st.version : ''} · greedy`,
+    st.deck ? `${title(st.deck)} / ${title(st.stake)}` : null, `${st.decisions || 0} decisions`].filter(Boolean).join(' · ') : '';
+  $('#watch-stop').hidden = !live;
+  $('#watch-again').hidden = live || W.busy;
+  $('#watch-close').hidden = live;
+
+  const plays = st.plays || [];
+  const last = plays[plays.length - 1];
+  const kv = (k, v) => h('span', {}, `${k} `, h('b', { text: String(v) }));
+  const now = [];
+  if (W.err) now.push(h('span', { class: 'note bad', text: W.err }));
+  else if (r) {
+    now.push(h('span', { class: `result${r.won ? ' won' : ''}`,
+                         text: r.won ? 'Won the run' : `Lost at ante ${r.ante}${r.blind ? ' to ' + r.blind : ''}` }));
+    if (num(r.seconds)) now.push(h('span', { class: 'watch-meta', text: `${Math.round(r.seconds / 60)} min` }));
+    if (st.alive) now.push(h('span', { class: 'watch-meta', text: `window closes ${Math.round(st.linger)} s after the end` }));
+  } else if (st.state === 'failed' || st.state === 'stopped') {
+    now.push(h('span', { class: 'watch-meta', text: st.state === 'stopped' ? 'Stopped before the end.' : 'The game ended without a result.' }));
+    if (st.log && st.log.length) now.push(h('pre', { text: st.log.join('\n') }));
+  } else if (last) {
+    now.push(kv('Ante', last.ante), kv('Round', last.round));
+    if (last.blind && last.score) {
+      now.push(h('span', { class: 'score' }, `${last.blind} `, h('b', { text: Number(last.score[0]).toLocaleString() }),
+                 ` / ${Number(last.score[1]).toLocaleString()}`));
+    }
+    now.push(h('span', { class: 'money' }, h('b', { text: `$${last.money}` })));
+    if (last.phase === 'SELECTING_HAND' && num(last.hands_left)) now.push(kv('Hands', last.hands_left));
+  } else {
+    now.push(h('span', { class: 'watch-meta', text: 'Starting Balatro… the window opens on this machine.' }));
+  }
+  $('#watch-now').replaceChildren(...now);
+
+  $('#watch-jokers').replaceChildren(...(last && !W.err ? last.jokers || [] : []).map((j) => h('span', { class: 'joker', text: j })));
+  $('#plays').replaceChildren(...(W.err ? [] : plays.slice().reverse()).map((p) => {
+    const pol = p.by === 'policy';
+    return h('li', { class: `play${pol ? ' policy' : ''}` },
+      h('span', { class: 'ph', text: PHASE_LABEL[p.phase] || title(String(p.phase).replace(/_/g, ' ')) }),
+      h('span', { class: 'who', text: pol ? `PPO ${Math.round(p.p * 100)}%` : 'Expert',
+                  title: pol ? `the network gave this choice ${pct(p.p)} (of ${p.n} options)` : 'the expert / planner decided' }),
+      h('span', { class: 'st', text: `A${p.ante} $${p.money}` }),
+      h('span', { class: 'lbl', text: pretty(p.label) }, p.expert ? h('span', { class: 'alt', text: `expert: ${pretty(p.expert)}` }) : null));
+  }));
+  $('#watch-hint').textContent = `Plays in its own window on this machine (game speed 2, ${st.delay ?? 0.75} s per decision), ` +
+    'separate from training. Gold rows are the PPO policy (shop, packs, blind select) with its probability for the ' +
+    'choice, and the expert\'s pick where they disagree; the expert plays the hands.';
+}
+
+function syncURL() {
+  const q = new URLSearchParams({ run: S.run, window: S.window });
+  if (!S.ancestors) q.set('ancestors', '0');
+  history.replaceState(null, '', `?${q}`);
+}
+
+function buildRunSelect() {
+  const sel = $('#run');
+  sel.replaceChildren(...S.runs.map((r) => h('option', {
+    value: r.name, text: `${r.name}${r.state === 'running' ? ' · training' : ''}`,
+  })));
+  sel.value = S.run;
+}
+
+function buildFilters() {
+  buildRunSelect();
+  $('#run').onchange = (e) => {
+    S.run = e.target.value; S.data = null; S.actorsDraft = null; syncURL(); load();
+    if (S.controls) pollAdvisor();
+  };
+  segmented('#window-seg', 'Smoothing', WINDOWS, () => S.window, (v) => { S.window = v; syncURL(); load(); });
+  const anc = $('#ancestors');
+  anc.checked = S.ancestors;
+  anc.onchange = () => { S.ancestors = anc.checked; syncURL(); render(); };
+}
+
+function segmented(sel, label, opts, get, set) {
+  const box = $(sel);
+  box.replaceChildren(h('span', { class: 'seg-label', text: label }));
+  for (const [v, text] of opts) {
+    box.append(h('button', {
+      type: 'button', role: 'radio', 'aria-checked': String(get() === v), text,
+      onclick: () => { set(v); segmented(sel, label, opts, get, set); },
+    }));
+  }
+}
+
+function renderFresh() {
+  const el = $('#fresh');
+  if (S.error) { el.textContent = `Can't load data (${S.error}); retrying`; el.className = 'fresh err'; return; }
+  el.className = 'fresh';
+  el.textContent = S.fetchedAt ? `Updated ${ago((Date.now() - S.fetchedAt) / 1000)} ago` : '';
+}
+
+// ---- view model -------------------------------------------------------------------------------
+const fmtN = (x) => !num(x) ? '—' : Math.abs(x) >= 10000 ? `${Math.round(x / 1000)}k`
+  : Math.abs(x) >= 1000 ? `${(x / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(Math.round(x));
+const signed = (p, d = 1) => `${p >= 0 ? '+' : '−'}${Math.abs(p * 100).toFixed(d)}`;
+
+function view() {
+  const d = S.data, L = d.learning || {};
+  const own = (x) => S.ancestors || x.run === d.name;
+  const evals = d.evals.filter((e) => num(e.x) && num(e.win_rate) && own(e)).sort((a, b) => a.x - b.x);
+  const updates = d.updates.filter((u) => num(u.x) && own(u)).sort((a, b) => a.x - b.x);
+  const events = d.events.filter((e) => num(e.x) && own(e));
+  const notes = (d.notes || []).filter((n) => num(n.x) && (S.ancestors || !n.run || n.run === d.name));
+  const curve = ((S.ancestors ? L.curve : L.curve_run) || []).filter((p) => num(p.x));
+  const marks = [
+    ...events.filter((e) => e.major).map((e) => ({ type: 'event', x: e.x, t: e.t, e })),
+    ...notes.map((n) => ({ type: 'note', x: n.x, t: n.ts, n })),
+  ].sort((a, b) => a.x - b.x || (a.t || 0) - (b.t || 0));
+  marks.forEach((mk, i) => { mk.num = i + 1; });
+  const bounds = S.ancestors ? d.boundaries.filter((b) => num(b.x)) : [];
+  const xs = [...curve.map((p) => p.x), ...evals.map((e) => e.x), ...updates.map((u) => u.x), ...marks.map((mk) => mk.x)];
+  if (num(L.x_now)) xs.push(L.x_now);
+  let lo = S.ancestors ? 0 : Math.min(...xs), hi = Math.max(...xs);
+  if (!xs.length || !isFinite(lo) || !isFinite(hi)) { lo = 0; hi = 1; }
+  if (hi - lo < 1) hi = lo + 1;
+  const pad = (hi - lo) * 0.02;
+  return {
+    d, L, evals, updates, events, notes, curve, marks, bounds, live: LIVE.includes(d.status.state),
+    trend: S.ancestors ? L.trend : L.trend_run, verdict: (S.ancestors ? L.verdict : L.verdict_run) || {},
+    cmp: S.ancestors ? L.compare : L.compare_run, lo: Math.max(0, lo - pad), hi: hi + pad,
+  };
+}
+
+const linScale = (lo, hi, x0, x1) => (x) => x0 + ((x - lo) / (hi - lo)) * (x1 - x0);
+
+function niceTicks(lo, hi, want) {
+  const span = hi - lo, mag = 10 ** Math.floor(Math.log10(span / Math.max(1, want)));
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((st) => span / st <= want) || 10 * mag;
+  const out = [];
+  for (let x = Math.ceil(lo / step) * step; x <= hi + 1e-9; x += step) out.push(x);
+  return out;
+}
+
+function nearestBy(items, x) {
+  let best = -1, bd = Infinity;
+  items.forEach((it, i) => { const dd = Math.abs(it.x - x); if (dd < bd) { bd = dd; best = i; } });
+  return best;
+}
+
+function setHover(x, source, index) {
+  for (const fn of S.hoverFns) fn(x, source, index);
+}
+
+function curveAt(curve, x) {  // linear interpolation along the smoothed curve
+  if (!curve.length) return null;
+  if (x <= curve[0].x) return curve[0].p;
+  for (let i = 1; i < curve.length; i++) {
+    if (x <= curve[i].x) { const a = curve[i - 1], b = curve[i]; return a.p + (b.p - a.p) * ((x - a.x) / ((b.x - a.x) || 1)); }
+  }
+  return curve[curve.length - 1].p;
+}
+
+// ---- render -------------------------------------------------------------------------------------
+function render() {
+  if (!S.data) return;
+  const v = view();
+  S.hoverFns = [];
+  hideTip();
+  renderHeader(v);
+  renderMeter(v);
+  renderVerdict(v);
+  renderMain(v);
+  renderEvents(v);
+  renderControl(v);
+  renderFailures(v);
+  renderSignals(v);
+  renderPips(v);
+  renderTable(v);
+  $('#log').textContent = v.d.log.length ? v.d.log.join('\n') : '(no train.log)';
+}
+
+function renderHeader(v) {
+  const d = v.d, hl = d.headline, c = d.config;
+  $('#deck').textContent = [d.deck, d.stake].filter(Boolean).map(title).join(' · ');
+  const pill = $('#pill');
+  pill.className = `pill ${d.status.state}`;
+  pill.textContent = STATE_LABEL[d.status.state] || d.status.state;
+  $('#hero').textContent = pct(hl.win_rate);
+  const half = hl.games ? (hl.ci95[1] - hl.ci95[0]) / 2 : null;
+  const vers = hl.versions ? (hl.versions[0] === hl.versions[1] ? ` · v${hl.versions[0]}` : ` · v${hl.versions[0]}–v${hl.versions[1]}`) : '';
+  $('#sub1').textContent = hl.games
+    ? `${hl.wins}/${hl.games} greedy wins · ±${(half * 100).toFixed(1)}%${vers}`
+    : 'Waiting for the first greedy eval games';
+  $('#sub1').title = hl.games ? `Last ${hl.games} of ${hl.total_games} greedy eval games of ${d.name}; ± is the half-width of the 95% Wilson interval` : '';
+  const parts = [`${d.name} v${d.version}`];
+  if (d.lineage.length > 1) parts[0] += ` ← ${d.lineage.slice(0, -1).reverse().join(' ← ')}`;
+  if (c.lr != null) parts.push(`lr ${c.lr}`);
+  if (c.epochs != null) parts.push(`${c.epochs} epochs`);
+  if (c.kl_bc != null) parts.push(`KL-BC ${c.kl_bc}`);
+  if (c.ent != null) parts.push(`ent ${c.ent}`);
+  if (c.games_per_update != null) parts.push(`${c.games_per_update} games/update`);
+  const actors = d.status.instances ?? c.instances;
+  if (actors != null) parts.push(`${actors} actors`);
+  $('#sub2').textContent = parts.join(' · ');
+}
+
+function renderMeter(v) {
+  const d = v.d, hl = d.headline, box = $('#meter');
+  const at = (p) => `calc(3px + (100% - 6px) * ${Math.min(1, Math.max(0, p))})`;
+  const track = h('div', {
+    class: 'track', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100',
+    'aria-valuenow': num(hl.win_rate) ? (hl.win_rate * 100).toFixed(1) : '0',
+    'aria-label': `Win rate ${pct(hl.win_rate)}, goal ${pct(d.goal, 0)}`,
+  });
+  if (num(hl.win_rate)) {
+    track.append(h('div', { class: 'ci-band', style: `left:${at(hl.ci95[0])};width:calc((100% - 6px) * ${hl.ci95[1] - hl.ci95[0]})` }));
+    track.append(h('div', { class: 'fill', style: `width:calc((100% - 6px) * ${hl.win_rate})` }));
+  }
+  const marks = [];
+  if (d.baseline && num(d.baseline.win_rate)) marks.push({ p: d.baseline.win_rate, cls: 'base', label: `${d.baseline.label} ${pct(d.baseline.win_rate, 0)}` });
+  if (num(d.goal)) marks.push({ p: d.goal, cls: 'goal', label: `Goal ${pct(d.goal, 0)}` });
+  const kids = [track];
+  for (const mk of marks) {
+    track.append(h('div', { class: `mark ${mk.cls}`, style: `left:${at(mk.p)}` }));
+    kids.push(h('div', { class: `mark-label ${mk.cls}`, style: `left:${at(mk.p)}`, text: mk.label }));
+  }
+  box.replaceChildren(...kids);
+  // labels that would overlap (close marks, narrow screens) drop to a second row
+  const labels = [...box.querySelectorAll('.mark-label')];
+  const edge = box.getBoundingClientRect();
+  for (const el of labels) {  // keep a mark near either end inside the panel
+    const r = el.getBoundingClientRect();
+    if (r.right > edge.right) el.style.transform = 'translateX(-100%)';
+    else if (r.left < edge.left) el.style.transform = 'translateX(0)';
+  }
+  box.classList.remove('two-rows');
+  for (let i = 1; i < labels.length; i++) {
+    const a = labels[i - 1].getBoundingClientRect(), b = labels[i].getBoundingClientRect();
+    if (b.left < a.right + 8 && a.left < b.right + 8) { labels[i].classList.add('low'); box.classList.add('two-rows'); }
+  }
+}
+
+function renderVerdict(v) {
+  const vd = v.verdict, el = $('#verdict');
+  const LABEL = { up: '▲ Improving', down: '▼ Getting worse', flat: '◆ No clear trend yet', early: '… Too early' };
+  el.className = `verdict ${vd.key || 'early'}`;
+  el.replaceChildren(h('span', { class: 'vi', text: LABEL[vd.key] || '…' }),
+    h('span', { text: String(vd.text || '').replace(/^[^:]+:\s*/, '') }));
+  const c = v.cmp;
+  $('#cmp').textContent = c
+    ? `First ${c.k} → last ${c.k} greedy games${S.ancestors && v.d.lineage.length > 1 ? ' of the lineage' : ''}: ${pct(c.first)} → ${pct(c.last)} (${signed(c.diff)} points, 95% CI ${signed(c.lo)} to ${signed(c.hi)}).`
+    : '';
+}
+
+function renderMain(v) {
+  const box = $('#chart');
+  box.replaceChildren();
+  const W = Math.max(280, box.clientWidth), H = W < 600 ? 300 : 400;
+  const m = { l: 50, r: 14, t: 30, b: 40 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const X = linScale(v.lo, v.hi, m.l, m.l + pw);
+  const pts = v.curve, k = v.L.k;
+  // y: zoomed to the data, the goal and the baseline (a few points of learning must be visible)
+  const ys = [...pts.flatMap((p) => [p.lo, p.hi]), ...v.evals.map((e) => e.win_rate), v.d.goal, v.d.baseline?.win_rate].filter(num);
+  const ylo = ys.length ? Math.max(0, Math.floor((Math.min(...ys) - 0.04) * 10) / 10) : 0;
+  const yhi = ys.length ? Math.min(1, Math.ceil((Math.max(...ys) + 0.04) * 10) / 10) : 1;
+  const Y = (p) => m.t + (1 - (p - ylo) / (yhi - ylo)) * ph;
+  const latest = pts[pts.length - 1];
+  const svg = s('svg', {
+    width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', tabindex: '0',
+    'aria-label': pts.length
+      ? `Learning curve: win rate of the last ${k} greedy games against training games, latest ${pct(latest.p)} after ${fmtN(latest.x_end)} training games. ${v.verdict.text || ''} Arrow keys step along the curve; the table below lists the eval windows.`
+      : 'Learning curve: no greedy eval games yet',
+  });
+  const clipId = 'plot-clip';
+  s('rect', { x: m.l, y: m.t - 8, width: pw, height: ph + 16 }, s('clipPath', { id: clipId }, s('defs', {}, svg)));
+  const ystep = yhi - ylo > 0.61 ? 0.2 : 0.1;
+  for (let p = ylo; p <= yhi + 1e-6; p += ystep) {
+    s('line', { class: 'grid', x1: m.l, x2: W - m.r, y1: Y(p), y2: Y(p) }, svg);
+    s('text', { class: 'tick', x: m.l - 8, y: Y(p) + 4.5, 'text-anchor': 'end', text: `${Math.round(p * 100)}%` }, svg);
+  }
+  for (const x of niceTicks(v.lo, v.hi, Math.max(2, Math.floor(pw / 90)))) {
+    s('line', { class: 'grid', x1: X(x), x2: X(x), y1: m.t, y2: H - m.b }, svg);
+    s('text', { class: 'tick', x: X(x), y: H - m.b + 18, 'text-anchor': 'middle', text: fmtN(x) }, svg);
+  }
+  s('text', { class: 'axis-title', x: W - m.r, y: H - 3, 'text-anchor': 'end', text: 'training games →' }, svg);
+
+  const thr = [];
+  if (num(v.d.goal)) thr.push({ p: v.d.goal, cls: 'goal', label: `Goal · ${pct(v.d.goal, 0)}` });
+  if (v.d.baseline && num(v.d.baseline.win_rate)) thr.push({ p: v.d.baseline.win_rate, cls: 'base', label: `${v.d.baseline.label} baseline · ${pct(v.d.baseline.win_rate, 0)}` });
+  for (const tr of thr) s('line', { class: `thr ${tr.cls}`, x1: m.l, x2: W - m.r, y1: Y(tr.p), y2: Y(tr.p) }, svg);
+  for (const b of v.bounds) {
+    s('line', { class: 'bound', x1: X(b.x), x2: X(b.x), y1: m.t - 6, y2: H - m.b }, svg);
+    s('text', { class: 'bound-label', x: X(b.x) + 6, y: m.t + 8, text: b.run }, svg);
+  }
+
+  const plot = s('g', { 'clip-path': `url(#${clipId})` }, svg);
+  if (!pts.length) {
+    s('text', { class: 'tick', x: m.l + pw / 2, y: m.t + ph / 2, 'text-anchor': 'middle', text: 'No greedy eval games yet.' }, svg);
+  }
+  for (const e of v.evals) s('circle', { class: 'raw', cx: X(e.x), cy: Y(e.win_rate), r: 3.2 }, plot);
+  const path = (verts) => verts.map(([x, val], i) => `${i ? 'L' : 'M'}${X(x).toFixed(1)},${Y(val).toFixed(1)}`).join('');
+  if (pts.length > 1) {
+    s('path', { class: 'band', d: path([...pts.map((p) => [p.x, p.hi]), ...pts.slice().reverse().map((p) => [p.x, p.lo])]) + 'Z' }, plot);
+  }
+  const tr = v.trend;
+  if (tr && pts.length > 1) {
+    const yv = (x) => Math.min(1, Math.max(0, tr.a + tr.b * x));
+    s('line', { class: 'trend', x1: X(tr.x0), x2: X(tr.x1), y1: Y(yv(tr.x0)), y2: Y(yv(tr.x1)) }, plot);
+    if (W >= 600) {  // narrow: the verdict line above states the trend
+      const lx = Math.min(X(tr.x1), W - m.r - 4);
+      s('text', { class: 'trend-label', x: lx, y: Y(yv(tr.x1)) + (tr.b >= 0 ? 20 : -10), 'text-anchor': 'end',
+                  text: `trend ${signed(tr.per_1k)} pts / 1k games` }, svg);
+    }
+  }
+  if (pts.length) {
+    const dpath = path(pts.map((p) => [p.x, p.p]));
+    s('path', { class: 'line-case', d: dpath }, plot);
+    s('path', { class: 'line', d: dpath }, plot);
+    if (v.live && num(v.L.x_now) && v.L.x_now > latest.x) {
+      s('path', { class: 'line live', d: path([[latest.x, latest.p], [v.L.x_now, latest.p]]) }, plot);
+    }
+  }
+  const dot = pts.length ? s('circle', { class: 'dot', cx: X(latest.x), cy: Y(latest.p), r: 5.5 }, plot) : null;
+  thr.forEach((t, i) => {  // right of the first badges (which sit at the start of training)
+    const below = i > 0 && Math.abs(Y(t.p) - Y(thr[0].p)) < 22;
+    s('text', { class: `thr-label ${t.cls}`, x: m.l + 30, y: below ? Y(t.p) + 18 : Y(t.p) - 7, text: t.label }, svg);
+  });
+
+  const cross = s('line', { class: 'cross', x1: 0, x2: 0, y1: m.t, y2: H - m.b, visibility: 'hidden' }, svg);
+  const mark = s('circle', { class: 'dot', r: 7, visibility: 'hidden' }, svg);
+  const hit = s('rect', { x: m.l, y: m.t, width: pw, height: ph, fill: 'transparent' }, svg);
+  let cur = -1;
+  const tipFor = (i) => {
+    const p = pts[i], r = svg.getBoundingClientRect();
+    showTip(r.left + X(p.x), r.top + Y(p.p), [
+      ['v', pct(p.p)],
+      ['r', `last ${p.n} greedy games · ${p.wins} wins · 95% CI ${pct(p.lo, 0)}–${pct(p.hi, 0)}`],
+      ['r', `policy v${p.v0 ?? '?'}–v${p.v1 ?? '?'} · ${p.run}`],
+      ['m', `around ${fmtN(p.x)} training games · ${fmtWhen(p.t)}`],
+    ]);
+  };
+  S.hoverFns.push((x, source, index) => {
+    cur = -1;
+    if (x == null || !pts.length) { cross.setAttribute('visibility', 'hidden'); mark.setAttribute('visibility', 'hidden'); if (source === 'main') hideTip(); return; }
+    const i = index ?? nearestBy(pts, x);
+    const px = source === 'main' ? X(pts[i].x) : X(x);
+    cross.setAttribute('x1', px); cross.setAttribute('x2', px);
+    cross.setAttribute('visibility', px >= m.l && px <= W - m.r ? 'visible' : 'hidden');
+    if (source === 'main') {
+      cur = i;
+      mark.setAttribute('cx', X(pts[i].x)); mark.setAttribute('cy', Y(pts[i].p)); mark.setAttribute('visibility', 'visible');
+      tipFor(i);
+    } else mark.setAttribute('visibility', 'hidden');
+  });
+  hit.addEventListener('pointermove', (ev) => {
+    if (!pts.length) return;
+    const r = svg.getBoundingClientRect();
+    const x = v.lo + ((ev.clientX - r.left - m.l) / pw) * (v.hi - v.lo);
+    const i = nearestBy(pts, x);
+    setHover(pts[i].x, 'main', i);
+  });
+  hit.addEventListener('pointerleave', () => setHover(null, 'main'));
+  svg.addEventListener('keydown', (ev) => {
+    if (!pts.length) return;
+    let i = cur < 0 ? pts.length - 1 : cur;
+    if (ev.key === 'ArrowLeft') i = Math.max(0, i - 1);
+    else if (ev.key === 'ArrowRight') i = Math.min(pts.length - 1, i + 1);
+    else if (ev.key === 'Home') i = 0;
+    else if (ev.key === 'End') i = pts.length - 1;
+    else if (ev.key === 'Escape') { setHover(null, 'main'); return; }
+    else return;
+    ev.preventDefault();
+    setHover(pts[i].x, 'main', i);
+  });
+  svg.addEventListener('blur', () => setHover(null, 'main'));
+  if (dot) dot.setAttribute('aria-hidden', 'true');
+
+  // numbered changes, stemmed to the curve (stacked when they crowd)
+  const placed = [];
+  for (const mk of v.marks) {
+    const ax = X(mk.x), val = curveAt(pts, mk.x), ay = Y(val ?? 0.5);
+    let level = 0;
+    while (placed.some((q) => q.level === level && Math.abs(q.x - ax) < 26)) level++;
+    placed.push({ x: ax, level });
+    let by = ay - 34 - level * 28;
+    if (by < m.t - 14) by = ay + 34 + level * 28;
+    s('line', { class: 'stem', x1: ax, x2: ax, y1: ay, y2: by + (by < ay ? 11 : -11) }, svg);
+    const g = s('g', { class: `badge${mk.type === 'note' ? ' note' : ''}`, tabindex: '0', role: 'img', 'aria-label': `Change ${mk.num}: ${markTitle(mk)}` }, svg);
+    s('circle', { cx: ax, cy: by, r: 11 }, g);
+    s('text', { x: ax, y: by + 0.5, text: String(mk.num) }, g);
+    tipOn(g, () => markRows(mk));
+  }
+  box.append(svg);
+  $('#chart-note').textContent = pts.length
+    ? `Line: win rate of the last ${k} greedy games at each point (pooling removes most seed noise); band: its 95% interval; faint dots: single ${v.evals[0]?.games || 60}-game windows (about ±12 points each); dashed: least-squares trend. Numbered: changes to hyperparameters, code or procedure.`
+    : '';
+}
+
+function markTitle(mk) {
+  return mk.type === 'note' ? mk.n.title : mk.e.label;
+}
+
+function markRows(mk) {
+  if (mk.type === 'note') {
+    const n = mk.n, rows = [['r', `${mk.num}. ${n.title}`], ['m', `${n.kind || 'note'} · ${fmtWhen(n.ts)} · at ${fmtN(n.x)} training games`]];
+    if (n.detail) rows.push(['r', n.detail]);
+    return rows;
+  }
+  const e = mk.e, rows = [['r', `${mk.num}. ${e.label}`], ['m', `${fmtWhen(e.t)} · at ${fmtN(e.x)} training games`]];
+  for (const [key, a, b] of e.changes || []) rows.push(['r', `${key}: ${a} → ${b}`]);
+  if (e.code_files && e.code_files.length) rows.push(['m', `uncommitted: ${e.code_files.slice(0, 6).join(', ')}${e.code_files.length > 6 ? ' …' : ''}`]);
+  return rows;
+}
+
+function renderEvents(v) {
+  const ol = $('#events');
+  const items = v.marks.map((mk) => {
+    const isNote = mk.type === 'note';
+    const what = isNote
+      ? [h('strong', { text: mk.n.title }), ' ', h('span', { class: 'when', text: `· ${mk.n.kind || 'note'} · ${fmtWhen(mk.n.ts)}` }), mk.n.detail ? ` · ${mk.n.detail}` : '']
+      : [h('strong', { text: mk.e.label }), ' ', h('span', { class: 'when', text: `· ${fmtWhen(mk.e.t)}` }),
+        (mk.e.changes || []).length ? ` · ${mk.e.changes.map(([key, a, b]) => `${key} ${a} → ${b}`).join(', ')}` : ''];
+    return h('li', {}, h('span', { class: `num${isNote ? ' note' : ''}`, 'aria-hidden': 'true', text: String(mk.num) }), h('span', {}, ...what));
+  });
+  const quiet = v.events.filter((e) => !e.major).length;
+  if (quiet) items.push(h('li', { class: 'more', text: `${quiet} restarts and stops without changes are not numbered.` }));
+  ol.replaceChildren(...items);
+}
+
+function tile(label, value, sub, frac) {
+  return h('div', { class: 'tile' },
+    h('div', { class: 'l', text: label }),
+    h('div', { class: 'v', text: value }),
+    sub ? h('div', { class: 's', text: sub }) : null,
+    num(frac) ? h('div', { class: 'mini', role: 'progressbar', 'aria-label': label, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(frac * 100)) },
+      h('div', { style: `width:${Math.min(100, frac * 100)}%` })) : null);
+}
+
+// ---- control panel ----------------------------------------------------------------------------------
+function btn(text, cls, onclick, disabledWhy) {
+  const b = h('button', { class: `btn ${cls || ''}`, type: 'button', text, onclick, title: disabledWhy || null });
+  if (disabledWhy) b.disabled = true;
+  return b;
+}
+
+function say(sel, text, bad) {
+  const el = $(sel);
+  el.textContent = text || '';
+  el.className = `ctl-msg${bad ? ' bad' : ''}`;
+}
+
+async function act(url, body, msgSel, okText) {
+  say(msgSel, 'Working…');
+  try {
+    const out = await postJSON(url, body);
+    say(msgSel, typeof okText === 'function' ? okText(out) : okText);
+    load();
+    return out;
+  } catch (e) {
+    say(msgSel, e.message, true);
+    return null;
+  }
+}
+
+function renderControl(v) {
+  const d = v.d, st = d.status, ctl = d.controls, live = LIVE.includes(st.state);
+  const kids = [h('span', { class: `pill ${st.state}`, text: STATE_LABEL[st.state] || st.state })];
+  if (ctl) {
+    if (ctl.launching) kids.push(h('span', { class: 'watch-meta', text: 'Starting: loading the checkpoint and the game instances…' }));
+    else if (live) {
+      const target = st.instances ?? d.control.instances ?? 1;
+      if (S.actorsDraft == null || S.actorsFor !== d.name) { S.actorsDraft = target; S.actorsFor = d.name; }
+      const max = st.max_instances || 16;
+      const inp = h('input', { type: 'number', min: '1', max: String(max), value: String(S.actorsDraft), 'aria-label': 'Number of actors' });
+      inp.oninput = () => { S.actorsDraft = Math.max(1, Math.min(max, parseInt(inp.value, 10) || 1)); };
+      const bump = (dn) => { S.actorsDraft = Math.max(1, Math.min(max, S.actorsDraft + dn)); inp.value = S.actorsDraft; };
+      kids.push(
+        h('span', { class: 'ctl-row' }, 'Actors',
+          h('span', { class: 'stepper' }, btn('−', 'quiet', () => bump(-1)), inp, btn('+', 'quiet', () => bump(1))),
+          btn('Apply', '', () => act('/api/train/scale', { run: d.name, instances: S.actorsDraft }, '#ctl-msg',
+            (o) => `Asked for ${o.instances} actors; the trainer applies it within ~5 s (retired actors finish their game).`))),
+        h('span', { class: 'watch-meta', text: `${st.actors_alive ?? '—'} running${st.actors_retiring ? ` · ${st.actors_retiring} finishing their last game` : ''}` }),
+        h('span', { class: 'grow' }),
+        btn('Stop training', 'quiet', () => act('/api/train/stop', { run: d.name }, '#ctl-msg', 'Stopping: checkpoint, then the game instances close (~2 min).')));
+    } else {
+      const other = (ctl.busy || []).filter((n) => n !== d.name);
+      const target = d.control.instances ?? d.config.instances ?? 12;
+      kids.push(btn(`▶ Resume training (${target} actors)`, '',
+        () => act('/api/train/start', { run: d.name, instances: target }, '#ctl-msg', 'Started; it reports here once the checkpoint and the game instances are up (~30 s).'),
+        other.length ? `${other[0]} is training: one trainer at a time` : null));
+      if (other.length) kids.push(h('span', { class: 'watch-meta', text: `${other[0]} is training; stop it first (one trainer at a time).` }));
+    }
+  }
+  $('#ctl-bar').replaceChildren(...kids);
+  renderLive(v);
+  $('#ctl-grid').hidden = !ctl;
+  if (ctl) renderSeeds(v);
+}
+
+function renderLive(v) {
+  const d = v.d, st = d.status, box = $('#live');
+  const lastU = d.updates.filter((u) => u.run === d.name).pop();
+  const kids = [];
+  const tiles = h('div', { class: 'live' });
+  if (LIVE.includes(st.state)) {
+    tiles.append(
+      tile('Next PPO update', `${st.buffer_games ?? '—'}/${st.games_per_update ?? '—'}`, 'training games collected', (st.buffer_games ?? 0) / (st.games_per_update || 1)),
+      tile('Next eval window', `${st.eval_buffer ?? '—'}/${st.eval_window ?? '—'}`, 'greedy games collected', (st.eval_buffer ?? 0) / (st.eval_window || 1)),
+      tile('Actors', `${st.actors_alive ?? '—'}/${st.instances ?? '—'}`, 'headless game instances (no windows)'),
+      tile('Throughput', lastU && num(lastU.games_per_hour) ? `${Math.round(lastU.games_per_hour)}/h` : '—', 'training games per hour'),
+      tile('Policy', `v${st.version ?? d.version}`, num(st.last_update) ? `last update ${ago(d.now - st.last_update)} ago` : 'no update yet'),
+      tile('Games', (st.train_games ?? 0).toLocaleString(), `+ ${(st.eval_games ?? 0).toLocaleString()} greedy eval`),
+      tile('Infra failures', String(st.infra ?? 0), (st.train_games || st.eval_games) ? `${pct((st.infra ?? 0) / ((st.train_games ?? 0) + (st.eval_games ?? 0) + (st.infra ?? 0)))} of games` : ''),
+      tile('Running for', num(st.started) ? ago(d.now - st.started) : '—', `heartbeat ${ago(d.now - (st.updated ?? d.now))} ago`),
+    );
+    const left = (d.seed_queue || []).reduce((a, q) => a + q.left, 0);
+    if (left) tiles.append(tile('Queued seed games', left.toLocaleString(), 'played before regular games'));
+    kids.push(tiles);
+    if (st.state === 'stalled') kids.push(h('p', { class: 'note warn', text: `No heartbeat for ${ago(d.now - st.updated)}. The trainer process (PID ${st.pid}) is alive but its main loop is not advancing.` }));
+  } else {
+    if (lastU) {
+      tiles.append(
+        tile('Policy', `v${lastU.version}`, `last update ${fmtWhen(lastU.t)}`),
+        tile('Games', (lastU.train_games ?? 0).toLocaleString(), `+ ${(lastU.eval_games ?? 0).toLocaleString()} greedy eval`),
+        tile('Throughput', num(lastU.games_per_hour) ? `${Math.round(lastU.games_per_hour)}/h` : '—', 'at the last update'),
+        tile('Infra failures', String(lastU.infra ?? 0), ''),
+      );
+      kids.push(tiles);
+    }
+    const when = num(st.updated) ? ` ${ago(d.now - st.updated)} ago` : '';
+    const msg = {
+      lost: ['bad', `The trainer stopped without a clean shutdown (last heartbeat${when}). Its last checkpoint is runs/rl/${d.name}/ckpt.pt.`],
+      stopped: ['', `Stopped${when}.`],
+      unknown: ['', `No trainer is reporting for this run (last log write${when}).`],
+    }[st.state] || ['', `State: ${st.state}`];
+    kids.push(h('p', { class: `note ${msg[0]}`, text: msg[1] }));
+    if (!d.controls) {
+      const args = (d.resume_args || ['--name', d.name, '--resume']).join(' ');
+      const resume = `cd bot && setsid nohup uv run python scripts/train.py ${args} >> runs/rl/${d.name}/train.log 2>&1 < /dev/null &`;
+      kids.push(h('p', { class: 'note' }, 'Resume headless: ', h('code', { text: resume })));
+    }
+  }
+  box.replaceChildren(...kids);
+}
+
+const SEED_MODES = [['probe', 'Probe (greedy, not trained on)'], ['train', 'Train on them']];
+
+function setupControls() {
+  segmented('#seed-mode', '', SEED_MODES, () => S.seedMode, (val) => { S.seedMode = val; });
+  const seeds = () => $('#seed-input').value;
+  $('#seed-queue').onclick = () => {
+    const n = parseInt($('#seed-n').value, 10) || 1;
+    act('/api/seeds', { run: S.run, seeds: seeds(), mode: S.seedMode, n }, '#seed-msg',
+      (o) => `Queued ${o.games.toLocaleString()} ${o.mode === 'probe' ? 'probe' : 'training'} game${o.games === 1 ? '' : 's'}${o.live ? '; actors start them within ~5 s' : '; they play when training resumes'}.`);
+  };
+  $('#seed-watch').onclick = () => {
+    const first = seeds().split(/[\s,;]+/).find((x) => x.trim());
+    if (!first) { say('#seed-msg', 'Type a seed first.', true); return; }
+    startWatch(first.trim().toUpperCase());
+  };
+  $('#note-add').onclick = async () => {
+    const out = await act('/api/notes', {
+      title: $('#note-title').value, detail: $('#note-detail').value, kind: $('#note-kind').value,
+      run: $('#note-run').checked ? S.run : null,
+    }, '#note-msg', 'Added to the chart.');
+    if (out) { $('#note-title').value = ''; $('#note-detail').value = ''; }
+  };
+}
+
+function renderSeeds(v) {
+  const d = v.d, live = LIVE.includes(d.status.state), q = d.seed_queue || [];
+  const left = q.reduce((a, r) => a + r.left, 0);
+  $('#seed-queued').replaceChildren(...(q.length ? [
+    h('div', { class: 'ctl-row' },
+      h('span', { class: 'watch-meta', text: `Queued: ${left.toLocaleString()} game${left === 1 ? '' : 's'} left${live ? '' : ' · they play when training resumes'}` }),
+      btn('Clear queue', 'quiet', () => act('/api/seeds/clear', { run: d.name }, '#seed-msg',
+        (o) => `Dropped ${o.cleared.toLocaleString()} queued game${o.cleared === 1 ? '' : 's'}; games already playing finish.`))),
+    h('table', { class: 'mini-table' },
+      h('thead', {}, h('tr', {}, ...['Queued seed', 'Mode', 'Played'].map((x) => h('th', { scope: 'col', text: x })))),
+      h('tbody', {}, ...q.slice(0, 30).map((r) => h('tr', {},
+        h('td', { text: r.seed }), h('td', { text: r.mode }), h('td', { text: `${r.done} / ${r.n}` }))))),
+    ...(q.length > 30 ? [h('p', { class: 'hint', text: `and ${q.length - 30} more seeds` })] : []),
+  ] : []));
+  const rows = (d.probes || []).slice().reverse();
+  $('#probes').replaceChildren(rows.length ? h('table', { class: 'mini-table' },
+    h('thead', {}, h('tr', {}, ...['Seed', 'Mode', 'Policy', 'Result'].map((x) => h('th', { scope: 'col', text: x })))),
+    h('tbody', {}, ...rows.map((r) => h('tr', {},
+      h('td', {}, W.on ? h('button', { class: 'linkish', type: 'button', text: `▶ ${r.seed}`, title: 'Watch this seed', onclick: () => startWatch(r.seed) }) : r.seed),
+      h('td', { text: r.mode }),
+      h('td', { text: r.version != null ? `v${r.version}` : '—' }),
+      h('td', { text: r.won ? 'Won' : `A${r.ante ?? '?'} ${r.blind || ''}${num(r.frac) ? ` · ${pct(r.frac, 0)} of score` : ''}` }))))) :
+    h('p', { class: 'hint', text: 'No queued-seed games played yet.' }));
+}
+
+// ---- why it loses -------------------------------------------------------------------------------------
+function renderFailures(v) {
+  const f = v.d.failures || {};
+  const sum = $('#fail-sum');
+  if (!f.losses) { sum.textContent = f.games ? `No losses in the last ${f.games} finished games.` : 'No finished games yet.'; }
+  else {
+    const bits = [`${f.losses} losses in the last ${f.games} finished games (training + greedy)`];
+    if (num(f.boss_deaths)) bits.push(`${pct(f.boss_deaths, 0)} to boss blinds`);
+    if (num(f.median_frac)) bits.push(`the median loss reached ${pct(f.median_frac, 0)} of the blind's score`);
+    if (num(f.close_losses)) bits.push(`${pct(f.close_losses, 0)} were close (75%+), ${pct(f.blowouts, 0)} blowouts (under 40%)`);
+    if (f.money_at_death) bits.push(`${pct(f.money_at_death.rich, 0)} died holding $20 or more (mean $${Math.round(f.money_at_death.mean)})`);
+    sum.textContent = bits.join('; ') + '.';
+  }
+  renderEnds(f);
+  const blinds = f.blinds || [];
+  const max = Math.max(1, ...blinds.map((b) => b.losses));
+  $('#blinds').replaceChildren(blinds.length ? h('table', { class: 'fail-table' },
+    h('thead', {}, h('tr', {}, ...['Blind', 'Losses', 'Ante', 'Score reached', 'Close'].map((x) => h('th', { scope: 'col', text: x })))),
+    h('tbody', {}, ...blinds.map((b) => h('tr', {},
+      h('td', { text: b.blind }),
+      h('td', { class: 'num' }, h('span', { class: 'bar', style: `width:${(b.losses / max) * 70}px` }), `${b.losses} · ${pct(b.share, 0)}`),
+      h('td', { class: 'num', text: b.typical_ante != null ? String(b.typical_ante) : '—' }),
+      h('td', { class: 'num', text: num(b.median_frac) ? pct(b.median_frac, 0) : '—', title: 'median share of the blind\'s score reached by the end' }),
+      h('td', { class: 'num', text: num(b.close) ? pct(b.close, 0) : '—', title: 'losses that reached 75%+ of the score' }))))) :
+    h('p', { class: 'hint', text: 'No losses yet.' }));
+  const list = (ttl, rows, fmt) => h('div', {}, h('h3', { text: ttl }), rows.length ? h('ol', {}, ...rows.map((r) => h('li', { text: fmt(r) }))) : h('p', { class: 'hint', text: '—' }));
+  $('#fail-lists').replaceChildren(
+    list('Main hand (highest level)', f.hands || [], (r) => `${r.hand} · ${r.games} games · ${pct(r.win_rate, 0)} won`),
+    list('Jokers most held by winners', f.jokers_best || [], (r) => `${pretty(r.joker)} · ${signed(r.lift, 0)} pts · ${r.games} games`),
+    list('Jokers most held by losers', f.jokers_worst || [], (r) => `${pretty(r.joker)} · ${signed(r.lift, 0)} pts · ${r.games} games`),
+  );
+}
+
+function colPath(x, y, w, hgt, r) {
+  r = Math.min(r, w / 2, hgt);
+  return `M${x},${y + hgt}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + hgt}Z`;
+}
+
+function renderEnds(f) {
+  const box = $('#ends');
+  const total = f.games || 0;
+  $('#ends-hint').textContent = total ? `Ante each loss died in, and the wins (last ${total} finished games).` : 'No finished games yet.';
+  box.replaceChildren();
+  if (!total) return;
+  const ends = { ...(f.by_ante || {}), won: f.wins || 0 };
+  const cats = [...Array.from({ length: 8 }, (_, i) => ({ key: String(i + 1), label: `A${i + 1}` })), { key: 'won', label: 'Won' }];
+  const W = Math.max(260, box.clientWidth), H = 190, m = { l: 4, r: 4, t: 22, b: 26 };
+  const band = (W - m.l - m.r) / cats.length, bw = Math.min(24, band * 0.62);
+  const max = Math.max(1, ...cats.map((c) => ends[c.key] || 0));
+  const Y = (n) => m.t + (1 - n / max) * (H - m.t - m.b);
+  const svg = s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Game outcomes: ${cats.map((c) => `${c.label} ${ends[c.key] || 0}`).join(', ')}` });
+  s('line', { class: 'grid', x1: m.l, x2: W - m.r, y1: H - m.b + 0.5, y2: H - m.b + 0.5 }, svg);
+  for (const [i, c] of cats.entries()) {
+    const n = ends[c.key] || 0, cx = m.l + band * (i + 0.5);
+    const g = s('g', { class: 'col-g', tabindex: '0', role: 'img', 'aria-label': `${c.label}: ${n} games` }, svg);
+    s('rect', { class: 'col-hit', x: cx - band / 2, y: m.t - 20, width: band, height: H - m.t + 20 }, g);
+    if (n > 0) s('path', { class: `col-shape ${c.key === 'won' ? 'col-win' : 'col-loss'}`, d: colPath(cx - bw / 2, Y(n), bw, H - m.b - Y(n), 4) }, g);
+    s('text', { class: 'col-val', x: cx, y: Y(n) - 6, text: String(n) }, g);
+    s('text', { class: 'col-lab', x: cx, y: H - 7, text: c.label }, g);
+    tipOn(g, () => [['v', String(n)], ['r', c.key === 'won' ? `wins (${pct(n / total)})` : `died in ante ${c.key} (${pct(n / total)})`]]);
+  }
+  box.append(svg);
+}
+
+// ---- reasoning rounds ------------------------------------------------------------------------------------
+const A = { st: null, timer: null, prompts: {}, open: {} };
+
+function setupAdvisor() {
+  $('#adv-panel').hidden = false;
+  $('#adv-run').onclick = async () => {
+    const out = await act('/api/advisor/round', { run: S.run }, '#adv-msg', 'Queued: the model is thinking (usually 1–3 minutes).');
+    if (out) { A.st = out; renderAdvisor(); pollAdvisor(); }
+  };
+  $('#adv-save').onclick = async () => {
+    const out = await act('/api/advisor/settings', {
+      run: S.run, auto: $('#adv-auto').checked, every: parseInt($('#adv-every').value, 10) || null, model: $('#adv-model').value,
+    }, '#adv-msg', 'Saved.');
+    if (out) pollAdvisor();
+  };
+  pollAdvisor();
+}
+
+async function pollAdvisor() {
+  clearTimeout(A.timer);
+  if (!S.controls || !S.run) return;
+  try { A.st = await getJSON(`/api/advisor?name=${encodeURIComponent(S.run)}`); } catch (e) { say('#adv-msg', e.message, true); }
+  renderAdvisor();
+  A.timer = setTimeout(pollAdvisor, A.st && A.st.pending ? 4000 : 30000);
+}
+
+function inline(text) {  // **bold** and `code`
+  const out = [];
+  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let last = 0, mm;
+  while ((mm = re.exec(text))) {
+    if (mm.index > last) out.push(text.slice(last, mm.index));
+    out.push(mm[0].startsWith('**') ? h('strong', { text: mm[0].slice(2, -2) }) : h('code', { text: mm[0].slice(1, -1) }));
+    last = mm.index + mm[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+function markdown(src) {  // the small subset the prompt asks for; every string goes through textContent
+  const root = h('div', { class: 'md' });
+  let list = null, para = [];
+  const flush = () => { if (para.length) { root.append(h('p', {}, ...inline(para.join(' ')))); para = []; } };
+  for (const raw of String(src).split('\n')) {
+    const line = raw.trimEnd();
+    let mm;
+    if (!line.trim()) { flush(); list = null; continue; }
+    if ((mm = /^#{1,6}\s+(.*)$/.exec(line))) { flush(); list = null; root.append(h('h3', {}, ...inline(mm[1]))); continue; }
+    if ((mm = /^\s*(?:[-*]|\d+[.)])\s+(.*)$/.exec(line))) {
+      flush();
+      const tag = /^\s*\d/.test(line) ? 'OL' : 'UL';
+      if (!list || list.tagName !== tag) { list = h(tag.toLowerCase()); root.append(list); }
+      list.append(h('li', {}, ...inline(mm[1])));
+      continue;
+    }
+    if (list && /^\s{2,}/.test(raw)) { list.lastChild.append(' ', ...inline(line.trim())); continue; }
+    list = null;
+    para.push(line.trim());
+  }
+  flush();
+  return root;
+}
+
+function renderAdvisor() {
+  const st = A.st;
+  if (!st || st.state === 'off') { $('#adv-panel').hidden = true; return; }
+  const pill = $('#adv-pill');
+  const pend = st.pending;
+  pill.className = `pill ${!st.configured ? 'lost' : pend ? 'running' : ''}`;
+  pill.textContent = !st.configured ? 'No API key' : pend ? (pend.state === 'running' ? 'Thinking' : 'Queued') : 'Ready';
+  $('#adv-meta').textContent = `${st.model} · ${st.auto ? `automatic every ${st.every} games while training` : 'on request'} · ${st.games_since.toLocaleString()} games since the last round`;
+  $('#adv-hint').textContent = st.configured
+    ? 'Each round sends the learning status, the failure analysis above and the logged changes to the model and asks for curriculum and learning-process changes aimed at the biggest failure buckets. Proposals only: nothing is applied automatically. A round costs roughly $0.10–0.30.'
+    : 'Set OPENROUTER_API_KEY in the environment of the dashboard process (or in bot/.env, which git ignores) and restart the dashboard to enable reasoning rounds.';
+  $('#adv-run').disabled = !st.configured || !!pend;
+  const active = document.activeElement;
+  if (active !== $('#adv-every') && active !== $('#adv-model') && active !== $('#adv-auto')) {
+    $('#adv-auto').checked = st.auto;
+    $('#adv-every').value = st.every;
+    $('#adv-model').value = st.model;
+  }
+  const cards = [];
+  if (pend) cards.push(h('div', { class: 'adv-round' }, h('div', { class: 'adv-meta', text: `${pend.trigger} round ${pend.state} · ${ago(Date.now() / 1000 - pend.ts)}` }),
+    h('p', { class: 'note', text: pend.state === 'running' ? 'The model is reasoning over the failure cases…' : 'Waiting for the previous round to finish…' })));
+  (st.rounds || []).forEach((r, i) => {
+    const cost = r.usage && num(r.usage.cost) ? ` · $${r.usage.cost.toFixed(3)}` : '';
+    const meta = h('div', { class: 'adv-meta', text: `${fmtWhen(r.ts)} · ${r.trigger} · ${r.model}${num(r.seconds) ? ` · ${Math.round(r.seconds)} s` : ''}${cost}${r.version != null ? ` · at policy v${r.version}` : ''}` });
+    const card = h('div', { class: 'adv-round' }, meta);
+    if (r.state === 'error') card.append(h('p', { class: 'note bad', text: r.error || 'failed' }));
+    else {
+      const text = String(r.text || '');
+      const tl = text.split('\n').find((ln) => /^\s*\**TL;DR/i.test(ln));
+      if (tl) card.append(h('div', { class: 'adv-tldr', text: tl.replace(/^\s*\**TL;DR:?\**:?\s*/i, '') }));
+      const body = markdown(tl ? text.replace(tl, '') : text);
+      const det = h('details', {}, h('summary', { text: 'Diagnosis and proposals' }), body);
+      det.open = A.open[r.id] ?? i === 0;
+      det.ontoggle = () => { A.open[r.id] = det.open; };
+      card.append(det);
+    }
+    if (r.has_prompt) {
+      const pre = h('pre', { hidden: true });
+      const showBtn = h('button', { class: 'linkish', type: 'button', text: 'Show the prompt', onclick: async () => {
+        if (!A.prompts[r.id]) {
+          try { A.prompts[r.id] = (await getJSON(`/api/advisor/prompt?name=${encodeURIComponent(S.run)}&id=${encodeURIComponent(r.id)}`)).prompt; } catch (e) { A.prompts[r.id] = e.message; }
+        }
+        pre.textContent = A.prompts[r.id];
+        pre.hidden = !pre.hidden;
+      } });
+      card.append(h('div', {}, showBtn), pre);
+    }
+    cards.push(card);
+  });
+  if (!cards.length) cards.push(h('p', { class: 'hint', text: 'No rounds yet.' }));
+  $('#adv-rounds').replaceChildren(...cards);
+}
+
+// ---- learning signals -------------------------------------------------------------------------------------
+const SIGNALS = [
+  { key: 'r200', title: 'Training win rate', note: 'sampled policy, last 200 games', fmt: (x) => pct(x) },
+  { key: 'kl_bc', title: 'KL to BC policy', note: 'drift from the behaviour-cloned start', fmt: (x) => sig(x) },
+  { key: 'approx_kl', title: 'Approx. KL per update', note: 'update size · dashed line: 0.01 target', fmt: (x) => sig(x), ref: 0.01 },
+  { key: 'clipfrac', title: 'Clip fraction', note: 'samples outside the PPO clip range', fmt: (x) => pct(x) },
+  { key: 'ent', title: 'Policy entropy', note: 'over the legal candidates', fmt: (x) => sig(x) },
+  { key: 'vloss', title: 'Value loss', note: 'critic MSE on returns', fmt: (x) => sig(x) },
+  { key: 'dev_rate', title: 'Deviation from expert', note: 'choices other than the expert argmax', fmt: (x) => pct(x) },
+  { key: 'games_per_hour', title: 'Throughput', note: 'training games per hour', fmt: (x) => num(x) ? `${Math.round(x)}/h` : '—' },
+];
+
+function renderSignals(v) {
+  const box = $('#signals');
+  const ups = v.updates;
+  const cards = SIGNALS.map((sg) => {
+    const val = h('span', { class: 'sig-val' });
+    const note = h('div', { class: 'sig-note' });
+    const card = h('div', { class: 'sig' }, h('div', { class: 'sig-head' }, h('span', { class: 'sig-title', text: sg.title }), val), note);
+    return { sg, card, val, note };
+  });
+  box.replaceChildren(...cards.map((c) => c.card));
+  if (!ups.length) {
+    for (const c of cards) { c.val.textContent = '—'; c.note.textContent = 'no PPO update yet'; }
+    return;
+  }
+  for (const c of cards) {
+    const { sg, card } = c;
+    const pts = ups.filter((u) => num(u[sg.key]));
+    const W = Math.max(160, card.clientWidth - 24), H = 64, mt = 6, mb = 6, gl = 38;  // gl: range-label gutter
+    const X = linScale(v.lo, v.hi, gl, W);
+    let lo = Math.min(...pts.map((u) => u[sg.key])), hi = Math.max(...pts.map((u) => u[sg.key]));
+    if (sg.ref != null) { lo = Math.min(lo, sg.ref); hi = Math.max(hi, sg.ref); }
+    if (!pts.length) { lo = 0; hi = 1; }
+    if (hi - lo < 1e-9) { const pd = Math.abs(hi) * 0.1 || 0.01; lo -= pd; hi += pd; }
+    const Y = (x) => mt + (1 - (x - lo) / (hi - lo)) * (H - mt - mb);
+    const svg = s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${sg.title}: ${pts.length} updates, latest ${sg.fmt(pts.length ? pts[pts.length - 1][sg.key] : null)}, range ${sg.fmt(lo)} to ${sg.fmt(hi)}` });
+    s('line', { class: 'grid', x1: gl, x2: W, y1: Y(hi), y2: Y(hi) }, svg);
+    s('line', { class: 'grid', x1: gl, x2: W, y1: Y(lo), y2: Y(lo) }, svg);
+    for (const b of v.bounds) s('line', { class: 'bound', x1: X(b.x), x2: X(b.x), y1: 0, y2: H }, svg);
+    if (sg.ref != null) s('line', { class: 'sig-ref', x1: gl, x2: W, y1: Y(sg.ref), y2: Y(sg.ref) }, svg);
+    s('text', { class: 'sig-range', x: gl - 6, y: Y(hi) + 4, 'text-anchor': 'end', text: sg.fmt(hi) }, svg);
+    s('text', { class: 'sig-range', x: gl - 6, y: Y(lo) + 4, 'text-anchor': 'end', text: sg.fmt(lo) }, svg);
+    s('path', { class: 'sig-line', d: pts.map((u, i) => `${i ? 'L' : 'M'}${X(u.x).toFixed(1)},${Y(u[sg.key]).toFixed(1)}`).join('') }, svg);
+    const last = pts[pts.length - 1];
+    if (last) s('circle', { class: 'sig-dot', cx: X(last.x), cy: Y(last[sg.key]), r: 4 }, svg);
+    const cross = s('line', { class: 'cross', x1: 0, x2: 0, y1: 0, y2: H, visibility: 'hidden' }, svg);
+    const mark = s('circle', { class: 'sig-dot', r: 4, visibility: 'hidden' }, svg);
+    const hit = s('rect', { x: gl, y: 0, width: W - gl, height: H, fill: 'transparent' }, svg);
+    const showLatest = () => {
+      c.val.textContent = last ? sg.fmt(last[sg.key]) : '—';
+      c.note.textContent = last ? `v${last.version} · ${sg.note}` : sg.note;
+    };
+    showLatest();
+    S.hoverFns.push((x) => {
+      if (x == null || !pts.length) { cross.setAttribute('visibility', 'hidden'); mark.setAttribute('visibility', 'hidden'); showLatest(); return; }
+      const u = pts[nearestBy(pts, x)];
+      const px = X(u.x);
+      cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
+      mark.setAttribute('cx', px); mark.setAttribute('cy', Y(u[sg.key])); mark.setAttribute('visibility', 'visible');
+      c.val.textContent = sg.fmt(u[sg.key]);
+      c.note.textContent = `v${u.version} · ${fmtN(u.x)} training games`;
+    });
+    hit.addEventListener('pointermove', (ev) => {
+      if (!pts.length) return;
+      const r = svg.getBoundingClientRect();
+      setHover(v.lo + ((ev.clientX - r.left - gl) / (W - gl)) * (v.hi - v.lo), 'signal');
+    });
+    hit.addEventListener('pointerleave', () => setHover(null, 'signal'));
+    card.append(svg);
+  }
+}
+
+function renderPips(v) {
+  const games = v.d.recent_games;
+  const box = $('#pips');
+  if (!games.length) { box.replaceChildren(h('span', { class: 'hint', text: 'No greedy eval games yet.' })); return; }
+  box.replaceChildren(...games.map((g) => {
+    const label = g.won ? 'Won' : `Died in ante ${g.ante}${g.blind ? ` to ${g.blind}` : ''}`;
+    const el = h('span', { class: `pip ${g.won ? 'win' : 'loss'}${W.on && g.seed ? ' clickable' : ''}`, tabindex: '0', role: W.on && g.seed ? 'button' : 'img',
+                           'aria-label': `${g.id}: ${label}${W.on && g.seed ? ' (watch this seed)' : ''}`, text: g.won ? '★' : String(g.ante ?? '?') });
+    tipOn(el, () => [['v', g.won ? 'Win' : `Ante ${g.ante}`], ['r', g.won ? 'cleared ante 8' : `lost to ${g.blind || 'unknown blind'}`],
+      ['m', `${g.id} · policy v${g.version ?? '?'}${num(g.seconds) ? ` · ${Math.round(g.seconds)} s` : ''}`],
+      ...(W.on && g.seed ? [['m', `seed ${g.seed} · click to watch it again`]] : [])]);
+    if (W.on && g.seed) {
+      el.addEventListener('click', () => startWatch(g.seed));
+      el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); startWatch(g.seed); } });
+    }
+    return el;
+  }));
+}
+
+function renderTable(v) {
+  const rows = [...v.evals].reverse();
+  const head = ['Time', 'Run', 'Policy', 'Training games', 'Games', 'Wins', 'Win rate', '95% CI', 'Mean ante'];
+  $('#table').replaceChildren(rows.length ? h('table', {},
+    h('thead', {}, h('tr', {}, ...head.map((x) => h('th', { scope: 'col', text: x })))),
+    h('tbody', {}, ...rows.map((e) => h('tr', {},
+      h('td', { text: fmtWhen(e.t) }), h('td', { text: e.run }),
+      h('td', { text: e.versions ? `v${e.versions[0]}–v${e.versions[1]}` : '—' }),
+      h('td', { text: fmtN(e.x) }),
+      h('td', { text: String(e.games ?? '—') }), h('td', { text: String(e.wins ?? '—') }),
+      h('td', { text: pct(e.win_rate) }),
+      h('td', { text: e.ci95 ? `${pct(e.ci95[0])}–${pct(e.ci95[1])}` : '—' }),
+      h('td', { text: num(e.mean_ante) ? e.mean_ante.toFixed(2) : '—' }))))) : h('p', { class: 'hint', text: 'No eval windows yet.' }));
+}
+
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,210 @@
+"""RL stack: featurization, numpy/torch forward equivalence, ragged batches, GAE."""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+from balatro_rl.dataset import Ragged
+from balatro_rl.features import CX_DIM, G_DIM, JX_DIM, collate, featurize, progress
+from balatro_rl.vocab import INDEX, tok
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+SUMMARY = {
+    "state": "SHOP",
+    "ante": 3,
+    "round": 7,
+    "money": 14,
+    "deck_name": "RED",
+    "blind": None,
+    "blinds": {
+        "small": {
+            "name": "Small Blind",
+            "score": 2000,
+            "status": "DEFEATED",
+            "tag": "Boss Tag",
+        },
+        "big": {
+            "name": "Big Blind",
+            "score": 3000,
+            "status": "UPCOMING",
+            "tag": "Charm Tag",
+        },
+        "boss": {"name": "The Wall", "score": 8000, "status": "UPCOMING", "tag": ""},
+    },
+    "hands_left": 4,
+    "discards_left": 4,
+    "chips": 0,
+    "reroll_cost": 5,
+    "hand": [],
+    "hand_limit": 8,
+    "jokers": [
+        {
+            "key": "j_green_joker",
+            "effect": "+1 Mult per hand played (Currently +6 Mult)",
+            "edition": "FOIL",
+            "sell": 2,
+            "eternal": False,
+            "debuff": False,
+        },
+        {
+            "key": "j_constellation",
+            "effect": "(Currently X1.3 Mult)",
+            "edition": None,
+            "sell": 3,
+            "eternal": False,
+            "debuff": False,
+        },
+    ],
+    "joker_limit": 5,
+    "consumables": [{"key": "c_jupiter", "set": "PLANET"}],
+    "consumable_limit": 2,
+    "levels": {"Flush": [3, 65, 8, 5, 0], "Pair": [1, 10, 2, 9, 0]},
+    "vouchers": ["v_grabber"],
+    "unseen": {"KD": 2, "KD+GLASS~FOIL#RED": 1, "AS+STONE": 1, "??": 1},
+}
+CANDS = [
+    {"kind": "leave", "label": "leave shop", "f": {"value": 0.0}},
+    {
+        "kind": "buy",
+        "label": "buy j_baron $8",
+        "f": {
+            "value": 0.31,
+            "item": "j_baron",
+            "set": "JOKER",
+            "cost": 8,
+            "dv": 0.4,
+            "util": 0.0,
+        },
+    },
+    {
+        "kind": "swap",
+        "label": "sell j_green_joker buy j_baron $8",
+        "f": {
+            "value": 0.2,
+            "item": "j_baron",
+            "set": "JOKER",
+            "cost": 8,
+            "dv": 0.3,
+            "util": 0.0,
+            "sell": "j_green_joker",
+        },
+    },
+    {
+        "kind": "buy",
+        "label": "pack p_celestial_jumbo_2 $6",
+        "f": {
+            "value": 0.05,
+            "item": "p_celestial_jumbo_2",
+            "set": "BOOSTER",
+            "cost": 6,
+        },
+    },
+    {
+        "kind": "reroll",
+        "label": "reroll $5",
+        "f": {"value": -0.02, "cost": 5, "ev": 0.04},
+    },
+]
+
+
+def test_featurize_shapes_and_tokens():
+    f = featurize("SHOP", SUMMARY, CANDS, {"base": 4.2, "main": "Flush"})
+    assert (
+        f["g"].shape == (G_DIM,)
+        and f["jx"].shape == (2, JX_DIM)
+        and f["cx"].shape == (5, CX_DIM)
+    )
+    assert list(f["jid"]) == [tok("j_green_joker"), tok("j_constellation")]
+    assert f["cid"][2, 1] == tok("j_green_joker")  # sold joker of the swap
+    assert f["cid"][3, 0] == INDEX["p_celestial_jumbo"]
+    assert np.isfinite(f["g"]).all() and np.isfinite(f["cx"]).all()
+    # the expert's argmax has gap 0 and is_best = 1
+    assert progress(SUMMARY) == pytest.approx(7 / 24)
+
+
+def test_numpy_forward_matches_torch():
+    torch = pytest.importorskip("torch")
+    from balatro_rl.policy_net import (
+        NumpyPolicy,
+        build_torch_net,
+        export_npz,
+        to_torch_batch,
+    )
+
+    torch.manual_seed(0)
+    net = build_torch_net()
+    feats = [
+        featurize("SHOP", SUMMARY, CANDS, {}),
+        featurize("SHOP", dict(SUMMARY, jokers=[], consumables=[]), CANDS[:2], {}),
+    ]
+    b = collate(feats)
+    with torch.no_grad():
+        lt, vt = net(to_torch_batch(b, "cpu"))
+    path = Path("/tmp") / f"test_rl_{np.random.randint(1 << 30)}.npz"
+    try:
+        export_npz(net, path, {"phases": ["SHOP"]})
+        npol = NumpyPolicy.load(path)
+    finally:
+        path.unlink(missing_ok=True)
+    for i, f in enumerate(feats):
+        ln, vn = npol.forward(f)
+        k = len(f["cid"])
+        assert np.allclose(ln, lt[i, :k].numpy(), atol=1e-4)
+        assert vn == pytest.approx(float(vt[i]), abs=1e-4)
+    # ragged storage gives the same padded batch as collate
+    R = Ragged()
+    for f in feats:
+        R.add(f, a=0)
+    rb = R.freeze().batch(np.arange(2))
+    for k in b:
+        assert np.array_equal(b[k], rb[k]), k
+
+
+def test_gae_monte_carlo_and_shaping():
+    from train import gae
+
+    games = [
+        {"rec": {"won": True}, "steps": [{"prog": 0.0}, {"prog": 0.1}, {"prog": 0.5}]},
+        {"rec": {"won": False}, "steps": [{"prog": 0.2}, {"prog": 0.3}]},
+    ]
+    v = np.array([0.3, 0.4, 0.6, 0.2, 0.1], dtype=np.float32)
+    _, ret = gae(games, v, 1.0, 0.0)
+    assert np.allclose(ret, [1, 1, 1, 0, 0])
+    _, ret = gae(games, v, 1.0, 0.5)  # potential-based: return = won - Phi(s_t)
+    assert np.allclose(ret, [1.0, 0.95, 0.75, -0.1, -0.15])
+
+
+def test_feature_v2_widening_keeps_the_policy():
+    """A v1 net widened to v2 inputs (zero columns) gives the same logits and
+    value on v2 features as the v1 net on v1 features."""
+    torch = pytest.importorskip("torch")
+    from balatro_rl.features import CX_DIM_V, G_DIM_V
+    from balatro_rl.policy_net import build_torch_net, load_state_into, to_torch_batch
+
+    torch.manual_seed(1)
+    old = build_torch_net()
+    new = build_torch_net(feat_version=2)
+    widened = load_state_into(new, old.state_dict())
+    assert set(widened) == {"state.0.weight", "v_state.0.weight", "cand.0.weight"}
+    info = {
+        "base": 4.2,
+        "main": "Flush",
+        "st": [0.5, -0.2, -1.0, -3.0, 0.9, 0.4, 0.1, 0.0, 0.0, 0.3, -0.5],
+    }
+    f1 = featurize("SHOP", SUMMARY, CANDS, info)
+    f2 = featurize("SHOP", SUMMARY, CANDS, info, version=2)
+    assert f2["g"].shape == (G_DIM_V[2],) and f2["cx"].shape == (5, CX_DIM_V[2])
+    assert f2["g"][G_DIM_V[1]] == 1.0  # strength present
+    c1 = CX_DIM_V[1]
+    assert f2["cx"][1, c1] == 1.0  # Baron is an xMult joker
+    assert list(f2["cx"][2, c1 : c1 + 2]) == [
+        1.0,
+        -1.0,
+    ]  # swap: + Baron, - Green Joker (scaling)
+    assert f2["cx"][3, c1 + 3] == 0.0
+    with torch.no_grad():
+        l1, v1 = old(to_torch_batch(collate([f1]), "cpu"))
+        l2, v2 = new(to_torch_batch(collate([f2]), "cpu"))
+    assert torch.allclose(l1, l2, atol=1e-5) and torch.allclose(v1, v2, atol=1e-5)

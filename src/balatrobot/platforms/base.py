@@ -75,4 +75,3 @@ class BaseLauncher(ABC):
         Override in platform launchers that need special shutdown
         (e.g. wineserver -k for Proton on Linux).
         """
-        pass

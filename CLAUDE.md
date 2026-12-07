@@ -169,3 +169,17 @@ Error responses follow JSON-RPC 2.0 format:
   "id": 1
 }
 ```
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on the fork `charlesmerritt/balatrobot` only; never on `coder/balatrobot`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Multi-context: `CONTEXT-MAP.md` points to `bot/CONTEXT.md` (ADRs in `bot/docs/adr/`). See `docs/agents/domain.md`.
