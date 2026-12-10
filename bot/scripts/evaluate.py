@@ -141,6 +141,10 @@ def worker(
                 hl_weight=args.hl_weight,
                 shop_cfg=args.shop_cfg,
             )
+            if getattr(policy, "feat_version", 0) >= 3:  # every legal move a candidate (ADR 0003)
+                from balatro_rl.legal import WideGenerator
+
+                expert = WideGenerator(expert)
             rs += 1
             runner = GameRunner(
                 client, expert, policy, log_file=log_f, stop=stop_ev.is_set
