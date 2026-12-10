@@ -331,3 +331,6 @@ balatrobot_oldish.lua
 
 balatro_oldish.sh
 balatro.sh
+
+# Claude Code agent worktrees
+.claude/worktrees/

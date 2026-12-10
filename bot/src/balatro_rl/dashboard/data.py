@@ -8,7 +8,7 @@ times reconstructed.
 Inputs, all under the runs root (bot/runs):
 
     rl/<name>/config.json       args of the latest start/resume (`init` gives the parent run)
-    rl/<name>/metrics.jsonl     one line per PPO update
+    rl/<name>/metrics.jsonl     one line per PPO update (critic calibration tables pooled server-side)
     rl/<name>/eval.jsonl        one line per greedy eval window (Wilson CI)
     rl/<name>/events.jsonl      start / resume / stop with hyperparameters (newer runs)
     rl/<name>/status.json       heartbeat of a live trainer (newer runs)
@@ -58,6 +58,8 @@ HPARAMS = (
     "feat_version",
     "phases",
 )
+PHASE_FIELDS = ("steps", "dev_rate", "ent", "kl_bc", "approx_kl")
+CALIB_UPDATES = 25  # the critic's calibration pools this run's last n PPO updates
 HEARTBEAT_STALE_S = 60.0  # train.py writes status.json every ~5 s
 MAX_LINEAGE = 8
 RECENT_GAMES = 40
@@ -202,10 +204,25 @@ def _slim_metrics(m: dict) -> dict:
             "update_s",
             "steps",
             "v_mean",
+            "ev",
+            "pg",
         )
     }
     out["r200"] = r200.get("win_rate")
+    ph = m.get("phase")
+    if isinstance(ph, dict):
+        out["phase"] = {
+            k: {f: r.get(f) for f in PHASE_FIELDS}
+            for k, r in ph.items()
+            if isinstance(r, dict)
+        }
     return out
+
+
+def _slim_calib(m: dict) -> dict | None:
+    """The critic's reliability table of one update (kept apart: the page reads only the pooled result)."""
+    c = m.get("calib")
+    return {"version": m.get("version"), "calib": c} if isinstance(c, dict) else None
 
 
 def _slim_game(r: dict) -> dict:
@@ -685,6 +702,7 @@ class RunStore:
             k = min(2000, max(100, window if window > 0 else 1000))
             own = [g for g in lineage_games if g["run"] == name]
             tr_all, tr_own = stats.trend(lineage_games), stats.trend(own)
+            calib = self._records(self._run_dir(name) / "metrics.jsonl", _slim_calib)
             learning = {
                 "k": k,
                 "curve": stats.rolling_curve(lineage_games, k),
@@ -695,6 +713,10 @@ class RunStore:
                 "verdict_run": stats.verdict(tr_own, len(own)),
                 "compare": stats.compare(lineage_games, k),
                 "compare_run": stats.compare(own, k),
+                "survival": stats.compare_survival(lineage_games, k),
+                "survival_run": stats.compare_survival(own, k),
+                "depth": stats.depth_curve(lineage_games, k),
+                "depth_run": stats.depth_curve(own, k),
                 "games": len(lineage_games),
                 "x_now": x_of(name, 10**9),
             }
@@ -788,6 +810,7 @@ class RunStore:
                 "events": events,
                 "notes": notes,
                 "learning": learning,
+                "critic": stats.calibration(calib[-CALIB_UPDATES:]),
                 "failures": failures,
                 "probes": self.probes(name),
                 "seed_queue": SeedQueue(self._run_dir(name)).pending(),

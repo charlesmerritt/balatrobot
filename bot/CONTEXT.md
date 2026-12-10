@@ -71,7 +71,13 @@ consumable, open or skip, leave). A sequence of moves is a series of legal moves
 _Avoid_: action combo, candidate (for the full set)
 
 **Candidate**:
-A move the candidate generator proposed for a decision. In strategy decisions every legal move is a candidate.
+A move the candidate generator proposed for a decision. Every legal move is a candidate, in strategy and tactics
+alike; the expert scores only some of them.
+
+**Scored candidate**:
+A candidate the expert gave a heuristic value. Every other candidate is unscored, and the policy must judge it
+from what it is rather than from what the expert thinks of it.
+_Avoid_: expert candidate, proposed move
 
 ## Formulations
 

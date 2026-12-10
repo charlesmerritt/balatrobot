@@ -84,6 +84,12 @@ def runs(tmp_path: Path) -> Path:
                     "kl_bc": 0.01 * v,
                     "games_per_hour": 200.0,
                     "train_games": 48 * v,
+                    "ev": 0.1 * v,
+                    "phase": {"SHOP": {"steps": 90, "ent": 1.2, "dev_rate": 0.2}},
+                    "calib": {
+                        "bins": [[10, 1.0, 1]] + [[0, 0.0, 0]] * 8 + [[10, 9.5, 8]],
+                        "ante": [[10, 5.0, 5]] + [[0, 0.0, 0]] * 6 + [[10, 5.5, 4]],
+                    },
                 }
                 for v in (1, 2, 3)
             ],
@@ -238,6 +244,39 @@ def test_snapshot_headline_lineage_and_outcomes(runs: Path):
     assert RunStore(runs).snapshot("child", baseline=0.5)["baseline"]["win_rate"] == 0.5
     with pytest.raises(KeyError):
         RunStore(runs).snapshot("../child")
+
+
+def test_snapshot_critic_survival_and_phase(runs: Path):
+    snap = RunStore(runs).snapshot("child", window=500)
+    u = snap["updates"][-1]
+    assert u["ev"] == pytest.approx(0.3)
+    assert u["phase"]["SHOP"]["ent"] == 1.2
+    assert "calib" not in u  # pooled server-side, not shipped per update
+    c = snap["critic"]
+    assert c["updates"] == 3 and c["versions"] == [1, 3] and c["decisions"] == 60
+    assert c["bins"][0]["pred"] == pytest.approx(0.1)
+    assert c["bins"][9]["actual"] == pytest.approx(0.8)
+    assert c["ece"] == pytest.approx(0.075)  # (30 * 0 + 30 * 0.15) / 60
+    assert c["ante"][7]["pred"] == pytest.approx(0.55)
+    # child: 10 greedy games, too few for first vs last; 9 reached ante 6 (only the ante-5 loss did not)
+    sv = snap["learning"]["survival_run"]
+    assert sv["first"] is None and sv["k"] == 10
+    reach = {r["label"]: r["hits"] for r in sv["last"]}
+    assert reach == {"A2": 10, "A3": 10, "A4": 10, "A5": 10, "A6": 9, "A7": 7, "A8": 6, "Won": 4}
+    d = snap["learning"]["depth_run"][-1]
+    # losses: A5 Wall 14, A6 Wall 17, A6 Big 16, A7 Wall 20, A8 boss 23, A8 Big 22; 4 wins x 24
+    assert d["m"] == pytest.approx((14 + 17 + 16 + 20 + 23 + 22 + 96) / 10)
+
+
+def test_blinds_cleared():
+    from balatro_rl.dashboard.stats import blinds_cleared
+
+    assert blinds_cleared({"won": True, "ante": 9}) == 24
+    assert blinds_cleared({"won": False, "ante": 1, "blind": "Small Blind"}) == 0
+    assert blinds_cleared({"won": False, "ante": 3, "blind": "Big Blind"}) == 7
+    assert blinds_cleared({"won": False, "ante": 8, "blind": "The Wall"}) == 23
+    assert blinds_cleared({"won": False, "ante": 2, "blind": None}) == 3
+    assert blinds_cleared({"won": False}) == 0
 
 
 def test_status_states(runs: Path):
