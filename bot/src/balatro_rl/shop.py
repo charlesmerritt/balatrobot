@@ -1144,7 +1144,10 @@ def _expected_top(
             if picks >= 2 and n >= 2:
                 # P(second largest <= v_i) = P(at most one draw above v_i)
                 a, b = i / m, (i - 1) / m
-                f2 = lambda q: q**n + n * q ** (n - 1) * (1 - q)
+
+                def f2(q: float) -> float:
+                    return q**n + n * q ** (n - 1) * (1 - q)
+
                 e2 += v[i - 1] * (f2(a) - f2(b))
         return e1 + (e2 if picks >= 2 else 0.0)
     n = min(n, m)

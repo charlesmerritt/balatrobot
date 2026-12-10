@@ -100,7 +100,10 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         url = urlsplit(self.path)
         q = parse_qs(url.query)
-        arg = lambda k, d="": q.get(k, [d])[0]
+
+        def arg(k: str, d: str = "") -> str:
+            return q.get(k, [d])[0]
+
         srv = self.server
         try:
             if url.path in ("/", "/index.html"):

@@ -308,7 +308,10 @@ def test_control_api(runs):  # noqa: F811
         advisor=Advisor(store, post=lambda *a: _reply("TL;DR: x"), autostart=False),
     )
     base = f"http://127.0.0.1:{srv.server_port}"
-    get = lambda path: json.loads(urllib.request.urlopen(base + path).read())
+
+    def get(path: str):
+        return json.loads(urllib.request.urlopen(base + path).read())
+
     try:
         assert get("/api/runs")["controls"] is True
         assert _post(base, "/api/notes", {"title": "x"}, {"X-Dashboard": "0"})[0] == 403

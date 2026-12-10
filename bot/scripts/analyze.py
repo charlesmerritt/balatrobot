@@ -71,7 +71,7 @@ def main() -> None:
     ap.add_argument("--deaths", type=int, default=6)
     ap.add_argument("--shops", action="store_true")
     args = ap.parse_args()
-    games = [json.loads(l) for l in open(ROOT / "runs/eval" / f"{args.name}.jsonl")]
+    games = [json.loads(line) for line in open(ROOT / "runs/eval" / f"{args.name}.jsonl")]
     decs = load_decisions(args.name)
     print(f"{len(games)} games, {sum(g['won'] for g in games)} wins")
     print(

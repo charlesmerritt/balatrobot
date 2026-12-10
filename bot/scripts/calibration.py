@@ -12,12 +12,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 name = sys.argv[1]
 games = {
-    json.loads(l)["game_id"]: json.loads(l)
-    for l in open(ROOT / "runs/eval" / f"{name}.jsonl")
+    json.loads(line)["game_id"]: json.loads(line)
+    for line in open(ROOT / "runs/eval" / f"{name}.jsonl")
 }
 bins = defaultdict(lambda: [0, 0])
 for f in glob.glob(str(ROOT / "runs/decisions" / name / "*.jsonl")):
-    recs = [json.loads(l) for l in open(f)]
+    recs = [json.loads(line) for line in open(f)]
     by_g = defaultdict(list)
     for r in recs:
         by_g[r["g"]].append(r)
