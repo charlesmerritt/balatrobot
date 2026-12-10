@@ -51,13 +51,16 @@ class Policy(Protocol):
 
 
 class ExpertPolicy:
-    """Argmax of the expert's own value estimate."""
+    """Argmax of the expert's own value estimate, over its scored candidates
+    (a wide candidate set also holds legal moves the expert never rated)."""
 
     name = "expert"
 
     def choose(self, decision: Decision) -> int:
         best, bi = None, 0
         for i, a in enumerate(decision.candidates):
+            if not a.features.get("scored", True):
+                continue
             v = a.value
             if best is None or v > best:
                 best, bi = v, i

@@ -36,6 +36,7 @@ class NetPolicy:
         record: bool = False,
         seed: int | None = None,
         version: int = 0,
+        drop_p: float = 0.0,
     ):
         self.net = net
         self.phases = tuple(phases)
@@ -50,6 +51,9 @@ class NetPolicy:
         self.expert = ExpertPolicy()
         self.name = "net" + ("" if greedy else "-sample")
         self.feat_version = feat_version_of((net.meta or {}).get("cfg"))
+        # heuristic dropout (feature v3, ADR 0003): per decision, with this
+        # probability every candidate is shown as unscored. Training games only.
+        self.drop_p = drop_p if self.feat_version >= 3 else 0.0
 
     @staticmethod
     def from_file(path: str | Path, greedy: bool = True, **kw) -> NetPolicy:
@@ -66,12 +70,14 @@ class NetPolicy:
         if decision.phase not in self.phases or len(cands) <= 1:
             return self.expert.choose(decision)
         cj = [a.to_json() for a in cands]
+        drop = self.drop_p > 0 and self.rng.random() < self.drop_p
         f = featurize(
             decision.phase,
             decision.summary,
             cj,
             decision.info,
             version=self.feat_version,
+            drop=drop,
         )
         logits, v = self.net.forward(f)
         p = softmax(logits)
@@ -82,9 +88,12 @@ class NetPolicy:
             c = np.cumsum(p)
             idx = int(min(np.searchsorted(c, u * c[-1], side="right"), len(p) - 1))
         if self.record:
+            if self.feat_version >= 3:  # wide candidate sets: halve what crosses the queue
+                f = {**f, "cx": f["cx"].astype(np.float16)}
             self.steps.append(
                 {
                     "f": f,
+                    "drop": drop,
                     "a": idx,
                     "logp": float(math.log(max(p[idx], 1e-12))),
                     "v": v,

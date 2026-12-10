@@ -49,6 +49,7 @@ def build_torch_net(
 ):
     torch, nn = _torch()
     G_DIM, CX_DIM = G_DIM_V[feat_version], CX_DIM_V[feat_version]
+    ctx = feat_version >= 3  # context tokens (unbuyable shop items), summed
 
     def mlp(i, h, o, out_act=True):
         layers = [nn.Linear(i, h), nn.ReLU(), nn.Linear(h, o)]
@@ -72,12 +73,14 @@ def build_torch_net(
             }
             self.emb = nn.Embedding(N_TOKENS, emb)
             self.joker = mlp(emb + JX_DIM, hid, hid)
-            self.state = mlp(G_DIM + 4 * emb + 2 * hid + emb, hid, hid)
+            self.state = mlp(G_DIM + 4 * emb + 2 * hid + emb * (2 if ctx else 1), hid, hid)
             self.cand = mlp(CX_DIM + 2 * emb, hid, hid)
             self.head = mlp(3 * hid, hid, 1, out_act=False)
             self.v_emb = nn.Embedding(N_TOKENS, vemb)
             self.v_joker = mlp(vemb + JX_DIM, vhid, vhid)
-            self.v_state = mlp(G_DIM + 4 * vemb + 2 * vhid + vemb, vhid, vhid)
+            self.v_state = mlp(
+                G_DIM + 4 * vemb + 2 * vhid + vemb * (2 if ctx else 1), vhid, vhid
+            )
             self.vhead = mlp(vhid, vhid, 1, out_act=False)
 
         def _encode(self, b, emb, joker, state):
@@ -91,7 +94,10 @@ def build_torch_net(
                 (jt * jm).max(1).values
             )  # ReLU outputs >= 0, so masked zeros are safe
             se = (emb(b["sid"]) * b["sm"].unsqueeze(-1)).sum(1)
-            return state(torch.cat([b["g"], ge, jmean, jmax, se], dim=-1))
+            parts = [b["g"], ge, jmean, jmax, se]
+            if ctx:
+                parts.append((emb(b["xid"]) * b["xm"].unsqueeze(-1)).sum(1))
+            return state(torch.cat(parts, dim=-1))
 
         def encode_state(self, b):
             return self._encode(b, self.emb, self.joker, self.state)
@@ -134,9 +140,12 @@ def feat_version_of(cfg: dict | None) -> int:
 
 
 def feat_version_of_state(sd: dict, emb: int = EMB, hid: int = HID) -> int:
+    cx = sd["cand.0.weight"].shape[1] - 2 * emb
+    if cx == CX_DIM_V[3]:
+        return 3
     g = sd["state.0.weight"].shape[1] - (4 * emb + 2 * hid + emb)
     for v, gd in G_DIM_V.items():
-        if gd == g:
+        if gd == g and v < 3:
             return v
     raise ValueError(f"unknown state input width {g}")
 
@@ -149,7 +158,7 @@ def load_state_into(net, sd: dict) -> list[str]:
     torch, _ = _torch()
     cfg = net.cfg
     old_g = old_cx = None
-    for v in G_DIM_V:
+    for v in (1, 2):
         if (
             sd["state.0.weight"].shape[1]
             == G_DIM_V[v] + 4 * cfg["emb"] + 2 * cfg["hid"] + cfg["emb"]
@@ -165,7 +174,14 @@ def load_state_into(net, sd: dict) -> list[str]:
         if t.shape == w.shape:
             new[k] = w
             continue
-        if k in ("state.0.weight", "v_state.0.weight") and old_g is not None:
+        if (
+            k in ("state.0.weight", "v_state.0.weight")
+            and cfg.get("feat_version", 1) >= 3
+            and t.shape[1] - w.shape[1] == (cfg["emb"] if k == "state.0.weight" else cfg["vemb"])
+        ):
+            # v1 -> v3: same globals, a context-token sum appended at the end
+            cut, add = w.shape[1], t.shape[1] - w.shape[1]
+        elif k in ("state.0.weight", "v_state.0.weight") and old_g is not None:
             cut, add = old_g, cfg["g_dim"] - old_g
         elif k == "cand.0.weight" and old_cx is not None:
             cut, add = old_cx, cfg["cx_dim"] - old_cx
@@ -232,9 +248,10 @@ class NumpyPolicy:
             H = W[joker + ".2.bias"].shape[0]
             jmean = jmax = np.zeros(H)
         se = E[f["sid"]].sum(0) if len(f["sid"]) else np.zeros(E.shape[1])
-        return _mlp_np(
-            W, state, np.concatenate([f["g"], ge, jmean, jmax, se])[None, :]
-        )[0]
+        parts = [f["g"], ge, jmean, jmax, se]
+        if "xid" in f:
+            parts.append(E[f["xid"]].sum(0) if len(f["xid"]) else np.zeros(E.shape[1]))
+        return _mlp_np(W, state, np.concatenate(parts)[None, :])[0]
 
     def forward(self, f: dict) -> tuple[np.ndarray, float]:
         """Logits over this decision's candidates and V(s) for one featurize() dict."""

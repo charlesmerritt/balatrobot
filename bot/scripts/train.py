@@ -146,6 +146,7 @@ def actor(k: int, cfg: dict, out_q, stop_ev, retire=None, seed_q=None) -> None:
         client = Client(inst.port, timeout=60.0)
         rs = (os.getpid() * 7919 + int(time.time() * 1000)) % (1 << 30)
         version, net = -1, None
+        drop_p = 0.0
         n_games = n_seeded = 0
         while not stop_ev.is_set() and not (retire is not None and retire.is_set()):
             try:
@@ -153,6 +154,7 @@ def actor(k: int, cfg: dict, out_q, stop_ev, retire=None, seed_q=None) -> None:
                 if latest["version"] != version:
                     net = NumpyPolicy.load(run_dir / latest["path"])
                     version = latest["version"]
+                drop_p = float(latest.get("drop_p", 0.0))
             except Exception as e:  # noqa: BLE001 - file being replaced; retry
                 if net is None:
                     time.sleep(1.0)
@@ -185,6 +187,7 @@ def actor(k: int, cfg: dict, out_q, stop_ev, retire=None, seed_q=None) -> None:
                 record=not greedy,
                 seed=rs,
                 version=version,
+                drop_p=0.0 if greedy else drop_p,
             )
             expert = Expert(
                 seed=rs,
@@ -192,6 +195,10 @@ def actor(k: int, cfg: dict, out_q, stop_ev, retire=None, seed_q=None) -> None:
                 n_build=cfg["n_build"],
                 shop_cfg=cfg.get("shop_cfg") or {},
             )
+            if policy.feat_version >= 3:  # every legal move a candidate (ADR 0003)
+                from balatro_rl.legal import WideGenerator
+
+                expert = WideGenerator(expert)
             rs += 1
             runner = GameRunner(client, expert, policy, stop=stop_ev.is_set)
             try:
@@ -342,6 +349,13 @@ def phase_report(
     return out
 
 
+def decay(start: float, half: float, floor: float, t: float) -> float:
+    """Half-life with a floor (issue #12): floor + (start - floor) * 2^(-t/half); half <= 0: constant."""
+    if half <= 0:
+        return start
+    return floor + (start - floor) * 2.0 ** (-t / half)
+
+
 class Learner:
     def __init__(self, args):
         import torch
@@ -409,6 +423,19 @@ class Learner:
             ]
         )
 
+    def coefs(self) -> dict:
+        """Coefficients in force at the current clock (training games consumed)."""
+        a, t = self.args, float(self.counters["train_games"])
+        out = {
+            "c_ent": decay(a.ent, a.ent_half, a.ent_floor, t),
+            "c_kl": decay(a.kl_bc, a.kl_half, a.kl_floor, t),
+            "drop_p": 0.0,
+        }
+        if self.feat_version >= 3 and a.drop_start > 0:
+            # half-life form on (1 - p): from drop_start toward drop_ceil
+            out["drop_p"] = 1.0 - decay(1.0 - a.drop_start, a.drop_half, 1.0 - a.drop_ceil, t)
+        return {k: round(v, 5) for k, v in out.items()}
+
     def publish(self) -> None:
         from balatro_rl.policy_net import export_npz
 
@@ -419,7 +446,9 @@ class Learner:
             {"phases": self.args.phases, "version": self.version, "source": "ppo"},
         )
         tmp = self.dir / "latest.json.tmp"
-        tmp.write_text(json.dumps({"version": self.version, "path": name}))
+        tmp.write_text(
+            json.dumps({"version": self.version, "path": name, "drop_p": self.coefs()["drop_p"]})
+        )
         tmp.replace(self.dir / "latest.json")
         old = self.dir / f"policy_v{self.version - 3}.npz"
         if self.version - 3 >= 0 and (self.version - 3) % 10 != 0 and old.exists():
@@ -442,10 +471,15 @@ class Learner:
 
     def update(self, games: list[dict]) -> dict:
         torch = self.torch
-        from balatro_rl.dataset import Ragged
+        from balatro_rl.dataset import Ragged, bucket_batches
         from balatro_rl.policy_net import to_torch_batch
 
         a = self.args
+        wide = self.feat_version >= 3
+        co = self.coefs()
+        t_upd0 = time.time()
+        if self.dev.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(self.dev)
         R = Ragged()
         for g in games:
             for s in g["steps"]:
@@ -455,9 +489,18 @@ class Learner:
                     logp=s["logp"],
                     dev=int(s["a"] != s["expert"]),
                     ph=PHASE_KEYS.index(s["phase"]) if s.get("phase") in PHASE_KEYS else 0,
+                    drop=int(s.get("drop", False)),
                 )
-        data = R.freeze()
+        data = R.freeze(cx_dtype=np.float16 if wide else np.float32)
         n = len(data)
+        nk = data.a["nk"]
+
+        def batches(rng):
+            if wide:  # grouped by K (ADR 0003): a shop row is never padded to a play's K
+                return bucket_batches(nk, rng, max_rows=a.minibatch, cand_budget=a.cand_budget)
+            perm = rng.permutation(n)
+            return [perm[s : s + a.minibatch] for s in range(0, n, a.minibatch)]
+
         act = data.col("a")
         phase = data.col("ph").astype(np.int64)
         n_ph = len(PHASE_KEYS)
@@ -467,8 +510,7 @@ class Learner:
         vals = np.zeros(n, dtype=np.float32)
         self.net.eval()
         with torch.no_grad():
-            for s in range(0, n, 2048):
-                idx = np.arange(s, min(n, s + 2048))
+            for idx in batches(np.random.default_rng(0)):
                 _, v = self.net(to_torch_batch(data.batch(idx), self.dev))
                 vals[idx] = v.cpu().numpy()
         self.net.train()
@@ -477,11 +519,10 @@ class Learner:
         stats = Counter()
         nb = 0
         rng = np.random.default_rng(self.version)
+        t_learn0 = time.time()
         for ep in range(a.epochs):
-            perm = rng.permutation(n)
-            for s in range(0, n, a.minibatch):
-                idx = perm[s : s + a.minibatch]
-                if len(idx) < 32:
+            for idx in batches(rng):
+                if len(idx) < 32 and not wide:
                     continue
                 b = to_torch_batch(data.batch(idx), self.dev)
                 logits, v = self.net(b)
@@ -497,10 +538,15 @@ class Learner:
                 vloss = ((v - torch.as_tensor(ret[idx], device=self.dev)) ** 2).mean()
                 m = b["cm"] > 0
                 p_all = logp_all.exp()
-                ent_i = -(
-                    torch.where(m, p_all * logp_all, torch.zeros_like(p_all))
-                ).sum(1)
+                ent_i = -(torch.where(m, p_all * logp_all, torch.zeros_like(p_all))).sum(1)
                 ent = ent_i.mean()
+                if a.ent_norm:  # H / log K (issue #12): comparable from K = 2 to 1,024
+                    kk = m.sum(1).float()
+                    ent_n = torch.where(
+                        kk > 1, ent_i / torch.log(kk.clamp(min=2.0)), torch.zeros_like(ent_i)
+                    ).mean()
+                else:
+                    ent_n = ent
                 with torch.no_grad():
                     ref_logits, _ = self.ref(b)
                 ref_lp = torch.log_softmax(ref_logits, dim=1)
@@ -511,7 +557,9 @@ class Learner:
                 if self.version < a.value_warmup:
                     loss = a.vcoef * vloss  # critic warm-up: policy stays the BC policy
                 else:
-                    loss = pg + a.vcoef * vloss - a.ent * ent + a.kl_bc * kl_ref
+                    loss = pg + a.vcoef * vloss - co["c_ent"] * ent_n + co["c_kl"] * kl_ref
+                if wide:  # minibatches differ in rows: weight by size
+                    loss = loss * (len(idx) / a.minibatch)
                 self.opt.zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(self.net.parameters(), a.max_grad)
@@ -522,6 +570,7 @@ class Learner:
                     stats["pg"] += float(pg)
                     stats["vloss"] += float(vloss)
                     stats["ent"] += float(ent)
+                    stats["ent_norm"] += float(ent_n)
                     stats["kl_bc"] += float(kl_ref)
                     stats["approx_kl"] += float(akl_i.mean())
                     stats["clipfrac"] += float(clip_i.mean())
@@ -538,8 +587,27 @@ class Learner:
                         )
                 nb += 1
         out = {k: round(v / max(1, nb), 5) for k, v in stats.items()}
+        self.counters["since_snap"] += 1
+        if a.snap_every and self.counters["since_snap"] >= a.snap_every:
+            # snapshot anchor (issue #12): the KL target is a recent copy of the policy
+            self.ref.load_state_dict(self.net.state_dict())
+            self.counters["since_snap"] = 0
+            out["snap_refresh"] = 1
         out.update(
             {
+                **co,
+                "learn_s": round(time.time() - t_learn0, 1),
+                "update_total_s": round(time.time() - t_upd0, 1),
+                "minibatches": nb,
+                "gpu_peak_mib": (
+                    round(torch.cuda.max_memory_allocated(self.dev) / 2**20)
+                    if self.dev.type == "cuda"
+                    else None
+                ),
+                "k_p50": int(np.median(nk)),
+                "k_p99": int(np.percentile(nk, 99)),
+                "k_max": int(nk.max()),
+                "drop_rate": round(float(data.col("drop").mean()), 4),
                 "steps": n,
                 "adv_std": round(float(adv.std()), 4),
                 "v_mean": round(float(vals.mean()), 4),
@@ -712,8 +780,28 @@ def main() -> None:
     ap.add_argument("--vlr", type=float, default=3e-4, help="critic learning rate")
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--vcoef", type=float, default=0.5)
-    ap.add_argument("--ent", type=float, default=0.002)
-    ap.add_argument("--kl-bc", type=float, default=0.05)
+    ap.add_argument("--ent", type=float, default=0.002, help="entropy coefficient (start of its schedule)")
+    ap.add_argument("--ent-half", type=float, default=0, help="entropy half-life in training games (0 = constant)")
+    ap.add_argument("--ent-floor", type=float, default=0.0)
+    ap.add_argument("--ent-norm", action="store_true", help="normalised entropy H / log K (issue #12)")
+    ap.add_argument("--kl-bc", type=float, default=0.05, help="KL-anchor coefficient (start of its schedule)")
+    ap.add_argument("--kl-half", type=float, default=0, help="KL half-life in training games (0 = constant)")
+    ap.add_argument("--kl-floor", type=float, default=0.0)
+    ap.add_argument(
+        "--snap-every",
+        type=int,
+        default=0,
+        help="copy the policy into the KL anchor every N updates (0 = fixed anchor)",
+    )
+    ap.add_argument("--drop-start", type=float, default=0.0, help="heuristic dropout at clock 0 (feature v3)")
+    ap.add_argument("--drop-ceil", type=float, default=0.8)
+    ap.add_argument("--drop-half", type=float, default=8000)
+    ap.add_argument(
+        "--cand-budget",
+        type=int,
+        default=65536,
+        help="feature v3: rows x K per minibatch at most (minibatches grouped by K)",
+    )
     ap.add_argument("--lam", type=float, default=0.95)
     ap.add_argument("--shaping", type=float, default=0.0)
     ap.add_argument("--max-grad", type=float, default=0.5)
@@ -1110,6 +1198,17 @@ def main() -> None:
                         len(buf) / max(1e-6, (time.time() - t_upd) / 3600), 1
                     ),
                     "update_s": round(time.time() - t0, 1),
+                    "decisions_per_s": round(
+                        sum(g["rec"]["decisions"] for g in buf)
+                        / max(1e-6, sum(g["rec"]["seconds"] for g in buf)),
+                        3,
+                    ),
+                    "decide_share": round(
+                        sum(g["rec"]["decide_seconds"] for g in buf)
+                        / max(1e-6, sum(g["rec"]["seconds"] for g in buf)),
+                        3,
+                    ),
+                    "game_s_p50": round(float(np.median([g["rec"]["seconds"] for g in buf])), 1),
                     **st,
                 }
                 t_upd = time.time()

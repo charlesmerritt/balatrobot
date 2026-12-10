@@ -279,7 +279,7 @@ def strength_features(info: dict) -> list[float]:
     )
 
 
-G_DIM_V = {1: G_DIM, 2: G_DIM + STRENGTH_DIM}
+G_DIM_V = {1: G_DIM, 2: G_DIM + STRENGTH_DIM, 3: G_DIM}
 
 
 def global_tokens(s: dict) -> list[int]:
@@ -345,7 +345,11 @@ def consumable_tokens(s: dict) -> list[int]:
 
 CX_DIM = len(KINDS) + len(SETS) + 1 + 13 + 12 + len(HAND_NAMES)
 CAND2_DIM = 4
-CX_DIM_V = {1: CX_DIM, 2: CX_DIM + CAND2_DIM}
+# v3 (ADR 0003): v1 columns + scored / planner-evaluated flags, number of
+# scored candidates, card-set summaries of the chosen and the remaining hand
+# cards (composition() each)
+CAND3_DIM = 3 + 2 * COMP_DIM
+CX_DIM_V = {1: CX_DIM, 2: CX_DIM + CAND2_DIM, 3: CX_DIM + CAND3_DIM}
 _X_JOKERS = frozenset(
     [
         "j_duo",
@@ -513,16 +517,146 @@ def candidate_features(cands: list[dict]) -> tuple[list[list[int]], list[list[fl
     return ids, xs
 
 
+# ---------------------------------------------------------------------------
+# feature version 3: every legal move a candidate (ADR 0003)
+# ---------------------------------------------------------------------------
+
+# expert numbers a candidate only has when the expert scored it; blanked for
+# unscored candidates and by heuristic dropout. The exact score (plays,
+# discards), the hand type and a rearrange's order gain are not: every
+# candidate of that kind has them.
+EXPERT_KEYS = (
+    "value",
+    "dv",
+    "util",
+    "ev",
+    "use_value",
+    "p_clear",
+    "progress",
+    "money",
+    "n_mc",
+    "certain",
+    "prior",
+    "mode",
+    "planner",
+)
+_CARD_PARAMS = {"play": "cards", "discard": "cards", "use": "cards", "pack": "targets"}
+
+
+def card_sets(c: dict, hand: list[str]) -> tuple[list[str], list[str]] | None:
+    """(chosen cards, cards left in hand) of a card-set move, else None."""
+    calls = c.get("calls") or []
+    if not calls:
+        return None
+    m, p = calls[0][0], (calls[0][1] or {})
+    key = _CARD_PARAMS.get(m)
+    idx = p.get(key) if key else None
+    if not isinstance(idx, list) or not idx:
+        return None
+    sel = set(idx)
+    chosen = [hand[i] for i in idx if 0 <= i < len(hand)]
+    rest = [h for i, h in enumerate(hand) if i not in sel]
+    return chosen, rest
+
+
+def context_tokens(phase: str, s: dict) -> list[int]:
+    """Shop items the policy can't buy now (too expensive, no slot): context
+    for selling or saving (ADR 0003, point 2)."""
+    if phase != "SHOP":
+        return []
+    money = float(s.get("money") or 0)
+    free_j = int(s.get("joker_limit") or 5) - len(s.get("jokers") or [])
+    free_c = int(s.get("consumable_limit") or 2) - len(s.get("consumables") or [])
+    astro = any((j or {}).get("key") == "j_astronomer" for j in s.get("jokers") or [])
+    out = []
+    for it in s.get("shop") or []:
+        st = it.get("set")
+        cost = 0 if (st == "PLANET" and astro) else float(it.get("cost") or 0)
+        blocked = cost > money
+        if st == "JOKER" and free_j <= 0 and it.get("edition") != "NEGATIVE":
+            blocked = True
+        if st in ("PLANET", "TAROT", "SPECTRAL") and free_c <= 0:
+            blocked = True
+        if blocked:
+            out.append(tok(it.get("key")))
+    for k in ("shop_vouchers", "shop_packs"):
+        for it in s.get(k) or []:
+            if float(it.get("cost") or 0) > money:
+                out.append(tok(it.get("key")))
+    return out
+
+
+def candidate_features_v3(
+    cands: list[dict], s: dict, drop: bool = False
+) -> tuple[list[list[int]], list[list[float]]]:
+    """v1 columns with value / gap / rank among scored candidates only and
+    log(1+K)/log(1000) in place of K/20, then [scored, planner-evaluated,
+    n_scored/20] and the card-set summaries (chosen, rest of hand)."""
+    eff = []
+    flags = []
+    for c in cands:
+        f = dict(c.get("f") or {})
+        sc = bool(f.get("scored")) and not drop
+        pl = sc and bool(f.get("planner"))
+        if not sc:
+            for k in EXPERT_KEYS:
+                f.pop(k, None)
+        eff.append({**c, "f": f})
+        flags.append((sc, pl))
+    n_sc = sum(1 for sc, _ in flags if sc)
+    scored_vals = [
+        float(e["f"].get("value", 0.0) or 0.0) for e, (sc, _) in zip(eff, flags) if sc
+    ]
+    vmax = max(scored_vals) if scored_vals else 0.0
+    order = sorted(scored_vals, reverse=True)
+    ids, xs = candidate_features(eff)
+    hand = list(s.get("hand") or [])
+    n = len(cands)
+    zero = [0.0] * COMP_DIM
+    lk = math.log1p(n) / math.log(1000.0)
+    base = len(KINDS) + len(SETS) + 1  # first value column
+    for i, (e, (sc, pl)) in enumerate(zip(eff, flags)):
+        x = xs[i]
+        if sc:
+            v = float(e["f"].get("value", 0.0) or 0.0)
+            gap = v - vmax
+            r = order.index(v)
+            x[base + 1] = _clip(gap, -3.0, 0.0)
+            x[base + 2] = _clip(10.0 * gap, -5.0, 0.0)
+            x[base + 3] = _clip(100.0 * gap, -5.0, 0.0)
+            x[base + 4] = 1.0 if gap >= 0.0 else 0.0
+            x[base + 5] = r / max(1, n_sc - 1)
+        else:
+            for j in range(6):
+                x[base + j] = 0.0
+        x[base + 6] = lk
+        cs = card_sets(e, hand)
+        x += [1.0 if sc else 0.0, 1.0 if pl else 0.0, n_sc / 20.0]
+        x += (composition(cs[0]) + composition(cs[1])) if cs else (zero + zero)
+    return ids, xs
+
+
 def featurize(
-    phase: str, s: dict, cands: list[dict], info: dict | None = None, version: int = 1
+    phase: str,
+    s: dict,
+    cands: list[dict],
+    info: dict | None = None,
+    version: int = 1,
+    drop: bool = False,
 ) -> dict:
     """version 1: the Phase 3 inputs; version 2 adds build strength (global)
-    and candidate structure flags (see strength_features / candidate_extra)."""
+    and candidate structure flags (see strength_features / candidate_extra);
+    version 3 (every legal move a candidate, ADR 0003) adds the scored flag,
+    card-set summaries and context tokens (see candidate_features_v3).
+    `drop` (v3 only): heuristic dropout, every candidate looks unscored."""
     info = info or {}
     jid, jx = joker_features(s)
-    cid, cx = candidate_features(cands)
+    if version >= 3:
+        cid, cx = candidate_features_v3(cands, s, drop)
+    else:
+        cid, cx = candidate_features(cands)
     g = global_features(phase, s, info)
-    if version >= 2:
+    if version == 2:
         g = g + strength_features(info)
         main = (
             (info.get("main") or info.get("st_main"))
@@ -530,8 +664,8 @@ def featurize(
             else None
         )
         cx = [x + candidate_extra(c, main) for x, c in zip(cx, cands)]
-    cxd = CX_DIM_V[2 if version >= 2 else 1]
-    return {
+    cxd = CX_DIM_V[min(version, 3)]
+    out = {
         "g": np.asarray(g, dtype=np.float32),
         "gid": np.asarray(global_tokens(s), dtype=np.int64),
         "jid": np.asarray(jid, dtype=np.int64).reshape(-1),
@@ -540,6 +674,11 @@ def featurize(
         "cid": np.asarray(cid, dtype=np.int64).reshape(-1, 2),
         "cx": np.asarray(cx, dtype=np.float32).reshape(-1, cxd),
     }
+    if version >= 3:
+        out["xid"] = np.asarray(
+            context_tokens(phase, s), dtype=np.int64
+        ).reshape(-1)
+    return out
 
 
 def collate(feats: list[dict]) -> dict:
@@ -550,6 +689,8 @@ def collate(feats: list[dict]) -> dict:
     K = max(1, max(len(f["cid"]) for f in feats))
     pad = INDEX["<pad>"]
     cxd = feats[0]["cx"].shape[1]
+    has_x = "xid" in feats[0]
+    X = max(1, max(len(f["xid"]) for f in feats)) if has_x else 0
     out = {
         "g": np.stack([f["g"] for f in feats]),
         "gid": np.stack([f["gid"] for f in feats]),
@@ -562,7 +703,13 @@ def collate(feats: list[dict]) -> dict:
         "cx": np.zeros((B, K, cxd), dtype=np.float32),
         "cm": np.zeros((B, K), dtype=np.float32),
     }
+    if has_x:
+        out["xid"] = np.full((B, X), pad, dtype=np.int64)
+        out["xm"] = np.zeros((B, X), dtype=np.float32)
     for b, f in enumerate(feats):
+        if has_x and len(f["xid"]):
+            out["xid"][b, : len(f["xid"])] = f["xid"]
+            out["xm"][b, : len(f["xid"])] = 1.0
         nj, ns, nk = len(f["jid"]), len(f["sid"]), len(f["cid"])
         if nj:
             out["jid"][b, :nj] = f["jid"]

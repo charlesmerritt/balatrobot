@@ -22,9 +22,11 @@ class Ragged:
         self.g, self.gid = [], []
         self.jid, self.jx, self.sid, self.cid, self.cx = [], [], [], [], []
         self.nj, self.ns, self.nk = [], [], []
+        self.xid, self.nx = [], []  # context tokens (feature v3)
         self.cols: dict[str, list] = {}
+        self.ccols: dict[str, list] = {}  # per-candidate columns (aligned with cid)
 
-    def add(self, f: dict, **cols) -> None:
+    def add(self, f: dict, ccols: dict | None = None, **cols) -> None:
         self.g.append(f["g"])
         self.gid.append(f["gid"])
         self.jid.append(f["jid"])
@@ -35,13 +37,20 @@ class Ragged:
         self.nj.append(len(f["jid"]))
         self.ns.append(len(f["sid"]))
         self.nk.append(len(f["cid"]))
+        if "xid" in f:
+            self.xid.append(f["xid"])
+            self.nx.append(len(f["xid"]))
         for k, v in cols.items():
             self.cols.setdefault(k, []).append(v)
+        for k, v in (ccols or {}).items():
+            self.ccols.setdefault(k, []).append(np.asarray(v, dtype=np.float32))
 
     def __len__(self) -> int:
         return len(self.g)
 
-    def freeze(self) -> Frozen:
+    def freeze(self, cx_dtype=np.float32) -> Frozen:
+        """`cx_dtype=np.float16` halves the memory of wide candidate sets;
+        `batch()` always returns float32."""
         def cat(xs, shape, dtype):
             xs = [x for x in xs if len(x)]
             return (
@@ -56,14 +65,19 @@ class Ragged:
             "sid": cat(self.sid, (0,), np.int64),
             "cid": cat(self.cid, (0, 2), np.int64),
             "cx": cat(
-                self.cx, (0, self.cx[0].shape[1] if self.cx else CX_DIM), np.float32
+                self.cx, (0, self.cx[0].shape[1] if self.cx else CX_DIM), cx_dtype
             ),
             "nj": np.asarray(self.nj, dtype=np.int64),
             "ns": np.asarray(self.ns, dtype=np.int64),
             "nk": np.asarray(self.nk, dtype=np.int64),
         }
+        if self.nx:
+            arrs["xid"] = cat(self.xid, (0,), np.int64)
+            arrs["nx"] = np.asarray(self.nx, dtype=np.int64)
         for k, v in self.cols.items():
             arrs["col_" + k] = np.asarray(v)
+        for k, v in self.ccols.items():
+            arrs["cc_" + k] = np.concatenate(v).astype(np.float32)
         return Frozen(arrs)
 
 
@@ -73,6 +87,8 @@ class Frozen:
         self.oj = np.concatenate([[0], np.cumsum(arrs["nj"])])
         self.os = np.concatenate([[0], np.cumsum(arrs["ns"])])
         self.ok = np.concatenate([[0], np.cumsum(arrs["nk"])])
+        if "nx" in arrs:
+            self.ox = np.concatenate([[0], np.cumsum(arrs["nx"])])
 
     def __len__(self) -> int:
         return len(self.a["g"])
@@ -105,6 +121,9 @@ class Frozen:
             "cx": np.zeros((B, K, a["cx"].shape[1]), dtype=np.float32),
             "cm": np.zeros((B, K), dtype=np.float32),
         }
+        cc = [k for k in a if k.startswith("cc_")]
+        for k in cc:
+            out[k] = np.zeros((B, K), dtype=np.float32)
         for b, i in enumerate(idx):
             n = nj[b]
             if n:
@@ -122,9 +141,47 @@ class Frozen:
             out["cid"][b, :n] = a["cid"][o : o + n]
             out["cx"][b, :n] = a["cx"][o : o + n]
             out["cm"][b, :n] = 1.0
+            for k in cc:
+                out[k][b, :n] = a[k][o : o + n]
+        if "nx" in a:
+            nx = a["nx"][idx]
+            X = max(1, int(nx.max()))
+            out["xid"] = np.full((B, X), _PAD, dtype=np.int64)
+            out["xm"] = np.zeros((B, X), dtype=np.float32)
+            for b, i in enumerate(idx):
+                n = nx[b]
+                if n:
+                    o = self.ox[i]
+                    out["xid"][b, :n] = a["xid"][o : o + n]
+                    out["xm"][b, :n] = 1.0
         return out
 
 
 def concat(parts: list[Frozen]) -> Frozen:
     keys = parts[0].a.keys()
     return Frozen({k: np.concatenate([p.a[k] for p in parts]) for k in keys})
+
+
+def bucket_batches(
+    nk: np.ndarray,
+    rng: np.random.Generator,
+    max_rows: int = 1024,
+    cand_budget: int = 65536,
+) -> list[np.ndarray]:
+    """Minibatches grouped by candidate count K (ADR 0003, point 7), so a
+    shop decision is never padded to a play decision's K: rows are bucketed
+    by K into powers of two, shuffled within a bucket, and cut so that
+    rows x (bucket's max K) <= cand_budget (and rows <= max_rows). The
+    minibatch order is shuffled."""
+    nk = np.asarray(nk)
+    edges = 2 ** np.ceil(np.log2(np.maximum(nk, 1))).astype(np.int64)
+    out: list[np.ndarray] = []
+    for e in np.unique(edges):
+        idx = np.flatnonzero(edges == e)
+        idx = idx[rng.permutation(len(idx))]
+        kmax = int(nk[idx].max())
+        rows = max(1, min(max_rows, cand_budget // max(1, kmax)))
+        for s in range(0, len(idx), rows):
+            out.append(idx[s : s + rows])
+    order = rng.permutation(len(out))
+    return [out[i] for i in order]

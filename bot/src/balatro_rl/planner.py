@@ -153,6 +153,9 @@ class Planner:
     # ------------------------------------------------------------------
     def plan(self, run: Run) -> list[PlayCand]:
         t0 = time.perf_counter()
+        # every legal play scored exactly at the root, keyed by full hand
+        # indices (forced card included); read by legal.WideGenerator
+        self.last_root: dict[tuple[int, ...], PlayCand] = {}
         ctx = ctx_from_run(run)
         blind = run.current_blind
         need = float((blind.score if blind else 0) - run.round.chips)
@@ -199,6 +202,7 @@ class Planner:
             pc.money = self._play_money(run, idx, r, ox_names)
             pc.label = f"play {r.hand_name} {int(pc.score)}"
             plays[idx] = pc
+        self.last_root = plays
         if not plays:
             return []
         ranked = sorted(plays.values(), key=lambda p: -p.score)
