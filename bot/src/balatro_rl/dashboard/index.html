@@ -179,6 +179,23 @@ code { font-family: ui-monospace, "JetBrains Mono", Menlo, monospace; font-size:
 .sig-dot { fill: var(--chips); stroke: var(--panel-3); stroke-width: 2; }
 .sig-ref { stroke: var(--gold-2); stroke-width: 1.5; stroke-dasharray: 5 4; }
 .sig-range { fill: var(--text-3); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.phase-h { margin-top: 22px; }
+.phase-row { margin-top: 10px; }
+.phase-row-h { color: var(--text-2); font-size: 15px; margin: 0 0 6px; }
+.phase-row-h span { color: var(--text-3); font-size: 13px; }
+
+/* sampled curve, survival, depth, critic */
+.line.samp { stroke: var(--chips); stroke-width: 2; }
+.samp-label { fill: var(--text-2); font-size: 13px; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; }
+.line.first { stroke: var(--text-3); stroke-width: 2; stroke-dasharray: 6 5; }
+.dot.first { fill: var(--panel); stroke: var(--text-3); stroke-width: 2; }
+.end-label { fill: var(--text-2); font-size: 13px; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; }
+.diag { stroke: var(--gold-2); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.whisker { stroke: var(--coral); stroke-width: 2; stroke-linecap: round; }
+.pred-tick { stroke: var(--gold); stroke-width: 3; stroke-linecap: round; }
+.key-dot, .key-tick { display: inline-block; vertical-align: middle; }
+.key-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--coral); border: 2px solid var(--casing); }
+.key-tick { width: 14px; height: 3px; border-radius: 2px; background: var(--gold); }
 
 /* ends */
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
@@ -463,10 +480,32 @@ textarea { width: 100%; resize: vertical; min-height: 60px; font-family: ui-mono
     <div id="adv-rounds"></div>
   </section>
 
+  <section class="panel" aria-labelledby="h-depth">
+    <h2 id="h-depth">How far runs get</h2>
+    <p class="hint">Greedy eval games. A win is one bit per run; how far a run gets moves earlier and with less noise.</p>
+    <div class="two">
+      <div><h3 class="sub-h">Share reaching each ante</h3><p class="hint" id="surv-hint"></p><div id="surv" class="chart"></div></div>
+      <div><h3 class="sub-h">Blinds cleared per run</h3><p class="hint" id="depth-hint"></p><div id="depth" class="chart"></div></div>
+    </div>
+  </section>
+
   <section class="panel" aria-labelledby="h-sig">
     <h2 id="h-sig">Learning signals</h2>
     <p class="hint">PPO diagnostics, one point per update, on the same training-games axis as the curve. Hover any chart to read them all at the same moment.</p>
     <div id="signals" class="signals"></div>
+    <h3 class="sub-h phase-h">By phase</h3>
+    <p class="hint" id="phase-hint">Each row shares one scale, so phases compare directly.</p>
+    <div id="phase-signals"></div>
+  </section>
+
+  <section class="panel" aria-labelledby="h-critic">
+    <h2 id="h-critic">Is the critic right?</h2>
+    <p class="fail-sum" id="critic-sum"></p>
+    <div class="two">
+      <div><h3 class="sub-h">Predicted vs observed win share</h3><p class="hint">Decision points binned by the critic's P(win); on the dashed line it is calibrated.</p><div id="calib" class="chart"></div></div>
+      <div><h3 class="sub-h">By ante</h3><p class="hint" id="calib-ante-hint"><span class="key-dot"></span> observed win share (95% CI) &nbsp; <span class="key-tick"></span> critic's mean prediction</p><div id="calib-ante" class="chart"></div></div>
+    </div>
+    <details><summary>Calibration (table)</summary><div id="calib-table" class="table-wrap"></div></details>
   </section>
 
   <section class="panel" aria-labelledby="h-pips">
@@ -849,7 +888,10 @@ function render() {
   renderEvents(v);
   renderControl(v);
   renderFailures(v);
+  renderSurvival(v);
+  renderDepth(v);
   renderSignals(v);
+  renderCritic(v);
   renderPips(v);
   renderTable(v);
   $('#log').textContent = v.d.log.length ? v.d.log.join('\n') : '(no train.log)';
@@ -923,9 +965,14 @@ function renderVerdict(v) {
   el.replaceChildren(h('span', { class: 'vi', text: LABEL[vd.key] || '…' }),
     h('span', { text: String(vd.text || '').replace(/^[^:]+:\s*/, '') }));
   const c = v.cmp;
-  $('#cmp').textContent = c
-    ? `First ${c.k} → last ${c.k} greedy games${S.ancestors && v.d.lineage.length > 1 ? ' of the lineage' : ''}: ${pct(c.first)} → ${pct(c.last)} (${signed(c.diff)} points, 95% CI ${signed(c.lo)} to ${signed(c.hi)}).`
-    : '';
+  const parts = [];
+  if (c) parts.push(`First ${c.k} → last ${c.k} greedy games${S.ancestors && v.d.lineage.length > 1 ? ' of the lineage' : ''}: ${pct(c.first)} → ${pct(c.last)} (${signed(c.diff)} points, 95% CI ${signed(c.lo)} to ${signed(c.hi)}).`);
+  const samp = v.updates.filter((u) => num(u.r200)), cur = v.curve[v.curve.length - 1];
+  if (samp.length && cur) {
+    const gap = cur.p - samp[samp.length - 1].r200;
+    parts.push(`Sampled training policy ${pct(samp[samp.length - 1].r200)}: greedy play is ${signed(gap)} points ${gap >= 0 ? 'better' : 'worse'}.`);
+  }
+  $('#cmp').textContent = parts.join(' ');
 }
 
 function renderMain(v) {
@@ -936,8 +983,10 @@ function renderMain(v) {
   const pw = W - m.l - m.r, ph = H - m.t - m.b;
   const X = linScale(v.lo, v.hi, m.l, m.l + pw);
   const pts = v.curve, k = v.L.k;
+  const samp = v.updates.filter((u) => num(u.r200));  // the sampled (training) policy, for the exploration gap
   // y: zoomed to the data, the goal and the baseline (a few points of learning must be visible)
-  const ys = [...pts.flatMap((p) => [p.lo, p.hi]), ...v.evals.map((e) => e.win_rate), v.d.goal, v.d.baseline?.win_rate].filter(num);
+  const ys = [...pts.flatMap((p) => [p.lo, p.hi]), ...v.evals.map((e) => e.win_rate), ...samp.map((u) => u.r200),
+              v.d.goal, v.d.baseline?.win_rate].filter(num);
   const ylo = ys.length ? Math.max(0, Math.floor((Math.min(...ys) - 0.04) * 10) / 10) : 0;
   const yhi = ys.length ? Math.min(1, Math.ceil((Math.max(...ys) + 0.04) * 10) / 10) : 1;
   const Y = (p) => m.t + (1 - (p - ylo) / (yhi - ylo)) * ph;
@@ -989,6 +1038,12 @@ function renderMain(v) {
                   text: `trend ${signed(tr.per_1k)} pts / 1k games` }, svg);
     }
   }
+  if (samp.length > 1) {
+    s('path', { class: 'line samp', d: path(samp.map((u) => [u.x, u.r200])) }, plot);
+    const ls = samp[samp.length - 1];
+    s('text', { class: 'samp-label', x: Math.min(X(ls.x), W - m.r) - 4, y: Y(ls.r200) + (ls.r200 > (latest?.p ?? 0) ? -9 : 18),
+                'text-anchor': 'end', text: 'sampled' }, svg);
+  }
   if (pts.length) {
     const dpath = path(pts.map((p) => [p.x, p.p]));
     s('path', { class: 'line-case', d: dpath }, plot);
@@ -1013,6 +1068,7 @@ function renderMain(v) {
       ['v', pct(p.p)],
       ['r', `last ${p.n} greedy games · ${p.wins} wins · 95% CI ${pct(p.lo, 0)}–${pct(p.hi, 0)}`],
       ['r', `policy v${p.v0 ?? '?'}–v${p.v1 ?? '?'} · ${p.run}`],
+      ...(samp.length ? [['r', `sampled policy (last 200 training games) ${pct(samp[nearestBy(samp, p.x)].r200)}`]] : []),
       ['m', `around ${fmtN(p.x)} training games · ${fmtWhen(p.t)}`],
     ]);
   };
@@ -1069,7 +1125,7 @@ function renderMain(v) {
   }
   box.append(svg);
   $('#chart-note').textContent = pts.length
-    ? `Line: win rate of the last ${k} greedy games at each point (pooling removes most seed noise); band: its 95% interval; faint dots: single ${v.evals[0]?.games || 60}-game windows (about ±12 points each); dashed: least-squares trend. Numbered: changes to hyperparameters, code or procedure.`
+    ? `Line: win rate of the last ${k} greedy games at each point (pooling removes most seed noise); band: its 95% interval; faint dots: single ${v.evals[0]?.games || 60}-game windows (about ±12 points each); dashed: least-squares trend; blue: the sampled training policy (last 200 fresh-seed training games), so the gap to the line is what exploration costs. Numbered: changes to hyperparameters, code or procedure.`
     : '';
 }
 
@@ -1452,6 +1508,7 @@ function renderAdvisor() {
 // ---- learning signals -------------------------------------------------------------------------------------
 const SIGNALS = [
   { key: 'r200', title: 'Training win rate', note: 'sampled policy, last 200 games', fmt: (x) => pct(x) },
+  { key: 'ev', title: 'Explained variance', note: 'critic vs game outcome · dashed: 0 (no better than the mean)', fmt: (x) => sig(x), ref: 0 },
   { key: 'kl_bc', title: 'KL to BC policy', note: 'drift from the behaviour-cloned start', fmt: (x) => sig(x) },
   { key: 'approx_kl', title: 'Approx. KL per update', note: 'update size · dashed line: 0.01 target', fmt: (x) => sig(x), ref: 0.01 },
   { key: 'clipfrac', title: 'Clip fraction', note: 'samples outside the PPO clip range', fmt: (x) => pct(x) },
@@ -1460,66 +1517,255 @@ const SIGNALS = [
   { key: 'dev_rate', title: 'Deviation from expert', note: 'choices other than the expert argmax', fmt: (x) => pct(x) },
   { key: 'games_per_hour', title: 'Throughput', note: 'training games per hour', fmt: (x) => num(x) ? `${Math.round(x)}/h` : '—' },
 ];
+const PHASE_ORDER = ['SHOP', 'SMODS_BOOSTER_OPENED', 'BLIND_SELECT', 'SELECTING_HAND'];
+const PHASE_SIGNALS = [
+  { key: 'ent', title: 'Policy entropy', note: 'collapse in one phase hides in the pooled number', fmt: (x) => sig(x) },
+  { key: 'dev_rate', title: 'Deviation from expert', note: 'how often the network overrules the expert', fmt: (x) => pct(x) },
+  { key: 'kl_bc', title: 'KL to BC policy', note: 'drift from the behaviour-cloned start', fmt: (x) => sig(x) },
+  { key: 'approx_kl', title: 'Approx. KL per update', note: 'dashed line: 0.01', fmt: (x) => sig(x), ref: 0.01 },
+];
 
-function renderSignals(v) {
-  const box = $('#signals');
-  const ups = v.updates;
-  const cards = SIGNALS.map((sg) => {
-    const val = h('span', { class: 'sig-val' });
-    const note = h('div', { class: 'sig-note' });
-    const card = h('div', { class: 'sig' }, h('div', { class: 'sig-head' }, h('span', { class: 'sig-title', text: sg.title }), val), note);
-    return { sg, card, val, note };
-  });
-  box.replaceChildren(...cards.map((c) => c.card));
-  if (!ups.length) {
-    for (const c of cards) { c.val.textContent = '—'; c.note.textContent = 'no PPO update yet'; }
-    return;
-  }
-  for (const c of cards) {
-    const { sg, card } = c;
-    const pts = ups.filter((u) => num(u[sg.key]));
+// One sparkline card: sg {title, note, fmt, ref?, get(u), range?}; hover follows the shared crosshair.
+function sparkCard(sg, v, ups) {
+  const val = h('span', { class: 'sig-val' });
+  const note = h('div', { class: 'sig-note' });
+  const card = h('div', { class: 'sig' }, h('div', { class: 'sig-head' }, h('span', { class: 'sig-title', text: sg.title }), val), note);
+  const draw = () => {
+    const pts = ups.filter((u) => num(sg.get(u)));
+    if (!pts.length) { val.textContent = '—'; note.textContent = ups.length ? `${sg.note} · not logged by this trainer` : 'no PPO update yet'; return; }
     const W = Math.max(160, card.clientWidth - 24), H = 64, mt = 6, mb = 6, gl = 38;  // gl: range-label gutter
     const X = linScale(v.lo, v.hi, gl, W);
-    let lo = Math.min(...pts.map((u) => u[sg.key])), hi = Math.max(...pts.map((u) => u[sg.key]));
+    let [lo, hi] = sg.range || [Math.min(...pts.map(sg.get)), Math.max(...pts.map(sg.get))];
     if (sg.ref != null) { lo = Math.min(lo, sg.ref); hi = Math.max(hi, sg.ref); }
-    if (!pts.length) { lo = 0; hi = 1; }
     if (hi - lo < 1e-9) { const pd = Math.abs(hi) * 0.1 || 0.01; lo -= pd; hi += pd; }
     const Y = (x) => mt + (1 - (x - lo) / (hi - lo)) * (H - mt - mb);
-    const svg = s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${sg.title}: ${pts.length} updates, latest ${sg.fmt(pts.length ? pts[pts.length - 1][sg.key] : null)}, range ${sg.fmt(lo)} to ${sg.fmt(hi)}` });
+    const last = pts[pts.length - 1];
+    const svg = s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${sg.title}: ${pts.length} updates, latest ${sg.fmt(sg.get(last))}, range ${sg.fmt(lo)} to ${sg.fmt(hi)}` });
     s('line', { class: 'grid', x1: gl, x2: W, y1: Y(hi), y2: Y(hi) }, svg);
     s('line', { class: 'grid', x1: gl, x2: W, y1: Y(lo), y2: Y(lo) }, svg);
     for (const b of v.bounds) s('line', { class: 'bound', x1: X(b.x), x2: X(b.x), y1: 0, y2: H }, svg);
     if (sg.ref != null) s('line', { class: 'sig-ref', x1: gl, x2: W, y1: Y(sg.ref), y2: Y(sg.ref) }, svg);
     s('text', { class: 'sig-range', x: gl - 6, y: Y(hi) + 4, 'text-anchor': 'end', text: sg.fmt(hi) }, svg);
     s('text', { class: 'sig-range', x: gl - 6, y: Y(lo) + 4, 'text-anchor': 'end', text: sg.fmt(lo) }, svg);
-    s('path', { class: 'sig-line', d: pts.map((u, i) => `${i ? 'L' : 'M'}${X(u.x).toFixed(1)},${Y(u[sg.key]).toFixed(1)}`).join('') }, svg);
-    const last = pts[pts.length - 1];
-    if (last) s('circle', { class: 'sig-dot', cx: X(last.x), cy: Y(last[sg.key]), r: 4 }, svg);
+    s('path', { class: 'sig-line', d: pts.map((u, i) => `${i ? 'L' : 'M'}${X(u.x).toFixed(1)},${Y(sg.get(u)).toFixed(1)}`).join('') }, svg);
+    s('circle', { class: 'sig-dot', cx: X(last.x), cy: Y(sg.get(last)), r: 4 }, svg);
     const cross = s('line', { class: 'cross', x1: 0, x2: 0, y1: 0, y2: H, visibility: 'hidden' }, svg);
     const mark = s('circle', { class: 'sig-dot', r: 4, visibility: 'hidden' }, svg);
     const hit = s('rect', { x: gl, y: 0, width: W - gl, height: H, fill: 'transparent' }, svg);
-    const showLatest = () => {
-      c.val.textContent = last ? sg.fmt(last[sg.key]) : '—';
-      c.note.textContent = last ? `v${last.version} · ${sg.note}` : sg.note;
-    };
+    const noteOf = (u) => `v${u.version} · ${sg.sub ? sg.sub(u) : sg.note}`;
+    const showLatest = () => { val.textContent = sg.fmt(sg.get(last)); note.textContent = noteOf(last); };
     showLatest();
     S.hoverFns.push((x) => {
-      if (x == null || !pts.length) { cross.setAttribute('visibility', 'hidden'); mark.setAttribute('visibility', 'hidden'); showLatest(); return; }
-      const u = pts[nearestBy(pts, x)];
-      const px = X(u.x);
+      if (x == null) { cross.setAttribute('visibility', 'hidden'); mark.setAttribute('visibility', 'hidden'); showLatest(); return; }
+      const u = pts[nearestBy(pts, x)], px = X(u.x);
       cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
-      mark.setAttribute('cx', px); mark.setAttribute('cy', Y(u[sg.key])); mark.setAttribute('visibility', 'visible');
-      c.val.textContent = sg.fmt(u[sg.key]);
-      c.note.textContent = `v${u.version} · ${fmtN(u.x)} training games`;
+      mark.setAttribute('cx', px); mark.setAttribute('cy', Y(sg.get(u))); mark.setAttribute('visibility', 'visible');
+      val.textContent = sg.fmt(sg.get(u));
+      note.textContent = sg.sub ? noteOf(u) : `v${u.version} · ${fmtN(u.x)} training games`;
     });
     hit.addEventListener('pointermove', (ev) => {
-      if (!pts.length) return;
       const r = svg.getBoundingClientRect();
       setHover(v.lo + ((ev.clientX - r.left - gl) / (W - gl)) * (v.hi - v.lo), 'signal');
     });
     hit.addEventListener('pointerleave', () => setHover(null, 'signal'));
     card.append(svg);
+  };
+  return { card, draw };
+}
+
+function renderSignals(v) {
+  const cards = SIGNALS.map((sg) => sparkCard({ ...sg, get: (u) => u[sg.key] }, v, v.updates));
+  $('#signals').replaceChildren(...cards.map((c) => c.card));
+  cards.forEach((c) => c.draw());  // after layout: the width comes from the card
+
+  // by phase: one row per statistic, one card per phase the network decides, one y-scale per row
+  const ups = v.updates;
+  const phases = PHASE_ORDER.filter((ph) => ups.some((u) => u.phase && u.phase[ph]));
+  const box = $('#phase-signals');
+  $('#phase-hint').textContent = phases.length
+    ? 'Each row shares one scale, so phases compare directly. Statistics are means over the decision points of that phase.'
+    : 'No per-phase statistics yet (logged by trainers from this version on).';
+  const rows = phases.length ? PHASE_SIGNALS.map((ps) => {
+    const vals = ups.flatMap((u) => phases.map((ph) => u.phase?.[ph]?.[ps.key])).filter(num);
+    const range = vals.length ? [Math.min(...vals), Math.max(...vals)] : null;
+    const cs = phases.map((ph) => sparkCard({ ...ps, title: PHASE_LABEL[ph] || ph, range, get: (u) => u.phase?.[ph]?.[ps.key],
+                                              sub: (u) => `${fmtN(u.phase?.[ph]?.steps)} decisions in the update` }, v, ups));
+    const el = h('div', { class: 'phase-row' }, h('h4', { class: 'phase-row-h' }, `${ps.title} `, h('span', { text: `· ${ps.note}` })),
+                 h('div', { class: 'signals' }, ...cs.map((c) => c.card)));
+    return { el, cs };
+  }) : [];
+  box.replaceChildren(...rows.map((r) => r.el));
+  rows.forEach((r) => r.cs.forEach((c) => c.draw()));
+}
+
+// ---- how far runs get --------------------------------------------------------------------------------------
+function renderSurvival(v) {
+  const L = v.L, sv = S.ancestors ? L.survival : L.survival_run, box = $('#surv');
+  box.replaceChildren();
+  if (!sv || !sv.last) { $('#surv-hint').textContent = 'No greedy eval games yet.'; return; }
+  const cmp = !!sv.first;
+  $('#surv-hint').textContent = cmp
+    ? `The first ${sv.k} vs the last ${sv.k} greedy games${S.ancestors && v.d.lineage.length > 1 ? ' of the lineage' : ''}; band: 95% interval of the last ${sv.k}.`
+    : `All ${sv.k} greedy games so far (a comparison needs 60).`;
+  const cats = sv.last;
+  const W = Math.max(260, box.clientWidth), H = 240, m = { l: 44, r: 64, t: 12, b: 28 };
+  const band = (W - m.l - m.r) / cats.length;
+  const X = (i) => m.l + band * (i + 0.5), Y = (p) => m.t + (1 - p) * (H - m.t - m.b);
+  const svg = s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img',
+    'aria-label': `Share of greedy games reaching each ante, last ${sv.k}: ${cats.map((c) => `${c.label} ${pct(c.p, 0)}`).join(', ')}` });
+  for (const p of [0, 0.25, 0.5, 0.75, 1]) {
+    s('line', { class: 'grid', x1: m.l, x2: W - m.r, y1: Y(p), y2: Y(p) }, svg);
+    s('text', { class: 'tick', x: m.l - 8, y: Y(p) + 4.5, 'text-anchor': 'end', text: `${p * 100}%` }, svg);
   }
+  cats.forEach((c, i) => s('text', { class: 'tick', x: X(i), y: H - 8, 'text-anchor': 'middle', text: c.label }, svg));
+  const path = (rows, key) => rows.map((c, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(c[key]).toFixed(1)}`).join('');
+  s('path', { class: 'band', d: path(cats, 'hi') + cats.slice().reverse().map((c, j) => `L${X(cats.length - 1 - j).toFixed(1)},${Y(c.lo).toFixed(1)}`).join('') + 'Z' }, svg);
+  const series = [];
+  if (cmp) series.push({ rows: sv.first, cls: 'first', label: `first ${sv.k}` });
+  series.push({ rows: cats, cls: '', label: `last ${sv.k}` });
+  const ends = [];
+  for (const sr of series) {
+    if (!sr.cls) s('path', { class: 'line-case', d: path(sr.rows, 'p') }, svg);
+    s('path', { class: `line ${sr.cls}`, d: path(sr.rows, 'p') }, svg);
+    sr.rows.forEach((c, i) => s('circle', { class: `dot ${sr.cls}`, cx: X(i), cy: Y(c.p), r: sr.cls ? 3.5 : 4.5 }, svg));
+    ends.push({ y: Y(sr.rows[sr.rows.length - 1].p), label: sr.label });
+  }
+  if (ends.length === 2 && Math.abs(ends[0].y - ends[1].y) < 16) {  // keep the end labels apart
+    const [a, b] = ends[0].y <= ends[1].y ? [ends[0], ends[1]] : [ends[1], ends[0]];
+    const mid = (a.y + b.y) / 2; a.y = mid - 8; b.y = mid + 8;
+  }
+  for (const e of ends) s('text', { class: 'end-label', x: X(cats.length - 1) + 10, y: e.y + 4, text: e.label }, svg);
+  cats.forEach((c, i) => {
+    const g = s('g', { class: 'col-g', tabindex: '0', role: 'img', 'aria-label': `${c.label}: ${pct(c.p, 0)} of the last ${sv.k}` }, svg);
+    s('rect', { class: 'col-hit', x: X(i) - band / 2, y: m.t, width: band, height: H - m.t - m.b }, g);
+    const what = c.ante ? `reached ante ${c.ante}` : 'won';
+    tipOn(g, () => [['v', pct(c.p)], ['r', `last ${sv.k}: ${c.hits}/${c.n} ${what} · 95% CI ${pct(c.lo, 0)}–${pct(c.hi, 0)}`],
+      ...(cmp ? [['r', `first ${sv.k}: ${pct(sv.first[i].p)} (${signed(c.p - sv.first[i].p)} points)`]] : [])]);
+  });
+  box.append(svg);
+}
+
+function renderDepth(v) {
+  const L = v.L, pts = ((S.ancestors ? L.depth : L.depth_run) || []).filter((p) => num(p.x)), box = $('#depth');
+  box.replaceChildren();
+  if (!pts.length) { $('#depth-hint').textContent = 'No greedy eval games yet.'; return; }
+  const last = pts[pts.length - 1];
+  $('#depth-hint').textContent = `Mean of the last ${L.k} greedy games at each point (24 = a win); band: 95% interval. Latest ${last.m.toFixed(1)} of 24.`;
+  const W = Math.max(260, box.clientWidth), H = 240, m = { l: 36, r: 12, t: 12, b: 28 };
+  const pw = W - m.l - m.r;
+  const X = linScale(v.lo, v.hi, m.l, m.l + pw);
+  const ylo = Math.max(0, Math.floor(Math.min(...pts.map((p) => p.lo)) / 3) * 3 - 3);
+  const yhi = Math.min(24, Math.ceil(Math.max(...pts.map((p) => p.hi)) / 3) * 3 + 3);
+  const Y = (b) => m.t + (1 - (b - ylo) / ((yhi - ylo) || 1)) * (H - m.t - m.b);
+  const svg = s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', tabindex: '0',
+    'aria-label': `Mean blinds cleared per greedy game against training games, latest ${last.m.toFixed(1)} of 24` });
+  for (let b = ylo; b <= yhi; b += (yhi - ylo > 12 ? 6 : 3)) {
+    s('line', { class: 'grid', x1: m.l, x2: W - m.r, y1: Y(b), y2: Y(b) }, svg);
+    s('text', { class: 'tick', x: m.l - 6, y: Y(b) + 4.5, 'text-anchor': 'end', text: String(b) }, svg);
+  }
+  for (const x of niceTicks(v.lo, v.hi, Math.max(2, Math.floor(pw / 90)))) {
+    s('text', { class: 'tick', x: X(x), y: H - 8, 'text-anchor': 'middle', text: fmtN(x) }, svg);
+  }
+  for (const b of v.bounds) s('line', { class: 'bound', x1: X(b.x), x2: X(b.x), y1: m.t, y2: H - m.b }, svg);
+  const path = (rows, key) => rows.map((p, i) => `${i ? 'L' : 'M'}${X(p.x).toFixed(1)},${Y(p[key]).toFixed(1)}`).join('');
+  if (pts.length > 1) s('path', { class: 'band', d: path(pts, 'hi') + pts.slice().reverse().map((p) => `L${X(p.x).toFixed(1)},${Y(p.lo).toFixed(1)}`).join('') + 'Z' }, svg);
+  s('path', { class: 'line-case', d: path(pts, 'm') }, svg);
+  s('path', { class: 'line', d: path(pts, 'm') }, svg);
+  s('circle', { class: 'dot', cx: X(last.x), cy: Y(last.m), r: 5 }, svg);
+  const cross = s('line', { class: 'cross', x1: 0, x2: 0, y1: m.t, y2: H - m.b, visibility: 'hidden' }, svg);
+  const mark = s('circle', { class: 'dot', r: 6, visibility: 'hidden' }, svg);
+  const hit = s('rect', { x: m.l, y: m.t, width: pw, height: H - m.t - m.b, fill: 'transparent' }, svg);
+  S.hoverFns.push((x, source) => {
+    if (x == null) { cross.setAttribute('visibility', 'hidden'); mark.setAttribute('visibility', 'hidden'); if (source === 'depth') hideTip(); return; }
+    const p = pts[nearestBy(pts, x)], px = X(p.x);
+    cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
+    mark.setAttribute('cx', px); mark.setAttribute('cy', Y(p.m)); mark.setAttribute('visibility', 'visible');
+    if (source === 'depth') {
+      const r = svg.getBoundingClientRect();
+      showTip(r.left + px, r.top + Y(p.m), [['v', `${p.m.toFixed(1)} blinds`], ['r', `last ${p.n} greedy games · 95% CI ${p.lo.toFixed(1)}–${p.hi.toFixed(1)}`],
+        ['m', `around ${fmtN(p.x)} training games · ${p.run}`]]);
+    }
+  });
+  hit.addEventListener('pointermove', (ev) => {
+    const r = svg.getBoundingClientRect();
+    setHover(v.lo + ((ev.clientX - r.left - m.l) / pw) * (v.hi - v.lo), 'depth');
+  });
+  hit.addEventListener('pointerleave', () => setHover(null, 'depth'));
+  box.append(svg);
+}
+
+// ---- critic ---------------------------------------------------------------------------------------------------
+function renderCritic(v) {
+  const c = v.d.critic, evs = v.updates.filter((u) => num(u.ev));
+  const lastEv = evs[evs.length - 1];
+  const bits = [];
+  if (lastEv) {
+    const e = lastEv.ev;
+    bits.push(`Explained variance ${sig(e, 2)} at v${lastEv.version}: ${e < 0.05 ? 'the critic predicts outcomes no better than the average, so advantages are mostly noise' : e < 0.3 ? 'the critic explains a little of how games end' : 'the critic explains a useful share of how games end'}`);
+  }
+  if (c) bits.push(`over the last ${c.updates} updates (v${c.versions?.[0]}–v${c.versions?.[1]}, ${fmtN(c.decisions)} decision points) its predictions miss the observed win share by ${pct(c.ece, 1)} on average`);
+  $('#critic-sum').textContent = bits.length ? bits.join('; ') + '.' : 'No critic diagnostics yet (logged by trainers from this version on).';
+  $('#calib').replaceChildren(); $('#calib-ante').replaceChildren(); $('#calib-table').replaceChildren();
+  if (!c) return;
+
+  // reliability: predicted P(win) against the observed share, dot area by decision points
+  {
+    const box = $('#calib'), rows = c.bins.filter((b) => b.n);
+    const W = Math.max(240, Math.min(box.clientWidth, 420)), H = W * 0.8, m = { l: 44, r: 12, t: 10, b: 34 };
+    const X = linScale(0, 1, m.l, W - m.r), Y = linScale(0, 1, H - m.b, m.t);
+    const nmax = Math.max(...rows.map((b) => b.n));
+    const svg = s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img',
+      'aria-label': `Critic calibration: ${rows.map((b) => `predicted ${pct(b.pred, 0)}, observed ${pct(b.actual, 0)}`).join('; ')}` });
+    for (const p of [0, 0.25, 0.5, 0.75, 1]) {
+      s('line', { class: 'grid', x1: m.l, x2: W - m.r, y1: Y(p), y2: Y(p) }, svg);
+      s('text', { class: 'tick', x: m.l - 8, y: Y(p) + 4.5, 'text-anchor': 'end', text: `${p * 100}%` }, svg);
+      s('text', { class: 'tick', x: X(p), y: H - m.b + 18, 'text-anchor': 'middle', text: `${p * 100}%` }, svg);
+    }
+    s('text', { class: 'axis-title', x: W - m.r, y: H - 2, 'text-anchor': 'end', text: 'critic\'s P(win) →' }, svg);
+    s('line', { class: 'diag', x1: X(0), y1: Y(0), x2: X(1), y2: Y(1) }, svg);
+    for (const b of rows) {
+      const g = s('g', { class: 'col-g', tabindex: '0', role: 'img', 'aria-label': `predicted ${pct(b.pred)}, observed ${pct(b.actual)}, ${b.n} decision points` }, svg);
+      s('line', { class: 'whisker', x1: X(b.pred), x2: X(b.pred), y1: Y(b.lo), y2: Y(b.hi) }, g);
+      s('circle', { class: 'dot', cx: X(b.pred), cy: Y(b.actual), r: 4 + 6 * Math.sqrt(b.n / nmax) }, g);
+      tipOn(g, () => [['v', `${pct(b.actual)} won`], ['r', `critic predicted ${pct(b.pred)} (bin ${b.label})`],
+        ['r', `${fmtN(b.n)} decision points · 95% CI ${pct(b.lo, 0)}–${pct(b.hi, 0)}`], ['m', 'decisions of one game are correlated, so the interval is optimistic']]);
+    }
+    box.append(svg);
+  }
+
+  // by ante: observed win share (dot + interval) and the mean prediction (tick)
+  {
+    const box = $('#calib-ante'), rows = c.ante;
+    const W = Math.max(260, box.clientWidth), H = 240, m = { l: 44, r: 8, t: 10, b: 28 };
+    const band = (W - m.l - m.r) / rows.length;
+    const X = (i) => m.l + band * (i + 0.5), Y = linScale(0, 1, H - m.b, m.t);
+    const svg = s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img',
+      'aria-label': `Critic by ante: ${rows.filter((r) => r.n).map((r) => `${r.label} predicted ${pct(r.pred, 0)}, observed ${pct(r.actual, 0)}`).join('; ')}` });
+    for (const p of [0, 0.25, 0.5, 0.75, 1]) {
+      s('line', { class: 'grid', x1: m.l, x2: W - m.r, y1: Y(p), y2: Y(p) }, svg);
+      s('text', { class: 'tick', x: m.l - 8, y: Y(p) + 4.5, 'text-anchor': 'end', text: `${p * 100}%` }, svg);
+    }
+    rows.forEach((r, i) => {
+      s('text', { class: 'tick', x: X(i), y: H - 8, 'text-anchor': 'middle', text: r.label }, svg);
+      if (!r.n) return;
+      const g = s('g', { class: 'col-g', tabindex: '0', role: 'img', 'aria-label': `${r.label}: predicted ${pct(r.pred)}, observed ${pct(r.actual)}` }, svg);
+      s('rect', { class: 'col-hit', x: X(i) - band / 2, y: m.t, width: band, height: H - m.t - m.b }, g);
+      s('line', { class: 'whisker', x1: X(i), x2: X(i), y1: Y(r.lo), y2: Y(r.hi) }, g);
+      s('circle', { class: 'dot', cx: X(i), cy: Y(r.actual), r: 5 }, g);
+      const tw = Math.min(14, band * 0.35);
+      s('line', { class: 'pred-tick', x1: X(i) - tw, x2: X(i) + tw, y1: Y(r.pred), y2: Y(r.pred) }, g);
+      tipOn(g, () => [['v', `${pct(r.actual)} won`], ['r', `critic predicted ${pct(r.pred)} (${signed(r.pred - r.actual)} points)`],
+        ['r', `${fmtN(r.n)} decision points in ante ${i + 1}`]]);
+    });
+    box.append(svg);
+  }
+
+  const trow = (r) => h('tr', {}, h('td', { text: r.label }), h('td', { text: fmtN(r.n) }), h('td', { text: pct(r.pred) }),
+    h('td', { text: pct(r.actual) }), h('td', { text: r.n ? `${pct(r.lo)}–${pct(r.hi)}` : '—' }));
+  const head = ['Group', 'Decision points', 'Predicted P(win)', 'Observed', '95% CI'];
+  $('#calib-table').replaceChildren(h('table', {},
+    h('thead', {}, h('tr', {}, ...head.map((x) => h('th', { scope: 'col', text: x })))),
+    h('tbody', {}, ...c.ante.filter((r) => r.n).map(trow), ...c.bins.filter((r) => r.n).map(trow))));
 }
 
 function renderPips(v) {
