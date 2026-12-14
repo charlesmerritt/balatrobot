@@ -32,6 +32,12 @@ _Avoid_: rule (when it still decides), expert
 The learned decision-maker.
 _Avoid_: network, model, agent (for the learned part alone)
 
+**Anchor**:
+A reference the policy is pulled toward during training, never when it plays. The snapshot anchor is a recent
+past policy and applies to every decision; the planner anchor applies to tactics only and fades with ante and with
+training.
+_Avoid_: teacher, prior (when only training is meant)
+
 ## Levels of play
 
 **Strategy**:
