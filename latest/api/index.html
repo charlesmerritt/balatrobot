@@ -819,6 +819,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#tag" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tag
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#hand-poker-hand-info" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1463,6 +1474,17 @@
     <span class="md-ellipsis">
       
         Blind
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tag" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tag
       
     </span>
   </a>
@@ -2273,7 +2295,7 @@
 </span></code></pre></div>
 <hr />
 <h3 id="add"><code>add</code></h3>
-<p>Add a card to the game (debug/testing). Supports jokers, consumables, vouchers, packs, and playing cards.</p>
+<p>Add a card to the game (debug/testing). Supports jokers, consumables, vouchers, packs, tags, and playing cards.</p>
 <p><strong>Parameters:</strong></p>
 <table>
 <thead>
@@ -2289,7 +2311,7 @@
 <td><code>key</code></td>
 <td>string</td>
 <td>Yes</td>
-<td><a href="#card-keys">Card key</a> (e.g., <code>j_joker</code>, <code>c_fool</code>, <code>p_arcana_normal_1</code>, <code>H_A</code>)</td>
+<td><a href="#card-keys">Card key</a> (e.g., <code>j_joker</code>, <code>c_fool</code>, <code>p_arcana_normal_1</code>, <code>tag_double</code>, <code>H_A</code>)</td>
 </tr>
 <tr>
 <td><code>seal</code></td>
@@ -2301,7 +2323,7 @@
 <td><code>edition</code></td>
 <td>string</td>
 <td>No</td>
-<td><a href="#card-modifier-edition">Edition</a> type (not vouchers or packs)</td>
+<td><a href="#card-modifier-edition">Edition</a> type (not vouchers, packs, or tags)</td>
 </tr>
 <tr>
 <td><code>enhancement</code></td>
@@ -2342,6 +2364,11 @@
 </span><span id="__span-27-7">curl<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>http://127.0.0.1:12346<span class="w"> </span><span class="se">\</span>
 </span><span id="__span-27-8"><span class="w">  </span>-H<span class="w"> </span><span class="s2">&quot;Content-Type: application/json&quot;</span><span class="w"> </span><span class="se">\</span>
 </span><span id="__span-27-9"><span class="w">  </span>-d<span class="w"> </span><span class="s1">&#39;{&quot;jsonrpc&quot;: &quot;2.0&quot;, &quot;method&quot;: &quot;add&quot;, &quot;params&quot;: {&quot;key&quot;: &quot;p_arcana_normal_1&quot;}, &quot;id&quot;: 1}&#39;</span>
+</span><span id="__span-27-10">
+</span><span id="__span-27-11"><span class="c1"># Add a Double Tag (same effect as earning it by skipping a blind)</span>
+</span><span id="__span-27-12">curl<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>http://127.0.0.1:12346<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-27-13"><span class="w">  </span>-H<span class="w"> </span><span class="s2">&quot;Content-Type: application/json&quot;</span><span class="w"> </span><span class="se">\</span>
+</span><span id="__span-27-14"><span class="w">  </span>-d<span class="w"> </span><span class="s1">&#39;{&quot;jsonrpc&quot;: &quot;2.0&quot;, &quot;method&quot;: &quot;add&quot;, &quot;params&quot;: {&quot;key&quot;: &quot;tag_double&quot;}, &quot;id&quot;: 1}&#39;</span>
 </span></code></pre></div>
 <hr />
 <h3 id="screenshot"><code>screenshot</code></h3>
@@ -2455,15 +2482,16 @@
 </span><span id="__span-30-11"><span class="w">  </span><span class="nt">&quot;hands&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
 </span><span id="__span-30-12"><span class="w">  </span><span class="nt">&quot;round&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
 </span><span id="__span-30-13"><span class="w">  </span><span class="nt">&quot;blinds&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
-</span><span id="__span-30-14"><span class="w">  </span><span class="nt">&quot;jokers&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
-</span><span id="__span-30-15"><span class="w">  </span><span class="nt">&quot;consumables&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
-</span><span id="__span-30-16"><span class="w">  </span><span class="nt">&quot;cards&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
-</span><span id="__span-30-17"><span class="w">  </span><span class="nt">&quot;hand&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
-</span><span id="__span-30-18"><span class="w">  </span><span class="nt">&quot;shop&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
-</span><span id="__span-30-19"><span class="w">  </span><span class="nt">&quot;vouchers&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
-</span><span id="__span-30-20"><span class="w">  </span><span class="nt">&quot;packs&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
-</span><span id="__span-30-21"><span class="w">  </span><span class="nt">&quot;pack&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">}</span>
-</span><span id="__span-30-22"><span class="p">}</span>
+</span><span id="__span-30-14"><span class="w">  </span><span class="nt">&quot;tags&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">],</span>
+</span><span id="__span-30-15"><span class="w">  </span><span class="nt">&quot;jokers&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-30-16"><span class="w">  </span><span class="nt">&quot;consumables&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-30-17"><span class="w">  </span><span class="nt">&quot;cards&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-30-18"><span class="w">  </span><span class="nt">&quot;hand&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-30-19"><span class="w">  </span><span class="nt">&quot;shop&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-30-20"><span class="w">  </span><span class="nt">&quot;vouchers&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-30-21"><span class="w">  </span><span class="nt">&quot;packs&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-30-22"><span class="w">  </span><span class="nt">&quot;pack&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">}</span>
+</span><span id="__span-30-23"><span class="p">}</span>
 </span></code></pre></div>
 <h3 id="area">Area</h3>
 <p>Represents a card area (hand, jokers, consumables, shop, etc.).</p>
@@ -2525,16 +2553,24 @@
 </span><span id="__span-34-8"><span class="w">  </span><span class="nt">&quot;tag_effect&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;Shop has a free Uncommon Joker&quot;</span>
 </span><span id="__span-34-9"><span class="p">}</span>
 </span></code></pre></div>
-<h3 id="hand-poker-hand-info">Hand (Poker Hand Info)</h3>
+<h3 id="tag">Tag</h3>
+<p>A tag owned by the player (earned by skipping blinds). The <code>tags</code> array lists owned tags in acquisition order.</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-35-1"><span class="p">{</span>
-</span><span id="__span-35-2"><span class="w">  </span><span class="nt">&quot;order&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
-</span><span id="__span-35-3"><span class="w">  </span><span class="nt">&quot;level&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
-</span><span id="__span-35-4"><span class="w">  </span><span class="nt">&quot;chips&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span><span class="p">,</span>
-</span><span id="__span-35-5"><span class="w">  </span><span class="nt">&quot;mult&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
-</span><span id="__span-35-6"><span class="w">  </span><span class="nt">&quot;played&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
-</span><span id="__span-35-7"><span class="w">  </span><span class="nt">&quot;played_this_round&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
-</span><span id="__span-35-8"><span class="w">  </span><span class="nt">&quot;example&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="s2">&quot;H_A&quot;</span><span class="p">,</span><span class="w"> </span><span class="kc">true</span><span class="p">],</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;H_K&quot;</span><span class="p">,</span><span class="w"> </span><span class="kc">true</span><span class="p">]]</span>
-</span><span id="__span-35-9"><span class="p">}</span>
+</span><span id="__span-35-2"><span class="w">  </span><span class="nt">&quot;key&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;tag_double&quot;</span><span class="p">,</span>
+</span><span id="__span-35-3"><span class="w">  </span><span class="nt">&quot;name&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;Double Tag&quot;</span><span class="p">,</span>
+</span><span id="__span-35-4"><span class="w">  </span><span class="nt">&quot;effect&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;Gives a copy of the next selected Tag&quot;</span>
+</span><span id="__span-35-5"><span class="p">}</span>
+</span></code></pre></div>
+<h3 id="hand-poker-hand-info">Hand (Poker Hand Info)</h3>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-36-1"><span class="p">{</span>
+</span><span id="__span-36-2"><span class="w">  </span><span class="nt">&quot;order&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+</span><span id="__span-36-3"><span class="w">  </span><span class="nt">&quot;level&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+</span><span id="__span-36-4"><span class="w">  </span><span class="nt">&quot;chips&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span><span class="p">,</span>
+</span><span id="__span-36-5"><span class="w">  </span><span class="nt">&quot;mult&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+</span><span id="__span-36-6"><span class="w">  </span><span class="nt">&quot;played&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+</span><span id="__span-36-7"><span class="w">  </span><span class="nt">&quot;played_this_round&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+</span><span id="__span-36-8"><span class="w">  </span><span class="nt">&quot;example&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="s2">&quot;H_A&quot;</span><span class="p">,</span><span class="w"> </span><span class="kc">true</span><span class="p">],</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;H_K&quot;</span><span class="p">,</span><span class="w"> </span><span class="kc">true</span><span class="p">]]</span>
+</span><span id="__span-36-9"><span class="p">}</span>
 </span></code></pre></div>
 <hr />
 <h2 id="enums">Enums</h2>
@@ -4074,6 +4110,118 @@
 </tr>
 </tbody>
 </table>
+<h4 id="tags">Tags</h4>
+<p>Tags earned by skipping blinds (or granted directly via the <code>add</code> method). Keys use prefix <code>tag_</code> followed by the tag name (e.g., <code>tag_double</code>). 24 tags total.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tag_uncommon</code></td>
+<td>Uncommon Tag: Shop has a free Uncommon Joker</td>
+</tr>
+<tr>
+<td><code>tag_rare</code></td>
+<td>Rare Tag: Shop has a free Rare Joker</td>
+</tr>
+<tr>
+<td><code>tag_negative</code></td>
+<td>Negative Tag: Next base edition shop Joker is free and becomes Negative</td>
+</tr>
+<tr>
+<td><code>tag_foil</code></td>
+<td>Foil Tag: Next base edition shop Joker is free and becomes Foil</td>
+</tr>
+<tr>
+<td><code>tag_holo</code></td>
+<td>Holographic Tag: Next base edition shop Joker is free and becomes Holographic</td>
+</tr>
+<tr>
+<td><code>tag_polychrome</code></td>
+<td>Polychrome Tag: Next base edition shop Joker is free and becomes Polychrome</td>
+</tr>
+<tr>
+<td><code>tag_investment</code></td>
+<td>Investment Tag: After defeating the Boss Blind, gain $25</td>
+</tr>
+<tr>
+<td><code>tag_voucher</code></td>
+<td>Voucher Tag: Adds one Voucher to the next shop</td>
+</tr>
+<tr>
+<td><code>tag_boss</code></td>
+<td>Boss Tag: Rerolls the Boss Blind</td>
+</tr>
+<tr>
+<td><code>tag_standard</code></td>
+<td>Standard Tag: Gives a free Mega Standard Pack</td>
+</tr>
+<tr>
+<td><code>tag_charm</code></td>
+<td>Charm Tag: Gives a free Mega Arcana Pack</td>
+</tr>
+<tr>
+<td><code>tag_meteor</code></td>
+<td>Meteor Tag: Gives a free Mega Celestial Pack</td>
+</tr>
+<tr>
+<td><code>tag_buffoon</code></td>
+<td>Buffoon Tag: Gives a free Mega Buffoon Pack</td>
+</tr>
+<tr>
+<td><code>tag_handy</code></td>
+<td>Handy Tag: Gives $1 per played hand this run</td>
+</tr>
+<tr>
+<td><code>tag_garbage</code></td>
+<td>Garbage Tag: Gives $1 per unused discard this run</td>
+</tr>
+<tr>
+<td><code>tag_ethereal</code></td>
+<td>Ethereal Tag: Gives a free Spectral Pack</td>
+</tr>
+<tr>
+<td><code>tag_coupon</code></td>
+<td>Coupon Tag: Initial cards and booster packs in next shop are free</td>
+</tr>
+<tr>
+<td><code>tag_double</code></td>
+<td>Double Tag: Gives a copy of the next selected Tag</td>
+</tr>
+<tr>
+<td><code>tag_juggle</code></td>
+<td>Juggle Tag: +3 hand size next round</td>
+</tr>
+<tr>
+<td><code>tag_d_six</code></td>
+<td>D6 Tag: Rerolls in next shop start at $0</td>
+</tr>
+<tr>
+<td><code>tag_top_up</code></td>
+<td>Top-up Tag: Create up to 2 Common Jokers</td>
+</tr>
+<tr>
+<td><code>tag_speed</code></td>
+<td>Speed Tag: Gives $5 per skipped Blind this run</td>
+</tr>
+<tr>
+<td><code>tag_orbital</code></td>
+<td>Orbital Tag: Upgrade a random poker hand by 3 levels</td>
+</tr>
+<tr>
+<td><code>tag_economy</code></td>
+<td>Economy Tag: Doubles your money (Max of $40)</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition note">
+<p class="admonition-title">Immediate tags</p>
+<p>Tags whose effect is immediate (e.g., <code>tag_handy</code>, <code>tag_garbage</code>, <code>tag_speed</code>, <code>tag_economy</code>, <code>tag_top_up</code>, <code>tag_orbital</code>, <code>tag_boss</code>) trigger as soon as they are acquired and will not appear in the <code>tags</code> array of the returned game state. Pack tags (<code>tag_standard</code>, <code>tag_charm</code>, <code>tag_meteor</code>, <code>tag_buffoon</code>, <code>tag_ethereal</code>) open their booster pack immediately: the returned game state will be in the <code>SMODS_BOOSTER_OPENED</code> state with the <code>pack</code> area populated, and the pack can be resolved with the <a href="#pack"><code>pack</code></a> method.</p>
+</div>
 <h4 id="playing-cards">Playing Cards</h4>
 <p>Playing cards use the format <code>{Suit}_{Rank}</code> where:</p>
 <ul>
