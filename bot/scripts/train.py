@@ -273,6 +273,75 @@ def gae(
     return adv, adv + values
 
 
+PHASE_KEYS = ("SHOP", "SMODS_BOOSTER_OPENED", "BLIND_SELECT", "SELECTING_HAND")
+CALIB_BINS = 10
+
+
+def value_report(games: list[dict], values: np.ndarray, shaping: float) -> dict:
+    """How well the critic (before this update) predicts the outcome of the games it is about to train on.
+
+    The Monte Carlo return from decision t is G_t = won - shaping * prog_t (the shaping telescopes), so
+    V_t + shaping * prog_t is the critic's estimate of P(win | s_t).
+
+    - `ev`: explained variance of G by V, 1 - Var(G - V) / Var(G) (None when every game ended the same way).
+      Near 0: the critic predicts no better than the mean and the advantages are mostly noise. Measured
+      against the Monte Carlo return, not the lambda-return, which is built from V itself.
+    - `calib`: reliability data, counts [n, sum of predicted P(win), wins], over decision points:
+      `bins` by predicted P(win) in tenths, `ante` by the ante the decision was made in (1..8).
+    """
+    won = np.concatenate(
+        [np.full(len(g["steps"]), float(bool(g["rec"]["won"]))) for g in games]
+    ) if games else np.zeros(0)
+    prog = np.array(
+        [s["prog"] for g in games for s in g["steps"]], dtype=np.float64
+    )
+    v = np.asarray(values, dtype=np.float64)
+    out: dict = {"ev": None, "calib": None}
+    if not len(v):
+        return out
+    G = won - shaping * prog
+    var_g = float(G.var())
+    if var_g > 1e-8:
+        out["ev"] = round(1.0 - float((G - v).var()) / var_g, 4)
+    p = np.clip(v + shaping * prog, 0.0, 1.0)
+    ante = np.clip((np.rint(prog * 24).astype(int) // 3) + 1, 1, 8)
+
+    def table(keys: np.ndarray, size: int) -> list[list[float]]:
+        return [
+            [int(m.sum()), round(float(p[m].sum()), 3), int(won[m].sum())]
+            for m in (keys == i for i in range(size))
+        ]
+
+    out["calib"] = {
+        "bins": table(np.minimum((p * CALIB_BINS).astype(int), CALIB_BINS - 1), CALIB_BINS),
+        "ante": table(ante - 1, 8),
+    }
+    return out
+
+
+def phase_report(
+    phase: np.ndarray, dev: np.ndarray, ph_stats: dict[str, np.ndarray]
+) -> dict:
+    """Per-phase PPO statistics: {phase: {steps, dev_rate, ent, kl_bc, approx_kl, clipfrac}}.
+
+    `phase` and `dev` are per decision point; `ph_stats` holds per-phase sums over every minibatch sample of
+    every epoch (key "n" the sample counts), so each value is a mean over the samples seen in that phase.
+    Phases with no decision point in the batch are left out.
+    """
+    out = {}
+    for i, key in enumerate(PHASE_KEYS):
+        m = phase == i
+        steps = int(m.sum())
+        if not steps:
+            continue
+        c = ph_stats["n"][i]
+        row = {"steps": steps, "dev_rate": round(float(dev[m].mean()), 4)}
+        for k in ("ent", "kl_bc", "approx_kl", "clipfrac"):
+            row[k] = round(float(ph_stats[k][i] / c), 5) if c else None
+        out[key] = row
+    return out
+
+
 class Learner:
     def __init__(self, args):
         import torch
@@ -380,10 +449,19 @@ class Learner:
         R = Ragged()
         for g in games:
             for s in g["steps"]:
-                R.add(s["f"], a=s["a"], logp=s["logp"], dev=int(s["a"] != s["expert"]))
+                R.add(
+                    s["f"],
+                    a=s["a"],
+                    logp=s["logp"],
+                    dev=int(s["a"] != s["expert"]),
+                    ph=PHASE_KEYS.index(s["phase"]) if s.get("phase") in PHASE_KEYS else 0,
+                )
         data = R.freeze()
         n = len(data)
         act = data.col("a")
+        phase = data.col("ph").astype(np.int64)
+        n_ph = len(PHASE_KEYS)
+        ph_stats = {k: np.zeros(n_ph) for k in ("n", "ent", "kl_bc", "approx_kl", "clipfrac")}
         old_logp = data.col("logp").astype(np.float32)
         # values with the current critic
         vals = np.zeros(n, dtype=np.float32)
@@ -419,23 +497,17 @@ class Learner:
                 vloss = ((v - torch.as_tensor(ret[idx], device=self.dev)) ** 2).mean()
                 m = b["cm"] > 0
                 p_all = logp_all.exp()
-                ent = (
-                    -(torch.where(m, p_all * logp_all, torch.zeros_like(p_all)))
-                    .sum(1)
-                    .mean()
-                )
+                ent_i = -(
+                    torch.where(m, p_all * logp_all, torch.zeros_like(p_all))
+                ).sum(1)
+                ent = ent_i.mean()
                 with torch.no_grad():
                     ref_logits, _ = self.ref(b)
                 ref_lp = torch.log_softmax(ref_logits, dim=1)
-                kl_ref = (
-                    (
-                        torch.where(
-                            m, p_all * (logp_all - ref_lp), torch.zeros_like(p_all)
-                        )
-                    )
-                    .sum(1)
-                    .mean()
-                )
+                kl_ref_i = (
+                    torch.where(m, p_all * (logp_all - ref_lp), torch.zeros_like(p_all))
+                ).sum(1)
+                kl_ref = kl_ref_i.mean()
                 if self.version < a.value_warmup:
                     loss = a.vcoef * vloss  # critic warm-up: policy stays the BC policy
                 else:
@@ -445,14 +517,25 @@ class Learner:
                 torch.nn.utils.clip_grad_norm_(self.net.parameters(), a.max_grad)
                 self.opt.step()
                 with torch.no_grad():
+                    akl_i = (ratio - 1) - torch.log(ratio)
+                    clip_i = ((ratio - 1).abs() > a.clip).float()
                     stats["pg"] += float(pg)
                     stats["vloss"] += float(vloss)
                     stats["ent"] += float(ent)
                     stats["kl_bc"] += float(kl_ref)
-                    stats["approx_kl"] += float(((ratio - 1) - torch.log(ratio)).mean())
-                    stats["clipfrac"] += float(
-                        ((ratio - 1).abs() > a.clip).float().mean()
-                    )
+                    stats["approx_kl"] += float(akl_i.mean())
+                    stats["clipfrac"] += float(clip_i.mean())
+                    ph_b = phase[idx]
+                    ph_stats["n"] += np.bincount(ph_b, minlength=n_ph)
+                    for key, vec in (
+                        ("ent", ent_i),
+                        ("kl_bc", kl_ref_i),
+                        ("approx_kl", akl_i),
+                        ("clipfrac", clip_i),
+                    ):
+                        ph_stats[key] += np.bincount(
+                            ph_b, weights=vec.double().cpu().numpy(), minlength=n_ph
+                        )
                 nb += 1
         out = {k: round(v / max(1, nb), 5) for k, v in stats.items()}
         out.update(
@@ -462,6 +545,8 @@ class Learner:
                 "v_mean": round(float(vals.mean()), 4),
                 "ret_mean": round(float(ret.mean()), 4),
                 "dev_rate": round(float(data.col("dev").mean()), 4),
+                "phase": phase_report(phase, data.col("dev"), ph_stats),
+                **value_report(games, vals, a.shaping),
             }
         )
         self.version += 1

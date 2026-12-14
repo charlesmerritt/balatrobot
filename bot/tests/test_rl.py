@@ -176,6 +176,46 @@ def test_gae_monte_carlo_and_shaping():
     assert np.allclose(ret, [1.0, 0.95, 0.75, -0.1, -0.15])
 
 
+def test_value_report_explained_variance_and_calibration():
+    from train import value_report
+
+    games = [
+        {"rec": {"won": True}, "steps": [{"prog": 0.0}, {"prog": 0.5}]},
+        {"rec": {"won": False}, "steps": [{"prog": 0.0}, {"prog": 13 / 24}]},
+    ]
+    # a perfect critic explains all of the outcome; a constant one none of it
+    assert value_report(games, np.array([1.0, 1.0, 0.0, 0.0]), 0.0)["ev"] == 1.0
+    assert value_report(games, np.array([0.5] * 4), 0.0)["ev"] == 0.0
+    # with shaping the target is won - shaping * prog, so V + shaping * prog is the P(win) estimate
+    v = np.array([1.0, 1.0 - 0.5 * 0.5, 0.0, -0.5 * 13 / 24])
+    rep = value_report(games, v, 0.5)
+    assert rep["ev"] == 1.0
+    bins, ante = rep["calib"]["bins"], rep["calib"]["ante"]
+    assert bins[0] == [2, 0.0, 0] and bins[9] == [2, 2.0, 2]
+    assert sum(b[0] for b in bins) == 4
+    # prog 0 -> ante 1, prog 12/24 -> ante 5, prog 13/24 -> ante 5 (13 // 3 + 1)
+    assert ante[0] == [2, 1.0, 1] and ante[4] == [2, 1.0, 1]
+    # every game won: no outcome variance to explain
+    assert value_report(games[:1], np.array([0.9, 0.9]), 0.0)["ev"] is None
+    assert value_report([], np.zeros(0), 0.0) == {"ev": None, "calib": None}
+
+
+def test_phase_report_splits_by_phase():
+    from train import PHASE_KEYS, phase_report
+
+    phase = np.array([0, 0, 2, 2, 2])
+    dev = np.array([1, 0, 0, 0, 1])
+    n = len(PHASE_KEYS)
+    sums = {k: np.zeros(n) for k in ("n", "ent", "kl_bc", "approx_kl", "clipfrac")}
+    sums["n"][[0, 2]] = [4, 6]  # two epochs over the batch
+    sums["ent"][[0, 2]] = [4.0, 3.0]
+    rep = phase_report(phase, dev, sums)
+    assert set(rep) == {"SHOP", "BLIND_SELECT"}
+    assert rep["SHOP"]["steps"] == 2 and rep["SHOP"]["dev_rate"] == 0.5
+    assert rep["SHOP"]["ent"] == 1.0 and rep["BLIND_SELECT"]["ent"] == 0.5
+    assert rep["BLIND_SELECT"]["dev_rate"] == pytest.approx(1 / 3, abs=1e-4)
+
+
 def test_feature_v2_widening_keeps_the_policy():
     """A v1 net widened to v2 inputs (zero columns) gives the same logits and
     value on v2 features as the v1 net on v1 features."""

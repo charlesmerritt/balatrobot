@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from statistics import mean, median
 
 Z = 1.96
@@ -129,6 +130,138 @@ def verdict(tr: dict | None, n: int) -> dict:
     return {
         "key": "flat",
         "text": f"No clear trend yet: {rng}. Ups and downs inside the band are seed noise.",
+    }
+
+
+BLINDS = 24  # blinds in a won run (8 antes x small, big, boss)
+
+
+def blinds_cleared(g: dict) -> int:
+    """Blinds beaten before the run ended (24 for a win): a denser outcome than won / lost.
+
+    A loss in ante a to its small blind cleared 3(a-1), to its big blind 3(a-1)+1, to its boss 3(a-1)+2.
+    A loss with no recorded blind counts as a small-blind loss (the least credit).
+    """
+    if g.get("won"):
+        return BLINDS
+    a = g.get("ante")
+    if not isinstance(a, int):
+        return 0
+    b = g.get("blind")
+    pos = 1 if b == "Big Blind" else 2 if is_boss(b) else 0
+    return 3 * (min(max(a, 1), 8) - 1) + pos
+
+
+def survival(games: list[dict]) -> list[dict]:
+    """Share of `games` that reached each ante (2..8), then the share won: a survival curve over the run."""
+    n = len(games)
+    out = []
+    for k in range(2, 10):
+        hit = sum(
+            1
+            for g in games
+            if g.get("won") or (isinstance(g.get("ante"), int) and g["ante"] >= k)
+        )
+        lo, hi = wilson(hit, n)
+        out.append(
+            {
+                "ante": k if k <= 8 else None,
+                "label": f"A{k}" if k <= 8 else "Won",
+                "n": n,
+                "hits": hit,
+                "p": hit / n if n else None,
+                "lo": lo,
+                "hi": hi,
+            }
+        )
+    return out
+
+
+def compare_survival(games: list[dict], k: int) -> dict | None:
+    """Survival curves of the first `k` and the last `k` games (k at most half of them)."""
+    k = min(k, len(games) // 2)
+    if k < 30:
+        return {"k": len(games), "first": None, "last": survival(games)} if games else None
+    return {"k": k, "first": survival(games[:k]), "last": survival(games[-k:])}
+
+
+def depth_curve(games: list[dict], k: int) -> list[dict]:
+    """Mean blinds cleared by the last `k` games at the same points as `rolling_curve`, with a 95% interval."""
+    n = len(games)
+    if not n:
+        return []
+    first = min(n, k, 120)
+    step = max(10, k // 25)
+    ends = list(range(first, n + 1, step))
+    if ends[-1] != n:
+        ends.append(n)
+    out = []
+    for i in ends:
+        pool = games[max(0, i - k) : i]
+        b = [blinds_cleared(g) for g in pool]
+        m = mean(b)
+        sd = math.sqrt(sum((x - m) ** 2 for x in b) / (len(b) - 1)) if len(b) > 1 else 0.0
+        half = Z * sd / math.sqrt(len(b))
+        out.append(
+            {
+                "x": round(mean(g["x"] for g in pool), 1),
+                "t": pool[-1].get("ts"),
+                "n": len(pool),
+                "m": m,
+                "lo": max(0.0, m - half),
+                "hi": min(float(BLINDS), m + half),
+                "run": pool[-1].get("run"),
+            }
+        )
+    return out
+
+
+def calibration(updates: list[dict]) -> dict | None:
+    """Pool the critic's reliability tables (train.py `calib`) over `updates`.
+
+    Each row: decision points `n`, mean predicted P(win) `pred`, observed win share `actual` with its Wilson
+    interval. Decision points of one game are correlated, so the interval is optimistic.
+    """
+    rows = [u["calib"] for u in updates if isinstance(u.get("calib"), dict)]
+    if not rows:
+        return None
+
+    def pool(key: str, size: int, label: Callable[[int], str]) -> list[dict]:
+        out = []
+        for i in range(size):
+            n = sum(r[key][i][0] for r in rows if len(r.get(key) or []) > i)
+            sp = sum(r[key][i][1] for r in rows if len(r.get(key) or []) > i)
+            w = sum(r[key][i][2] for r in rows if len(r.get(key) or []) > i)
+            lo, hi = wilson(w, n)
+            out.append(
+                {
+                    "label": label(i),
+                    "n": n,
+                    "pred": sp / n if n else None,
+                    "actual": w / n if n else None,
+                    "lo": lo,
+                    "hi": hi,
+                }
+            )
+        return out
+
+    bins = pool("bins", 10, lambda i: f"{i * 10}–{i * 10 + 10}%")
+    ante = pool("ante", 8, lambda i: f"A{i + 1}")
+    n = sum(b["n"] for b in bins)
+    # expected calibration error: the decision-weighted gap between predicted and observed
+    ece = (
+        sum(b["n"] * abs(b["pred"] - b["actual"]) for b in bins if b["n"]) / n
+        if n
+        else None
+    )
+    vs = [u["version"] for u in updates if isinstance(u.get("version"), int)]
+    return {
+        "updates": len(rows),
+        "versions": [min(vs), max(vs)] if vs else None,
+        "decisions": n,
+        "ece": ece,
+        "bins": bins,
+        "ante": ante,
     }
 
 
