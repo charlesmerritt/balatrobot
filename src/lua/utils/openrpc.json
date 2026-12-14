@@ -356,6 +356,65 @@
       ]
     },
     {
+      "name": "pack",
+      "summary": "Select or skip a card from an opened booster pack",
+      "description": "Select a card from the open booster pack, optionally targeting hand cards, or skip the pack.",
+      "tags": [
+        {
+          "$ref": "#/components/tags/cards"
+        }
+      ],
+      "params": [
+        {
+          "name": "card",
+          "description": "0-based index of the card to select from the pack",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        {
+          "name": "targets",
+          "description": "0-based indices of hand cards targeted by a consumable",
+          "required": false,
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "name": "skip",
+          "description": "Skip the open booster pack",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "gamestate",
+        "description": "Complete game state after selecting or skipping a pack card",
+        "schema": {
+          "$ref": "#/components/schemas/GameState"
+        }
+      },
+      "errors": [
+        {
+          "$ref": "#/components/errors/BadRequest"
+        },
+        {
+          "$ref": "#/components/errors/InvalidState"
+        },
+        {
+          "$ref": "#/components/errors/NotAllowed"
+        }
+      ]
+    },
+    {
       "name": "play",
       "summary": "Play cards from the hand",
       "description": "Play specified cards from the hand. Card indices are 0-based.",
