@@ -949,7 +949,7 @@ def main() -> None:
 
     for k in range(args.instances):
         spawn(k)
-        time.sleep(0.5)
+        time.sleep(2.0)  # Lovely wipes its shared dump dir at init: staggered starts avoid the race
     target = args.instances
     control_rev = read_control(run_dir).get("rev", 0)
     (run_dir / "control.json").write_text(

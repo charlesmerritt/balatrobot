@@ -350,7 +350,7 @@ def main() -> None:
     t_start = time.time()
     for p in procs:
         p.start()
-        time.sleep(0.5)
+        time.sleep(2.0)  # Lovely wipes its shared dump dir at init: staggered starts avoid the race
     print(
         f"[{name}] {args.instances} workers, {args.games} games, deck {args.deck}",
         flush=True,
