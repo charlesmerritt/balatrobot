@@ -196,6 +196,16 @@ return {
     local item_type = args.voucher and "Voucher" or args.pack and "Booster" or card.set or "item"
     sendDebugMessage(string.format("Buying %s '%s' for $%d", item_type, item_name, card.cost.buy), "BB.ENDPOINTS")
 
+    -- Whether opening this pack deals a hand is a property of the booster
+    -- (SMODS.Booster.draw_hand: Arcana and Spectral packs), not of the cards
+    -- inside it: a Celestial Pack can hold Black Hole, whose set is Spectral.
+    -- (`card` is the serialized gamestate entry; the live card holds the center.)
+    local pack_draws_hand = false
+    if args.pack then
+      local live = G.shop_booster.cards[pos]
+      pack_draws_hand = live and live.config and live.config.center and live.config.center.draw_hand == true or false
+    end
+
     -- Use appropriate function: use_card for vouchers, buy_from_shop for others
     if args.voucher or args.pack then
       G.FUNCS.use_card(btn)
@@ -246,17 +256,15 @@ return {
             and G.STATE == G.STATES.SMODS_BOOSTER_OPENED
           )
           if money_deducted and pack_ready then
-            -- Check if this pack type needs hand (Arcana/Spectral packs)
-            local pack_key = G.pack_cards.cards[1].ability and G.pack_cards.cards[1].ability.set
-            local needs_hand = pack_key == "Tarot" or pack_key == "Spectral"
-
-            if needs_hand then
-              -- Wait for hand to be fully loaded and positioned
+            if pack_draws_hand then
+              -- Wait for hand to be fully loaded and positioned. A deck smaller
+              -- than the hand size deals every card it has.
               local hand_limit = G.hand and G.hand.config and G.hand.config.card_limit or 8
+              local deck_left = G.deck and G.deck.cards and #G.deck.cards or 0
               local hand_ready = G.hand
                 and not G.hand.REMOVED
                 and G.hand.cards
-                and #G.hand.cards == hand_limit
+                and (#G.hand.cards == hand_limit or (#G.hand.cards > 0 and deck_left == 0))
                 and G.hand.T
                 and G.hand.T.x
               local cards_positioned = hand_ready and G.hand.cards[1] and G.hand.cards[1].T and G.hand.cards[1].T.x
