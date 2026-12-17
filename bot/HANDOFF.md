@@ -100,6 +100,53 @@ Train with many headless instances in parallel. **Don't cheat.**
 - [x] Training dashboard + control panel (2026-11-06..08) — see "Dashboard
       status". Reading at ppo2 v50 (2026-11-08): greedy win rate improving,
       +1.3 points per 1k training games (95% CI +0.2..+2.4).
+- [~] ppo4 (2026-12): wayfinder map "Wayfinder: beat ppo3 with wider candidates,
+      new anchors and synergy shaping" (GitHub #9). Pilot of the widened
+      candidate set (#14) running — see "ppo4 pilot status".
+
+## ppo4 pilot status (2026-12-17) — every legal move a candidate (#14)
+
+- **Code**: branch `ppo4/wide-candidates` (worktree `../balatrobot-wide`, its
+  `bot/runs` and `bot/data` are symlinks to this checkout's), rebased on `dev`.
+  ADR 0003; schedules from #12. Plan and pass bar pre-registered on #14
+  (comment of 2026-12-17) before any pilot result.
+- **Warm start** `runs/bc/wide1` (ppo3 v43 distilled over full legal sets).
+  Held-out top-1 agreement with ppo3 looks low on plays (79%), but that is
+  argmax over ~441 legal plays with many ties: greedy on the 200 dev seeds
+  it wins **125/197 = 63.5% [56.5, 69.9]** vs ppo3 v43 **116/196 = 59.2%**;
+  paired on 196 shared seeds +4.6 points, exact McNemar p = 0.29 (24 vs 33
+  discordant). Not worse; 138 s/game vs 154 s.
+  Run `pilot_wide1_dev200`; throwaway paired script in the session scratchpad
+  (pairs `runs/eval/*.jsonl` by seed, non-infra games only).
+- **Pilot run** `runs/rl/ppo4pilot` (started 2026-12-17 ~06:30): 20 updates
+  from wide1, 12 instances, no replay, no planner anchor, `--ref
+  runs/bc/wide1/net.pt` (wide1's own `ref` is ppo3's bc2 anchor; the
+  schedule wants the distilled net as the first snapshot). A first launch
+  ran 19 min on mixed Lua versions and was stopped; it is kept in
+  `runs/rl/_aborted/ppo4pilot_mixedlua`. Next: paired greedy eval of the
+  final version on the 200 dev seeds, then decide #14.
+- **Infra bugs fixed in the Lua API (commits on `dev`, copied into the
+  runtime snapshot `~/.local/share/balatrobot-native/mods/balatrobot`)**.
+  These were almost all of ppo3's 135 infra failures, and an infra game is
+  dropped from the stats, so they also biased which games were counted:
+  1. `buy({pack})` decided whether to wait for a dealt hand from the first
+     pack card's set; Black Hole (set Spectral) in a Celestial Pack made it
+     wait forever (`buy ... timed out`, 70 in ppo3).
+  2. `buy({pack})` could return while `G.pack_cards` was still the previous
+     pack's area, before the new cards existed; a `pack` call then crashed
+     the game (`card.lua: booster_obj is nil`; `pack ... RemoteDisconnected`,
+     41 in ppo3). Regression test replays the seeded game that crashed.
+  3. `pack({card})` had the same first-card-set bug as 1.
+  4. `pack({card})` hung on Ankh with full joker slots (the game's
+     `check_use` refuses it); now NOT_ALLOWED, and any consumable that fails
+     `can_use_consumeable` is refused like the game's USE button.
+- **Debugging aids**: instances keep `game.log.1..3` across restarts
+  (`pool.NativeInstance._rotate_logs`), so an infra failure's game log
+  survives the restart. A failed game can be replayed call by call from its
+  log against a runtime (`start(...)` onward, skipping `gamestate`/`health`,
+  polling gamestate between calls like `GameRunner`); a runtime copy with
+  an old endpoint (symlink `game`, `love`, `lovely`, `profile`; copy `mods`)
+  shows whether a fix is what made the difference.
 
 ## ppo3 status (2026-11-30) — play phase unfrozen, hard-case replay cycles
 
