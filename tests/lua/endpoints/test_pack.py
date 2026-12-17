@@ -170,6 +170,32 @@ class TestPackEndpointJokerSlots:
         after = assert_gamestate_response(result, state="SHOP")
         assert after["jokers"]["count"] == before["result"]["jokers"]["count"] + 1
 
+    def test_pack_ankh_joker_slots_full(self, client: httpx.Client) -> None:
+        """Ankh with full joker slots is refused, not left hanging.
+
+        The game will not use Ankh when the joker slots are full
+        (Card:check_use), so pack used to wait for a pack close that never came.
+        """
+        load_fixture(client, "buy", "state-SHOP--packs.count-0")
+        for key in ("j_joker", "j_egg", "j_banner", "j_mystic_summit", "j_misprint"):
+            assert_gamestate_response(api(client, "add", {"key": key}))
+        for _ in range(60):  # open Spectral Packs until one holds Ankh
+            api(client, "set", {"money": 50})
+            api(client, "add", {"key": "p_spectral_normal_1"})
+            gamestate = assert_gamestate_response(api(client, "buy", {"pack": 0}))
+            keys = [c["key"] for c in gamestate["pack"]["cards"]]
+            if "c_ankh" in keys:
+                break
+            assert_gamestate_response(api(client, "pack", {"skip": True}))
+        else:
+            pytest.fail("no Ankh in 60 Spectral Packs")
+        assert gamestate["jokers"]["count"] == gamestate["jokers"]["limit"]
+        assert_error_response(
+            api(client, "pack", {"card": keys.index("c_ankh")}),
+            "NOT_ALLOWED",
+            "joker slots are full",
+        )
+
 
 # =============================================================================
 # Target Validation Tests

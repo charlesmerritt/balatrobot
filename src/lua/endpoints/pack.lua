@@ -217,6 +217,26 @@ return {
         end
       end
 
+      -- A consumable used from the pack must be usable, as the game's USE
+      -- button requires: G.FUNCS.use_card returns without using a card that
+      -- fails Card:check_use (Ankh with full joker slots) and would leave the
+      -- pack open with no response ever sent.
+      local select_to = booster_obj and card.selectable_from_pack and card:selectable_from_pack(booster_obj)
+      if card.ability and card.ability.consumeable and not select_to then
+        local full = card.ability.name == "Ankh" and #G.jokers.cards >= G.jokers.config.card_limit
+        if full or not card:can_use_consumeable(true, true) then
+          send_response({
+            message = string.format(
+              "Card '%s' cannot be used now%s",
+              card_key or "?",
+              full and " (joker slots are full)" or ""
+            ),
+            name = BB_ERROR_NAMES.NOT_ALLOWED,
+          })
+          return true
+        end
+      end
+
       -- Log what we're selecting
       local card_name = card.ability and card.ability.name or "Unknown"
       local card_set = card.ability and card.ability.set or card.set or "card"
