@@ -126,6 +126,7 @@ class NativeInstance:
         self._prepare_dirs()
         self.port = allocate_port()
         env = self.env()
+        self._rotate_logs()
         with open(self.log_path, "w") as log:
             self.proc = subprocess.Popen(
                 [
@@ -156,6 +157,17 @@ class NativeInstance:
             time.sleep(0.25)
         self.stop()
         raise RuntimeError(f"instance {self.name} not healthy; see {self.log_path}")
+
+    def _rotate_logs(self, keep: int = 3) -> None:
+        """Keep the last `keep` logs as game.log.1 (newest) .. game.log.<keep>: a
+        restart after an infra failure would otherwise overwrite the only trace of it."""
+        if not self.log_path.exists() or self.log_path.stat().st_size == 0:
+            return
+        for i in range(keep - 1, 0, -1):
+            older = self.log_path.with_name(f"game.log.{i}")
+            if older.exists():
+                older.replace(self.log_path.with_name(f"game.log.{i + 1}"))
+        self.log_path.replace(self.log_path.with_name("game.log.1"))
 
     def stop(self) -> None:
         if self.proc is None:
