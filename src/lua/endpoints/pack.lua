@@ -323,13 +323,12 @@ return {
       return
     end
 
-    -- Wait for hand cards to load for Arcana and Spectral packs
-    local pack_key = G.pack_cards
-      and G.pack_cards.cards
-      and G.pack_cards.cards[1]
-      and G.pack_cards.cards[1].ability
-      and G.pack_cards.cards[1].ability.set
-    local needs_hand = pack_key == "Tarot" or pack_key == "Spectral"
+    -- Wait for hand cards to load for packs that deal one (Arcana and Spectral).
+    -- That is a property of the booster (SMODS.Booster.draw_hand), not of the
+    -- cards inside it: a Celestial Pack can hold Black Hole, whose set is Spectral.
+    local opened = SMODS.OPENED_BOOSTER
+    local needs_hand = opened and opened.config and opened.config.center and opened.config.center.draw_hand == true
+      or false
 
     if needs_hand then
       -- Wait for hand cards to be fully loaded and positioned
