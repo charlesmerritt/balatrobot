@@ -196,27 +196,11 @@ return {
     local item_type = args.voucher and "Voucher" or args.pack and "Booster" or card.set or "item"
     sendDebugMessage(string.format("Buying %s '%s' for $%d", item_type, item_name, card.cost.buy), "BB.ENDPOINTS")
 
-    -- Whether opening this pack deals a hand is a property of the booster
-    -- (SMODS.Booster.draw_hand: Arcana and Spectral packs), not of the cards
-    -- inside it: a Celestial Pack can hold Black Hole, whose set is Spectral.
-    -- (`card` is the serialized gamestate entry; the live card holds the center.)
-    -- The pack is ready once this booster is the opened one and all of its
-    -- cards exist: they are created in one event ~1.3 s after opening, and a
-    -- `pack` call sent before that ends the booster under the creating event,
-    -- which crashes the game (card.lua: booster_obj is nil).
-    -- G.pack_cards is replaced by a new area once the booster opens; until
-    -- then it is the previous pack's area, which may still hold its cards.
-    local pack_draws_hand = false
-    local live_pack = nil
-    local pack_size = 1
+    -- A pack is answered only once it is open with all of its cards (and its
+    -- hand, for packs that deal one): see utils/booster.lua. Until the booster's
+    -- UI builds a new area, G.pack_cards is the previous pack's.
+    local live_pack = args.pack and G.shop_booster.cards[pos] or nil
     local old_pack_area = G.pack_cards
-    if args.pack then
-      live_pack = G.shop_booster.cards[pos]
-      local center = live_pack and live_pack.config and live_pack.config.center
-      pack_draws_hand = center and center.draw_hand == true or false
-      local extra = live_pack and live_pack.ability and live_pack.ability.extra or (center and center.extra) or 1
-      pack_size = math.max(1, extra + (G.GAME.modifiers.booster_size_mod or 0))
-    end
 
     -- Use appropriate function: use_card for vouchers, buy_from_shop for others
     if args.voucher or args.pack then
@@ -260,33 +244,7 @@ return {
           end
         elseif args.pack then
           local money_deducted = (G.GAME.dollars == initial_money - card.cost.buy)
-          local pack_ready = (
-            G.pack_cards
-            and not G.pack_cards.REMOVED
-            and G.pack_cards ~= old_pack_area
-            and SMODS.OPENED_BOOSTER == live_pack
-            and #G.pack_cards.cards >= pack_size
-            and G.STATE_COMPLETE
-            and G.STATE == G.STATES.SMODS_BOOSTER_OPENED
-          )
-          if money_deducted and pack_ready then
-            if pack_draws_hand then
-              -- Wait for hand to be fully loaded and positioned. A deck smaller
-              -- than the hand size deals every card it has.
-              local hand_limit = G.hand and G.hand.config and G.hand.config.card_limit or 8
-              local deck_left = G.deck and G.deck.cards and #G.deck.cards or 0
-              local hand_ready = G.hand
-                and not G.hand.REMOVED
-                and G.hand.cards
-                and (#G.hand.cards == hand_limit or (#G.hand.cards > 0 and deck_left == 0))
-                and G.hand.T
-                and G.hand.T.x
-              local cards_positioned = hand_ready and G.hand.cards[1] and G.hand.cards[1].T and G.hand.cards[1].T.x
-              done = hand_ready and cards_positioned
-            else
-              done = true
-            end
-          end
+          done = money_deducted and BB_BOOSTER.just_opened(live_pack, old_pack_area)
         end
 
         if done then

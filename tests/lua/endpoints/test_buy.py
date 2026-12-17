@@ -199,11 +199,11 @@ class TestBuyEndpoint:
     def test_buy_pack_then_skip_after_earlier_packs(self, client: httpx.Client) -> None:
         """Skipping right after buy must not crash the game.
 
-        Replays a seeded game from bot training. Its last pack was bought after
-        two earlier packs had been picked from, and buy used to return while
-        G.pack_cards was still the previous pack's area, before the new pack's
-        cards were created; the skip then ended the booster under the creating
-        event and the game crashed (card.lua: booster_obj is nil).
+        Replays a seeded game from bot training that crashed here
+        (card.lua: booster_obj is nil): a pack call ended a booster before its
+        cards were created. buy used to return before the new pack's cards
+        existed, and skip used to return before the pack its tag opens. The
+        replay closes the tag's pack, which the training game never saw.
         """
         calls = [
             ("start", {"deck": "CHECKERED", "seed": "REKYEC5C", "stake": "WHITE"}),
@@ -224,7 +224,8 @@ class TestBuyEndpoint:
             ("play", {"cards": [2, 3, 4, 5, 7]}),
             ("cash_out", {}),
             ("next_round", {}),
-            ("skip", {}),
+            ("skip", {}),  # earns a pack tag: skip answers with its pack open
+            ("pack", {"skip": True}),
             ("select", {}),
             ("play", {"cards": [0, 1, 5, 6]}),
             ("play", {"cards": [0, 2, 3, 4, 5]}),

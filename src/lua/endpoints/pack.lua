@@ -53,7 +53,8 @@ end
 -- ==========================================================================
 
 ---@type Endpoint
-return {
+local endpoint
+endpoint = {
 
   name = "pack",
 
@@ -82,8 +83,34 @@ return {
 
   ---@param args Request.Endpoint.Pack.Params
   ---@param send_response fun(response: Response.Endpoint)
-  execute = function(args, send_response)
+  execute = function(args, send_response, waited_since)
     sendDebugMessage("Init pack()", "BB.ENDPOINTS")
+
+    -- A booster opened by a tag or a purchase creates its cards ~1.3 s after
+    -- opening; acting on it before then crashes the game (utils/booster.lua).
+    -- Wait for them, then handle the request; after 10 s fall through to the
+    -- checks below, which answer with an error.
+    if not BB_BOOSTER.populated() then
+      local since = waited_since or G.TIMERS.REAL
+      if G.TIMERS.REAL - since < 10 then
+        G.E_MANAGER:add_event(Event({
+          trigger = "condition",
+          blocking = false,
+          func = function()
+            if BB_BOOSTER.populated() or G.TIMERS.REAL - since >= 10 then
+              endpoint.execute(args, send_response, since)
+              return true
+            end
+            return false
+          end,
+        }))
+        return
+      end
+    end
+
+    -- Closing the pack returns to the state it was opened from: the shop for a
+    -- bought pack, blind select for a pack from a skip tag.
+    local return_state = G.GAME.PACK_INTERRUPT or G.STATES.SHOP
 
     -- Validate that exactly one of card or skip is provided
     local set = 0
@@ -282,7 +309,7 @@ return {
           else
             -- Pack closes - wait for return to shop
             local pack_closed = not G.pack_cards or G.pack_cards.REMOVED
-            local back_to_shop = G.STATE == G.STATES.SHOP
+            local back_to_shop = G.STATE == return_state and G.STATE_COMPLETE
 
             if pack_closed and back_to_shop then
               sendDebugMessage("Return pack() after selection", "BB.ENDPOINTS")
@@ -309,7 +336,7 @@ return {
         blocking = false,
         func = function()
           local pack_closed = not G.pack_cards or G.pack_cards.REMOVED
-          local back_to_shop = G.STATE == G.STATES.SHOP
+          local back_to_shop = G.STATE == return_state and G.STATE_COMPLETE
 
           if pack_closed and back_to_shop then
             sendDebugMessage("Return pack() after skip", "BB.ENDPOINTS")
@@ -419,3 +446,5 @@ return {
     end
   end,
 }
+
+return endpoint
