@@ -520,7 +520,9 @@ class Learner:
         nb = 0
         rng = np.random.default_rng(self.version)
         t_learn0 = time.time()
+        epochs_run = 0
         for ep in range(a.epochs):
+            ep_kl, ep_nb = 0.0, 0
             for idx in batches(rng):
                 if len(idx) < 32 and not wide:
                     continue
@@ -573,6 +575,8 @@ class Learner:
                     stats["ent_norm"] += float(ent_n)
                     stats["kl_bc"] += float(kl_ref)
                     stats["approx_kl"] += float(akl_i.mean())
+                    ep_kl += float(akl_i.mean())
+                    ep_nb += 1
                     stats["clipfrac"] += float(clip_i.mean())
                     ph_b = phase[idx]
                     ph_stats["n"] += np.bincount(ph_b, minlength=n_ph)
@@ -586,7 +590,17 @@ class Learner:
                             ph_b, weights=vec.double().cpu().numpy(), minlength=n_ph
                         )
                 nb += 1
+            epochs_run += 1
+            # target-KL early stop: end this update once an epoch has moved the policy
+            # 1.5x past the target (critic warm-up updates leave the policy alone)
+            if (
+                a.target_kl > 0
+                and self.version >= a.value_warmup
+                and ep_kl / max(1, ep_nb) > 1.5 * a.target_kl
+            ):
+                break
         out = {k: round(v / max(1, nb), 5) for k, v in stats.items()}
+        out["epochs_run"] = epochs_run
         self.counters["since_snap"] += 1
         if a.snap_every and self.counters["since_snap"] >= a.snap_every:
             # snapshot anchor (issue #12): the KL target is a recent copy of the policy
@@ -801,6 +815,12 @@ def main() -> None:
         type=int,
         default=65536,
         help="feature v3: rows x K per minibatch at most (minibatches grouped by K)",
+    )
+    ap.add_argument(
+        "--target-kl",
+        type=float,
+        default=0.0,
+        help="stop an update's epochs once one epoch's mean approx_kl exceeds 1.5x this (0 = off)",
     )
     ap.add_argument("--lam", type=float, default=0.95)
     ap.add_argument("--shaping", type=float, default=0.0)
