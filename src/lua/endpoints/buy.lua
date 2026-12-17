@@ -200,10 +200,22 @@ return {
     -- (SMODS.Booster.draw_hand: Arcana and Spectral packs), not of the cards
     -- inside it: a Celestial Pack can hold Black Hole, whose set is Spectral.
     -- (`card` is the serialized gamestate entry; the live card holds the center.)
+    -- The pack is ready once this booster is the opened one and all of its
+    -- cards exist: they are created in one event ~1.3 s after opening, and a
+    -- `pack` call sent before that ends the booster under the creating event,
+    -- which crashes the game (card.lua: booster_obj is nil).
+    -- G.pack_cards is replaced by a new area once the booster opens; until
+    -- then it is the previous pack's area, which may still hold its cards.
     local pack_draws_hand = false
+    local live_pack = nil
+    local pack_size = 1
+    local old_pack_area = G.pack_cards
     if args.pack then
-      local live = G.shop_booster.cards[pos]
-      pack_draws_hand = live and live.config and live.config.center and live.config.center.draw_hand == true or false
+      live_pack = G.shop_booster.cards[pos]
+      local center = live_pack and live_pack.config and live_pack.config.center
+      pack_draws_hand = center and center.draw_hand == true or false
+      local extra = live_pack and live_pack.ability and live_pack.ability.extra or (center and center.extra) or 1
+      pack_size = math.max(1, extra + (G.GAME.modifiers.booster_size_mod or 0))
     end
 
     -- Use appropriate function: use_card for vouchers, buy_from_shop for others
@@ -251,7 +263,9 @@ return {
           local pack_ready = (
             G.pack_cards
             and not G.pack_cards.REMOVED
-            and G.pack_cards.cards[1]
+            and G.pack_cards ~= old_pack_area
+            and SMODS.OPENED_BOOSTER == live_pack
+            and #G.pack_cards.cards >= pack_size
             and G.STATE_COMPLETE
             and G.STATE == G.STATES.SMODS_BOOSTER_OPENED
           )
