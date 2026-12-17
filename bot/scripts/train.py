@@ -1187,6 +1187,9 @@ def main() -> None:
             elif m["type"] == "infra":
                 learner.counters["infra"] += 1
                 print(f"  infra {m['game_id']}: {m['msg'][:300]}", flush=True)
+                if m["msg"].startswith("crash"):  # the printed line cuts the traceback short
+                    with open(ROOT / "runs/rl" / args.name / "crash.log", "a") as cf:
+                        cf.write(f"=== {m['game_id']} {time.strftime('%H:%M:%S')}\n{m['msg']}\n")
             elif m["type"] == "log":
                 print("  " + m["msg"], flush=True)
             elif m["type"] == "done":
