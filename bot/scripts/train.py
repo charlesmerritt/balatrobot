@@ -521,11 +521,13 @@ class Learner:
         rng = np.random.default_rng(self.version)
         t_learn0 = time.time()
         epochs_run = 0
+        opt_steps = 0
         for ep in range(a.epochs):
             ep_kl, ep_nb = 0.0, 0
-            for idx in batches(rng):
-                if len(idx) < 32 and not wide:
-                    continue
+            ep_batches = [idx for idx in batches(rng) if wide or len(idx) >= 32]
+            acc_rows = 0  # --accum-rows: rows whose gradients are summed into the next step
+            self.opt.zero_grad()
+            for bi, idx in enumerate(ep_batches):
                 b = to_torch_batch(data.batch(idx), self.dev)
                 logits, v = self.net(b)
                 logp_all = torch.log_softmax(logits, dim=1)
@@ -562,10 +564,18 @@ class Learner:
                     loss = pg + a.vcoef * vloss - co["c_ent"] * ent_n + co["c_kl"] * kl_ref
                 if wide:  # minibatches differ in rows: weight by size
                     loss = loss * (len(idx) / a.minibatch)
-                self.opt.zero_grad()
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(self.net.parameters(), a.max_grad)
-                self.opt.step()
+                acc_rows += len(idx)
+                # Adam normalises the step, so weighting a small K-bucket's loss barely
+                # shrinks its step: with --accum-rows, buckets add their gradients until
+                # they cover that many rows and take one step together, as one ppo3
+                # minibatch would
+                if acc_rows >= a.accum_rows or bi == len(ep_batches) - 1:
+                    torch.nn.utils.clip_grad_norm_(self.net.parameters(), a.max_grad)
+                    self.opt.step()
+                    self.opt.zero_grad()
+                    acc_rows = 0
+                    opt_steps += 1
                 with torch.no_grad():
                     akl_i = (ratio - 1) - torch.log(ratio)
                     clip_i = ((ratio - 1).abs() > a.clip).float()
@@ -601,6 +611,7 @@ class Learner:
                 break
         out = {k: round(v / max(1, nb), 5) for k, v in stats.items()}
         out["epochs_run"] = epochs_run
+        out["opt_steps"] = opt_steps
         self.counters["since_snap"] += 1
         if a.snap_every and self.counters["since_snap"] >= a.snap_every:
             # snapshot anchor (issue #12): the KL target is a recent copy of the policy
@@ -815,6 +826,13 @@ def main() -> None:
         type=int,
         default=65536,
         help="feature v3: rows x K per minibatch at most (minibatches grouped by K)",
+    )
+    ap.add_argument(
+        "--accum-rows",
+        type=int,
+        default=0,
+        help="sum minibatch gradients until they cover this many rows, then step once "
+        "(0 = step every minibatch; feature v3 K-buckets are small, so 1024 matches ppo3's steps)",
     )
     ap.add_argument(
         "--target-kl",
