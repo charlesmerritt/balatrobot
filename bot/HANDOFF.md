@@ -118,13 +118,23 @@ Train with many headless instances in parallel. **Don't cheat.**
   discordant). Not worse; 138 s/game vs 154 s.
   Run `pilot_wide1_dev200`; throwaway paired script in the session scratchpad
   (pairs `runs/eval/*.jsonl` by seed, non-infra games only).
-- **Pilot run** `runs/rl/ppo4pilot` (started 2026-12-17 ~06:30): 20 updates
-  from wide1, 12 instances, no replay, no planner anchor, `--ref
-  runs/bc/wide1/net.pt` (wide1's own `ref` is ppo3's bc2 anchor; the
-  schedule wants the distilled net as the first snapshot). A first launch
-  ran 19 min on mixed Lua versions and was stopped; it is kept in
-  `runs/rl/_aborted/ppo4pilot_mixedlua`. Next: paired greedy eval of the
-  final version on the 200 dev seeds, then decide #14.
+- **Pilot A** `runs/rl/ppo4pilot` (pre-registered config, 2026-12-17 06:30):
+  stopped at v6 of 20, **fails the stability bar**: approx_kl 0.039-0.051 in
+  every policy update (bar < ~0.03; ppo3 ~0.017), clipfrac ~0.22, entropy
+  and KL-to-snapshot rising. Speed passes (197-222 games/h; learner ~21 s per
+  update, <= 0.75 GB GPU). Paired greedy on the 200 dev seeds: v6 115/200 =
+  57.5%; vs ppo3 v43 -1.5 points (p = 0.80, parity passes), vs wide1 -5.6
+  (p = 0.20). Sampled training games win only 18-24% (ppo3 ~45%): the
+  greedy/sampled gap is ~45 points. Critic EV 0.13-0.20, and its start
+  (ppo3's critic) overestimates. A first launch on mixed Lua versions is in
+  `runs/rl/_aborted/ppo4pilot_mixedlua`.
+- **Pilot B** `runs/rl/ppo4pilotB` (started ~10:20): A + `--target-kl 0.015`
+  (new in train.py: an update's epochs stop once one epoch's mean approx_kl
+  exceeds 1.5x the target; metrics log `epochs_run`). Same bar, pre-registered
+  on #14. Logged approx_kl averages all epochs of an update.
+- **Leads for after #14**: deaths are near misses (final hand ~72% of the
+  requirement) with ~$30 unspent and full joker slots (ppo3 evals: 429/471
+  losses at 5 jokers): under-used rerolls / joker replacement.
 - **Infra bugs fixed in the Lua API (commits on `dev`, copied into the
   runtime snapshot `~/.local/share/balatrobot-native/mods/balatrobot`)**.
   These were almost all of ppo3's 135 infra failures, and an infra game is
@@ -140,6 +150,17 @@ Train with many headless instances in parallel. **Don't cheat.**
   4. `pack({card})` hung on Ankh with full joker slots (the game's
      `check_use` refuses it); now NOT_ALLOWED, and any consumable that fails
      `can_use_consumeable` is refused like the game's USE button.
+  5. `skip()` answered before a pack tag (Charm, Meteor, ...) opened its free
+     booster; the next call crashed the game (`game.lua:3418` after a
+     `select`, or `booster_obj` after a `pack`). skip now answers inside the
+     opened pack once it is ready; `pack` waits for an opened booster's cards
+     whatever opened it; and pack closes wait for the state the pack was
+     opened from (`G.GAME.PACK_INTERRUPT`), not SHOP. Shared readiness checks
+     in `src/lua/utils/booster.lua` (`BB_BOOSTER`, loaded by balatrobot.lua,
+     also in the runtime copy).
+  After these, a 200-game dev-seed eval had 7 infra failures (was 70).
+  `tests/lua/core` has 36 failures that predate this work (test endpoints
+  not loaded).
 - **Debugging aids**: instances keep `game.log.1..3` across restarts
   (`pool.NativeInstance._rotate_logs`), so an infra failure's game log
   survives the restart. A failed game can be replayed call by call from its
