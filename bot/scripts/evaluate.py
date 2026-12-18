@@ -302,7 +302,8 @@ def main() -> None:
         "--seeds",
         default="random",
         help="random (fresh CSPRNG seed per game; use for headline numbers), "
-        "dev (fixed logged dev set, paired A/B only), unseeded (game's own start)",
+        "dev (fixed logged dev set, paired A/B only), unseeded (game's own start), "
+        "file:<path> (a fixed set from `python -m balatro_rl.seeds --new <path>`)",
     )
     args = ap.parse_args()
     args.shop_cfg = load_cfg(args.expert_cfg)
@@ -331,6 +332,13 @@ def main() -> None:
         from balatro_rl.seeds import dev_seeds
 
         for i, sd in enumerate(dev_seeds(args.games)):
+            work.put((i + 1, sd, decks[i % len(decks)]))
+    elif args.seeds.startswith("file:"):
+        # a fixed set written once by `python -m balatro_rl.seeds --new <path>`, for a
+        # pre-registered paired comparison on seeds no tuning has seen
+        from balatro_rl.seeds import read_seeds
+
+        for i, sd in enumerate(read_seeds(args.seeds[5:], args.games)):
             work.put((i + 1, sd, decks[i % len(decks)]))
     elif args.seeds in ("random", "unseeded"):
         for i in range(args.games):
