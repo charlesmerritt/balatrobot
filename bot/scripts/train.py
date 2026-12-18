@@ -342,7 +342,11 @@ def phase_report(
         if not steps:
             continue
         c = ph_stats["n"][i]
-        row = {"steps": steps, "dev_rate": round(float(dev[m].mean()), 4)}
+        known = m & (dev >= 0)  # -1: a light decision, no expert choice
+        row = {
+            "steps": steps,
+            "dev_rate": round(float(dev[known].mean()), 4) if known.any() else None,
+        }
         for k in ("ent", "kl_bc", "approx_kl", "clipfrac"):
             row[k] = round(float(ph_stats[k][i] / c), 5) if c else None
         out[key] = row
@@ -487,7 +491,7 @@ class Learner:
                     s["f"],
                     a=s["a"],
                     logp=s["logp"],
-                    dev=int(s["a"] != s["expert"]),
+                    dev=-1 if s["expert"] < 0 else int(s["a"] != s["expert"]),
                     ph=PHASE_KEYS.index(s["phase"]) if s.get("phase") in PHASE_KEYS else 0,
                     drop=int(s.get("drop", False)),
                 )
@@ -637,7 +641,11 @@ class Learner:
                 "adv_std": round(float(adv.std()), 4),
                 "v_mean": round(float(vals.mean()), 4),
                 "ret_mean": round(float(ret.mean()), 4),
-                "dev_rate": round(float(data.col("dev").mean()), 4),
+                "dev_rate": (
+                    round(float(dv[dv >= 0].mean()), 4)
+                    if ((dv := data.col("dev")) >= 0).any()
+                    else None
+                ),
                 "phase": phase_report(phase, data.col("dev"), ph_stats),
                 **value_report(games, vals, a.shaping),
             }

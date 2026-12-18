@@ -151,14 +151,28 @@ class Planner:
         self.last_stats: dict = {}
 
     # ------------------------------------------------------------------
+    def root(self, run: Run) -> dict[tuple[int, ...], PlayCand]:
+        """Only step 1 of plan: every legal play scored exactly, keyed by full
+        hand indices, in last_root (what legal.WideGenerator reads), without the
+        budgeted search. For decisions whose planner values are never shown
+        (heuristic dropout)."""
+        self.last_root = {}
+        self._root_plays(run, ctx_from_run(run))
+        return self.last_root
+
     def plan(self, run: Run) -> list[PlayCand]:
         t0 = time.perf_counter()
         # every legal play scored exactly at the root, keyed by full hand
         # indices (forced card included); read by legal.WideGenerator
         self.last_root: dict[tuple[int, ...], PlayCand] = {}
         ctx = ctx_from_run(run)
-        blind = run.current_blind
-        need = float((blind.score if blind else 0) - run.round.chips)
+        plays = self._root_plays(run, ctx)
+        if not plays:
+            return []
+        return self._search(run, ctx, plays, t0)
+
+    def _root_plays(self, run: Run, ctx) -> dict[tuple[int, ...], PlayCand]:
+        """Step 1: exact root plays (sets last_root)."""
         hand = run.hand
         n = len(hand)
         forced = [i for i, c in enumerate(hand) if c.forced]
@@ -203,8 +217,19 @@ class Planner:
             pc.label = f"play {r.hand_name} {int(pc.score)}"
             plays[idx] = pc
         self.last_root = plays
-        if not plays:
-            return []
+        return plays
+
+    def _search(self, run: Run, ctx, plays: dict, t0: float) -> list[PlayCand]:
+        """Steps 2 on: immediate wins, then the budgeted search."""
+        blind = run.current_blind
+        need = float((blind.score if blind else 0) - run.round.chips)
+        hand = run.hand
+        n = len(hand)
+        forced = [i for i, c in enumerate(hand) if c.forced]
+        known = [i for i, c in enumerate(hand) if c.known]
+        hidden = [i for i, c in enumerate(hand) if not c.known]
+        limit = max(1, run.highlighted_limit)
+        boss = ctx.boss
         ranked = sorted(plays.values(), key=lambda p: -p.score)
         best = ranked[0]
 

@@ -95,8 +95,12 @@ class WideGenerator:
     def __getattr__(self, name):
         return getattr(self.expert, name)
 
-    def decide(self, gs: dict) -> Decision:
-        dec = self.expert.decide(gs)
+    supports_light = True  # GameRunner may ask for decide(gs, light=True)
+
+    def decide(self, gs: dict, light: bool = False) -> Decision:
+        """light (heuristic dropout): the expert values nothing (Expert.decide),
+        so the candidates are the legal moves alone, every one unscored."""
+        dec = self.expert.decide(gs, light=light)
         self.last_scored = list(dec.candidates)  # the expert's own (narrow) set
         run = dec.run
         ph = dec.phase

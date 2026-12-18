@@ -110,7 +110,15 @@ class Expert:
         self._oe_memo: dict = {}
 
     # ------------------------------------------------------------------
-    def decide(self, gs: dict) -> Decision:
+    # phases a light decision skips the valuations of (decide(light=True))
+    LIGHT_PHASES = ("SHOP", "SMODS_BOOSTER_OPENED", "SELECTING_HAND")
+
+    def decide(self, gs: dict, light: bool = False) -> Decision:
+        """light: the caller will show every candidate unscored (heuristic
+        dropout, feature v3), so in LIGHT_PHASES skip the candidate valuations
+        and the planner's search and return no candidates; still compute what
+        the features read regardless (info base / main in the shop; the
+        planner's exact root scores in the hand, for legal.WideGenerator)."""
         run = parse(gs)
         ph = run.state
         info: dict = {}
@@ -124,6 +132,14 @@ class Expert:
             or ph == "SMODS_BOOSTER_OPENED"
         ):
             self.full_deck = deck_of(run)
+        if light and ph in self.LIGHT_PHASES:
+            if ph == "SHOP":
+                V = self.valuer(run)
+                info["base"] = round(V.base, 4)
+                info["main"] = V.main_type()
+            elif ph == "SELECTING_HAND":
+                self.planner.root(run)
+            return Decision(ph, run, [], summarize(run), info)
         if ph == "BLIND_SELECT":
             cands = self.blind(run)
         elif ph == "SELECTING_HAND":

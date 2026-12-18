@@ -54,6 +54,7 @@ class NetPolicy:
         # heuristic dropout (feature v3, ADR 0003): per decision, with this
         # probability every candidate is shown as unscored. Training games only.
         self.drop_p = drop_p if self.feat_version >= 3 else 0.0
+        self._pre_drop: bool | None = None  # drawn by predraw_drop for the next choose
 
     @staticmethod
     def from_file(path: str | Path, greedy: bool = True, **kw) -> NetPolicy:
@@ -64,13 +65,27 @@ class NetPolicy:
     def reset(self) -> None:
         self.steps = []
 
+    def predraw_drop(self, phase: str) -> bool:
+        """Draw this decision's heuristic dropout before its candidates are
+        generated, so a dropped decision can skip the expert's valuations
+        (GameRunner, Expert.decide(light=True)). choose uses the draw."""
+        if self.drop_p <= 0 or phase not in self.phases:
+            self._pre_drop = None
+            return False
+        self._pre_drop = self.rng.random() < self.drop_p
+        return self._pre_drop
+
     def choose(self, decision: Decision) -> int:
         cands = decision.candidates
         self.last_p = None
+        pre, self._pre_drop = self._pre_drop, None
         if decision.phase not in self.phases or len(cands) <= 1:
             return self.expert.choose(decision)
         cj = [a.to_json() for a in cands]
-        drop = self.drop_p > 0 and self.rng.random() < self.drop_p
+        if pre is not None:
+            drop = pre
+        else:
+            drop = self.drop_p > 0 and self.rng.random() < self.drop_p
         f = featurize(
             decision.phase,
             decision.summary,
@@ -99,7 +114,8 @@ class NetPolicy:
                     "v": v,
                     "prog": progress(decision.summary),
                     "phase": decision.phase,
-                    "expert": int(self.expert.choose(decision)),
+                    # -1: a light (dropped) decision has no expert values to choose by
+                    "expert": -1 if pre else int(self.expert.choose(decision)),
                 }
             )
         self.last_p = float(p[idx])

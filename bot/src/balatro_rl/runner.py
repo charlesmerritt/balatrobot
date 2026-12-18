@@ -283,7 +283,14 @@ class GameRunner:
             if st not in DECISION_PHASES:
                 continue
             td = time.perf_counter()
-            dec: Decision = self.gen.decide(gs)
+            # heuristic dropout drawn before generating: a decision whose
+            # candidates will all be shown unscored skips the expert's valuations
+            light = (
+                getattr(self.gen, "supports_light", False)
+                and hasattr(self.policy, "predraw_drop")
+                and self.policy.predraw_drop(st)
+            )
+            dec: Decision = self.gen.decide(gs, light=True) if light else self.gen.decide(gs)
             dec_s = time.perf_counter() - td
             res.decide_seconds += dec_s
             order = tuple(j.id for j in dec.run.jokers)

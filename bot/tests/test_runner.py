@@ -180,3 +180,48 @@ def test_step_limit_is_a_loss_not_infra():
     runner.step_limit = 3
     r = runner.play("RED", "WHITE", "t8")
     assert not r.won and r.reason == "step limit" and r.steps == 4
+
+
+class LightAware(OneShot):
+    """OneShot that records whether each decide was light."""
+
+    supports_light = True
+
+    def __init__(self):
+        self.lights = []
+
+    def decide(self, g, light=False):
+        self.lights.append(light)
+        return super().decide(g)
+
+
+class DropPolicy:
+    """Policy that drops every decision in BLIND_SELECT and records the draws
+    it was given."""
+
+    name = "drop"
+
+    def __init__(self):
+        self.pre = None
+        self.seen = []
+
+    def predraw_drop(self, phase):
+        self.pre = phase == "BLIND_SELECT"
+        return self.pre
+
+    def choose(self, dec):
+        self.seen.append(self.pre)
+        return 0
+
+
+def test_dropped_decision_is_generated_light():
+    # a decision the policy will show unscored skips the expert's valuations
+    fc = FakeClient([("select", gs("GAME_OVER"))])
+    gen, pol = LightAware(), DropPolicy()
+    GameRunner(fc, gen, pol).play("RED", "WHITE", "t9")
+    assert gen.lights == [True] and pol.seen == [True]
+
+
+def test_generator_without_light_support_is_called_plainly():
+    fc = FakeClient([("select", gs("GAME_OVER"))])
+    GameRunner(fc, OneShot(), DropPolicy()).play("RED", "WHITE", "t10")  # OneShot.decide(g) only

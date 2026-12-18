@@ -248,3 +248,27 @@ def test_feature_v2_widening_keeps_the_policy():
         l1, v1 = old(to_torch_batch(collate([f1]), "cpu"))
         l2, v2 = new(to_torch_batch(collate([f2]), "cpu"))
     assert torch.allclose(l1, l2, atol=1e-5) and torch.allclose(v1, v2, atol=1e-5)
+
+
+def test_predrawn_drop_is_used_once_and_marks_expert_unknown():
+    import numpy as np
+    from balatro_rl.actions import Action, Decision
+    from balatro_rl.rl_policy import NetPolicy
+    from balatro_rl.state import parse
+
+    class Net:
+        meta = {"cfg": {"feat_version": 3}}
+
+        def forward(self, f):
+            return np.zeros(len(f["cid"])), 0.0
+
+    p = NetPolicy(Net(), phases=("SHOP",), greedy=False, record=True, seed=0, drop_p=1.0)
+    assert p.predraw_drop("SHOP") is True
+    assert p.predraw_drop("BLIND_SELECT") is False and p._pre_drop is None
+    g = {"state": "SHOP", "money": 4, "ante_num": 1, "round_num": 1, "hand": {"cards": []}}
+    c = [Action("leave", [("next_round", {})], "leave"), Action("reroll", [("reroll", {})], "reroll")]
+    dec = Decision("SHOP", parse(g), c, {}, {})
+    p.predraw_drop("SHOP")
+    p.choose(dec)
+    assert p.steps[-1]["drop"] is True and p.steps[-1]["expert"] == -1
+    assert p._pre_drop is None  # consumed
