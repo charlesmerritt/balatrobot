@@ -30,12 +30,10 @@ decides again.
 from __future__ import annotations
 
 import itertools
-import math
 from itertools import combinations
 
 from balatro_rl.actions import Action, Decision
 from balatro_rl.consumables import TARGETED
-from balatro_rl.sim import Ctx
 
 K_CAP = 1024
 
@@ -350,31 +348,8 @@ class WideGenerator:
 
     def _distinct_orders(self, run) -> list[tuple[tuple[int, ...], float]]:
         V = self.expert.valuer(run)
-        jokers = run.jokers
-        n = len(jokers)
-        hs = max(1, V.base_hs)
-
-        def ctx_of(perm) -> Ctx:
-            return Ctx(
-                jokers=[jokers[i] for i in perm],
-                hands=run.hands,
-                joker_limit=run.joker_limit,
-                used_vouchers=run.used_vouchers,
-                money=run.money,
-                deck_name=run.deck_name,
-            )
-
-        ctx0 = ctx_of(range(n))
-        plays = []
-        for pile in V.ev.piles[:10]:
-            cards = list(pile[:hs])
-            b = ctx0.best_fast(cards, 2, 1, 40)
-            sel = set(b.idx)
-            plays.append(([cards[i] for i in b.idx], [c for i, c in enumerate(cards) if i not in sel]))
-
-        def total(perm) -> float:
-            ctx = ctx_of(perm)
-            return sum(math.log1p(ctx.score(p, h, 2, 1, 40)[0]) for p, h in plays) / max(1, len(plays))
+        n = len(run.jokers)
+        total = self.expert.order_total(run, V)  # shared with the expert's order_gain
 
         cur = tuple(range(n))
         if n <= 5:

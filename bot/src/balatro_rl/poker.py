@@ -206,8 +206,25 @@ class HandEval:
         return self.contains.get(hand_name, False)
 
 
+_EVAL_MEMO: dict[tuple, HandEval] = {}
+
+
 def evaluate(cards: list[PlayingCard], rules: HandRules = HandRules()) -> HandEval:
-    """G.FUNCS.get_poker_hand_info + the final_scoring_hand step of evaluate_play."""
+    """G.FUNCS.get_poker_hand_info + the final_scoring_hand step of evaluate_play.
+
+    Memoised: cards and rules are frozen dataclasses, so the key holds every
+    input. The shop's build rollouts evaluate the same hands many times over.
+    Callers must not mutate the returned HandEval (none do)."""
+    key = (tuple(cards), rules)
+    ev = _EVAL_MEMO.get(key)
+    if ev is None:
+        if len(_EVAL_MEMO) >= 50_000:
+            _EVAL_MEMO.clear()
+        ev = _EVAL_MEMO[key] = _evaluate(cards, rules)
+    return ev
+
+
+def _evaluate(cards: list[PlayingCard], rules: HandRules) -> HandEval:
     p2 = get_x_same(2, cards)
     p3 = get_x_same(3, cards)
     p4 = get_x_same(4, cards)

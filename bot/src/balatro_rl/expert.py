@@ -105,6 +105,9 @@ class Expert:
         self.full_deck = None
         self._order_cache: dict = {}
         self._contrib_cache: dict = {}
+        self._oe_ev = None  # order_total's evaluator, key and memo (see there)
+        self._oe_key: tuple = ()
+        self._oe_memo: dict = {}
 
     # ------------------------------------------------------------------
     def decide(self, gs: dict) -> Decision:
@@ -780,6 +783,67 @@ class Expert:
             self._contrib_cache = {key: c}
         return c
 
+    def order_total(self, run, V: Valuer):
+        """perm -> mean log1p score of the current jokers in that order, over the
+        best plays of 10 sampled hands. Memoised per evaluator and run context, so
+        order_gain and the wide generator's rearranges (legal.py) score each order
+        once per decision instead of once each."""
+        jokers = run.jokers
+        hs = max(1, V.base_hs)
+        key = (
+            hs,
+            repr(list(jokers)),
+            repr(sorted(run.hands.items())),
+            run.joker_limit,
+            tuple(sorted(run.used_vouchers)),
+            run.money,
+            run.deck_name,
+        )
+        if self._oe_ev is not V.ev or self._oe_key != key:
+            ctx0 = Ctx(
+                jokers=list(jokers),
+                hands=run.hands,
+                joker_limit=run.joker_limit,
+                used_vouchers=run.used_vouchers,
+                money=run.money,
+                deck_name=run.deck_name,
+            )
+            plays = []
+            for pile in V.ev.piles[:10]:
+                cards = list(pile[:hs])
+                b = ctx0.best_fast(cards, 2, 1, 40)
+                sel = set(b.idx)
+                plays.append(
+                    (
+                        [cards[i] for i in b.idx],
+                        [c for i, c in enumerate(cards) if i not in sel],
+                    )
+                )
+            self._oe_ev, self._oe_key = V.ev, key
+            self._oe_memo = {"plays": plays}
+        memo = self._oe_memo
+        plays = memo["plays"]
+
+        def total(perm) -> float:
+            perm = tuple(perm)
+            v = memo.get(perm)
+            if v is None:
+                ctx = Ctx(
+                    jokers=[jokers[i] for i in perm],
+                    hands=run.hands,
+                    joker_limit=run.joker_limit,
+                    used_vouchers=run.used_vouchers,
+                    money=run.money,
+                    deck_name=run.deck_name,
+                )
+                v = sum(
+                    math.log1p(ctx.score(p, h, 2, 1, 40)[0]) for p, h in plays
+                ) / max(1, len(plays))
+                memo[perm] = v
+            return v
+
+        return total
+
     def order_gain(self, run, V: Valuer) -> tuple[tuple[int, ...], float] | None:
         jokers = run.jokers
         n = len(jokers)
@@ -794,40 +858,7 @@ class Expert:
         if sig in self._order_cache:
             res = self._order_cache[sig]
             return res
-        ev = V.ev
-        hs = max(1, V.base_hs)
-        ctx0 = Ctx(
-            jokers=list(jokers),
-            hands=run.hands,
-            joker_limit=run.joker_limit,
-            used_vouchers=run.used_vouchers,
-            money=run.money,
-            deck_name=run.deck_name,
-        )
-        plays = []
-        for pile in ev.piles[:10]:
-            cards = list(pile[:hs])
-            b = ctx0.best_fast(cards, 2, 1, 40)
-            sel = set(b.idx)
-            plays.append(
-                (
-                    [cards[i] for i in b.idx],
-                    [c for i, c in enumerate(cards) if i not in sel],
-                )
-            )
-
-        def total(perm) -> float:
-            ctx = Ctx(
-                jokers=[jokers[i] for i in perm],
-                hands=run.hands,
-                joker_limit=run.joker_limit,
-                used_vouchers=run.used_vouchers,
-                money=run.money,
-                deck_name=run.deck_name,
-            )
-            return sum(
-                math.log1p(ctx.score(p, h, 2, 1, 40)[0]) for p, h in plays
-            ) / max(1, len(plays))
+        total = self.order_total(run, V)
 
         cur = tuple(range(n))
         base = total(cur)
