@@ -140,10 +140,24 @@ Train with many headless instances in parallel. **Don't cheat.**
   ppo3 took ~15 (Adam normalises steps, so weighting a small bucket's loss by
   its rows barely shrinks it). `--accum-rows 1024` sums bucket gradients
   into ppo3-sized steps (on the branch, not yet run).
-- **Confirmation (pre-registered on #14)**: B v20 vs ppo3 v43 on 500 fresh
-  seeds in `seedsets/confirm1.txt` (committed before either run; `evaluate.py
-  --seeds file:<path>`, `python -m balatro_rl.seeds --new <path> [n]`), exact
-  two-sided McNemar, p < 0.05. Runs `runs/eval/confirm1_*`.
+- **Confirmation (pre-registered on #14), 500 fresh seeds** in
+  `seedsets/confirm1.txt` (`evaluate.py --seeds file:<path>`, `python -m
+  balatro_rl.seeds --new <path> [n]`): **ppo3 v43 307/500 = 61.4%
+  [57.1, 65.6]; pilot B v20 310/500 = 62.0%** with its step-limit seeds as
+  losses (314 as logged). Paired +0.6, p = 0.87: **parity, no
+  improvement.** These are the first valid headline numbers for both.
+- **Fixed after it** (branch, 883ce13): (1) B looped swapping two jokers
+  until the step limit (a rearrange's permutation is relative, so its undo
+  is offered again); the runner no longer offers a rearrange back to a
+  joker order visited since the last other action. (2) Step-limit games are
+  losses (reason `step limit`), not infra: evaluations had replayed them
+  until a run finished, and training dropped them. (3) `pool.inst_name`:
+  instance dirs carry a hash of the run name; both confirmation arms had
+  shared `inst/confirm1_ppo{0-5}`.
+- **Pilot C** `runs/rl/ppo4pilotC` (started 2026-12-18 ~02:00): B +
+  `--accum-rows 1024`, fixed runner. Improvement claimed only if it beats
+  ppo3 v43 and B v20 on dev (both re-run under the fixed runner) and then a
+  new fresh set (`confirm2`) at p < 0.05.
 - **Leads for after #14**: the normalised entropy bonus H/log K weighs a
   two-way blind choice ~9x a ~441-way play; in A, blind-select deviation
   from the expert rose 0.046 -> 0.15. Deaths are near misses (final hand ~72% of the
