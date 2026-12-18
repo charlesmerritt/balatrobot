@@ -56,6 +56,7 @@ class TestSkipEndpoint:
         assert len(gamestate["hand"]["cards"]) == 8
         gamestate = assert_gamestate_response(api(client, "pack", {"skip": True}), state="BLIND_SELECT")
         assert gamestate["blinds"]["big"]["status"] == "SELECT"
+        assert len(gamestate["hand"]["cards"]) == 0  # the pack's hand is back in the deck
         assert_gamestate_response(api(client, "select", {}), state="SELECTING_HAND")
 
     def test_skip_into_pack_tag_then_pick(self, client: httpx.Client) -> None:
@@ -76,6 +77,10 @@ class TestSkipEndpoint:
             if gamestate["state"] != "SMODS_BOOSTER_OPENED":
                 break
         assert gamestate["state"] == "BLIND_SELECT"
+        # the pack's hand is back in the deck: a select sent while it was still
+        # in the hand drew onto a full hand and crashed the game (game.lua:3418)
+        assert len(gamestate["hand"]["cards"]) == 0
+        assert_gamestate_response(api(client, "select", {}), state="SELECTING_HAND")
 
     def test_skip_big_boss(self, client: httpx.Client) -> None:
         """Test skipping Boss in BLIND_SELECT state."""
