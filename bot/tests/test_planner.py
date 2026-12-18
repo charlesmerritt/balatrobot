@@ -152,3 +152,11 @@ def test_blind_plays_under_the_mark_use_face_cards():
     assert blind
     # sampled scores come from face cards, so a blind pair/high is > junk
     assert max(p.score for p in blind) > 0
+
+
+def test_p_at_least_more_good_cards_than_unseen():
+    # the expert's keep_options summed two ranks' unseen counts past the unseen
+    # total (pilot C actor crash: math.comb(total - good, ...) with n < 0)
+    assert p_at_least(3, 5, 2, 1) == 1.0
+    assert p_at_least(3, 5, 2, 3) == 0.0  # cannot draw 3 from 2 draws
+    assert p_at_least(10, 4, 3, 1) == 1 - (6 * 5 * 4) / (10 * 9 * 8)

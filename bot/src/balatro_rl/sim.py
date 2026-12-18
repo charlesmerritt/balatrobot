@@ -491,6 +491,7 @@ def p_at_least(total: int, good: int, draws: int, need: int) -> float:
     if draws <= 0 or good <= 0 or total <= 0:
         return 0.0
     draws = min(draws, total)
+    good = min(good, total)  # callers may sum overlapping counts past the total
     if need > draws or need > good:
         return 0.0
     denom = math.comb(total, draws)
