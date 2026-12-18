@@ -154,10 +154,24 @@ Train with many headless instances in parallel. **Don't cheat.**
   until a run finished, and training dropped them. (3) `pool.inst_name`:
   instance dirs carry a hash of the run name; both confirmation arms had
   shared `inst/confirm1_ppo{0-5}`.
-- **Pilot C** `runs/rl/ppo4pilotC` (started 2026-12-18 ~02:00): B +
-  `--accum-rows 1024`, fixed runner. Improvement claimed only if it beats
-  ppo3 v43 and B v20 on dev (both re-run under the fixed runner) and then a
-  new fresh set (`confirm2`) at p < 0.05.
+- **Pilot C** `runs/rl/ppo4pilotC` (2026-12-18 02:20-11:48): B +
+  `--accum-rows 1024`, fixed runner. **Stable every update** (approx_kl
+  0.013-0.018, clipfrac 0.12-0.16, 192-218 games/h; entropy 1.33 -> 1.71).
+  Dev, 200 seeds, all re-run under the fixed runner: ppo3 v43 118 (59.0%),
+  B v20 125 (62.5%), **C v20 124 (62.0%)**; C vs ppo3 p = 0.55, C vs B
+  p = 1.0. No confirmation (pre-registered: C had to beat both). 0 infra in
+  those 600 games. Resumed at v20 to v80 with the speedups below; evaluate
+  v40 / v60 / v80 the same way (`runs/eval/dev2_*` are the baselines).
+- **Actor speed**: CPU-bound, 12 actors + 12 games on 12 cores, ~200
+  games/h; SHOP decisions are 82% of decision time. 8f5dae8 (memoised
+  `poker.evaluate`, shared joker-order totals) makes them ~35% faster with
+  byte-identical candidates (checked by replaying a recorded game's states).
+  Skipping the shop valuation on dropped decisions would save more as
+  dropout rises, but changes a few candidate sets and the expert info the
+  state features read, so it needs its own pilot.
+- **Fixed**: `sim.p_at_least` crashed when keep_options passed more good cards
+  than the unseen total (b1f648f; the recurring `expert.py:361` infra).
+  `crash.log` in each run dir now keeps full actor tracebacks.
 - **Leads for after #14**: the normalised entropy bonus H/log K weighs a
   two-way blind choice ~9x a ~441-way play; in A, blind-select deviation
   from the expert rose 0.046 -> 0.15. Deaths are near misses (final hand ~72% of the
