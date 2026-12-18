@@ -65,6 +65,15 @@ def allocate_port() -> int:
     raise RuntimeError("no free port in range")
 
 
+def inst_name(prefix: str, run: str, k: int, width: int = 8) -> str:
+    """Instance directory name for worker k of a run: a readable prefix of the
+    run name plus a hash of all of it, so two runs whose names share a
+    prefix never share a profile directory or a game log."""
+    import hashlib
+
+    return f"{prefix}{run[:width]}{hashlib.sha1(run.encode()).hexdigest()[:4]}{k}"
+
+
 @dataclass
 class NativeInstance:
     name: str

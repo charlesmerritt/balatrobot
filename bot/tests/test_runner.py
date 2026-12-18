@@ -101,3 +101,82 @@ def test_seed_is_passed_but_hidden_from_generator():
     )
     assert fc.seed == "ABCD1234" and r.seed == "ABCD1234"
     assert seen and not any(seen)
+
+
+def shop(order):
+    g = gs("SHOP")
+    g["jokers"] = {"cards": [{"id": i, "key": f"j_{i}", "label": str(i)} for i in order]}
+    return g
+
+
+class SwapShop:
+    """Shop generator offering 'swap the first two jokers' (relative to the
+    current order, so it is its own inverse) and 'leave'."""
+
+    def decide(self, g):
+        run = parse(g)
+        if g["state"] != "SHOP":
+            return Decision(g["state"], run, [Action("select", [("select", {})], "select")])
+        c = [
+            Action("rearrange", [("rearrange", {"jokers": [1, 0, 2]})], "rearrange jokers (1, 0, 2)"),
+            Action("leave", [("next_round", {})], "leave shop"),
+        ]
+        return Decision("SHOP", run, c)
+
+
+class FirstChoice:
+    name = "first"
+
+    def choose(self, dec):
+        return 0
+
+
+def test_rearrange_never_returns_to_an_order_already_visited():
+    # a greedy policy that always rearranges used to swap two jokers back and
+    # forth until the step limit; a rearrange back to a visited order is not offered
+    fc = FakeClient(
+        [
+            ("rearrange", shop([2, 1, 3])),
+            ("next_round", gs("GAME_OVER")),
+        ]
+    )
+    fc.state = shop([1, 2, 3])
+    r = GameRunner(fc, SwapShop(), FirstChoice()).play("RED", "WHITE", "t6")
+    assert [m for m, _ in fc.calls if m != "gamestate"] == ["rearrange", "next_round"]
+    assert not r.won
+
+
+def test_visited_orders_reset_after_another_action():
+    # leaving the shop and coming back starts a fresh set of visited orders
+    fc = FakeClient(
+        [
+            ("rearrange", shop([2, 1, 3])),
+            ("next_round", gs("BLIND_SELECT")),
+            ("select", shop([2, 1, 3])),
+            ("rearrange", shop([1, 2, 3])),
+            ("next_round", gs("GAME_OVER")),
+        ]
+    )
+    fc.state = shop([1, 2, 3])
+    GameRunner(fc, SwapShop(), FirstChoice()).play("RED", "WHITE", "t7")
+    assert [m for m, _ in fc.calls if m != "gamestate"] == [
+        "rearrange", "next_round", "select", "rearrange", "next_round",
+    ]
+
+
+class EndlessShop:
+    """Shop generator whose only move keeps the game in the shop."""
+
+    def decide(self, g):
+        return Decision("SHOP", parse(g), [Action("reroll", [("reroll", {})], "reroll")])
+
+
+def test_step_limit_is_a_loss_not_infra():
+    # a policy that never finishes the run has lost it: evaluations must not
+    # replay the seed until a run happens to finish
+    fc = FakeClient([("reroll", shop([1]))] * 5)
+    fc.state = shop([1])
+    runner = GameRunner(fc, EndlessShop(), FirstChoice())
+    runner.step_limit = 3
+    r = runner.play("RED", "WHITE", "t8")
+    assert not r.won and r.reason == "step limit" and r.steps == 4

@@ -112,7 +112,7 @@ def actor(k: int, cfg: dict, out_q, stop_ev, retire=None, seed_q=None) -> None:
     from balatro_rl.client import Client
     from balatro_rl.expert import Expert
     from balatro_rl.policy_net import NumpyPolicy
-    from balatro_rl.pool import NativeInstance, set_port_range
+    from balatro_rl.pool import NativeInstance, inst_name, set_port_range
     from balatro_rl.rl_policy import NetPolicy
     from balatro_rl.runner import Aborted, GameRunner, InfraError
     from balatro_rl.seeds import random_seed
@@ -126,7 +126,7 @@ def actor(k: int, cfg: dict, out_q, stop_ev, retire=None, seed_q=None) -> None:
         os.environ["BALATROBOT_GAMESPEED"] = str(cfg["watch_speed"])
         os.environ["BALATROBOT_RENDER_ON_API"] = "0"
     inst = NativeInstance(
-        name=f"rl{cfg['name'][:8]}{k}",
+        name=inst_name("rl", cfg["name"], k),
         headless=not watch,
         fast=not watch,
         quiet_dt=True,

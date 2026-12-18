@@ -84,7 +84,7 @@ def worker(
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     from balatro_rl.client import Client
     from balatro_rl.expert import Expert
-    from balatro_rl.pool import NativeInstance, set_port_range
+    from balatro_rl.pool import NativeInstance, inst_name, set_port_range
     from balatro_rl.runner import Aborted, GameRunner, InfraError
     from balatro_rl.seeds import random_seed
 
@@ -92,7 +92,7 @@ def worker(
     set_port_range(pb + 250 * k, pb + 250 * (k + 1))
 
     inst = NativeInstance(
-        name=f"{args.name[:12]}{k}",
+        name=inst_name("", args.name, k),
         quiet_dt=args.speed,
         idle_sleep=0.03 if args.speed else 0.0,
     )

@@ -180,6 +180,16 @@ class GameRunner:
         return gs if gs is not None else self.call("gamestate")
 
     @staticmethod
+    def revisits(act: Action, order: tuple[int, ...], seen: set[tuple[int, ...]]) -> bool:
+        """Whether a rearrange would put the jokers back in an order already visited."""
+        if act.kind != "rearrange":
+            return False
+        perm = act.calls[0][1].get("jokers") or []
+        if sorted(perm) != list(range(len(order))):
+            return False  # malformed: let the game refuse it
+        return tuple(order[i] for i in perm) in seen
+
+    @staticmethod
     def fallback(phase: str, gs: dict) -> Action:
         if phase == "SHOP":
             return Action("leave", [("next_round", {})], "fallback leave", {"value": 0})
@@ -229,6 +239,11 @@ class GameRunner:
         except RuntimeError as e:
             raise InfraError(str(e)) from e
         banned: set[str] = set()
+        # joker orders visited since the last action that was not a rearrange: a
+        # rearrange back to one of them is not offered, so a policy cannot swap
+        # two jokers back and forth until the step limit (pilot B, #14)
+        orders_seen: set[tuple[int, ...]] = set()
+        step_limited = False
         consecutive_err = 0
         waits = 0
         last_hand_state: dict | None = None
@@ -236,7 +251,11 @@ class GameRunner:
             if self.stop():
                 raise Aborted()
             if res.steps > self.step_limit:
-                raise InfraError("step limit")
+                # the policy's own failure (it never finished the run), not the
+                # game's: a loss, so evaluations do not replay it and training
+                # learns from it
+                step_limited = True
+                break
             if time.monotonic() - t0 > self.time_limit:
                 raise InfraError("time limit")
             st = gs.get("state")
@@ -267,7 +286,13 @@ class GameRunner:
             dec: Decision = self.gen.decide(gs)
             dec_s = time.perf_counter() - td
             res.decide_seconds += dec_s
-            cands = [a for a in dec.candidates if a.label not in banned]
+            order = tuple(j.id for j in dec.run.jokers)
+            orders_seen.add(order)
+            cands = [
+                a
+                for a in dec.candidates
+                if a.label not in banned and not self.revisits(a, order, orders_seen)
+            ]
             if not cands or consecutive_err >= 6:
                 cands = [self.fallback(st, gs)]
                 dec.candidates = cands
@@ -308,6 +333,8 @@ class GameRunner:
                 gs = self.execute(act)
                 consecutive_err = 0
                 banned.clear()
+                if act.kind != "rearrange":
+                    orders_seen.clear()
             except BalatroError as e:
                 res.errors += 1
                 consecutive_err += 1
@@ -316,7 +343,7 @@ class GameRunner:
                     res.error_log.append(f"{st}:{act.label}:{e.name}:{e.message[:80]}")
                 gs = self.call("gamestate")
         res.seconds = time.monotonic() - t0
-        res.won = bool(gs.get("won")) and gs.get("state") != "GAME_OVER"
+        res.won = bool(gs.get("won")) and gs.get("state") != "GAME_OVER" and not step_limited
         res.ante = int(gs.get("ante_num", 0) or 0)
         res.round = int(gs.get("round_num", 0) or 0)
         res.money = int(gs.get("money", 0) or 0)
@@ -335,5 +362,5 @@ class GameRunner:
         rnd = gs.get("round") if isinstance(gs.get("round"), dict) else {}
         res.death = dict(last_hand_state or {})
         res.death["final_chips"] = rnd.get("chips")
-        res.reason = "won" if res.won else "lost"
+        res.reason = "won" if res.won else "step limit" if step_limited else "lost"
         return res
