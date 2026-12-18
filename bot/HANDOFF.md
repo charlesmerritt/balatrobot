@@ -128,11 +128,25 @@ Train with many headless instances in parallel. **Don't cheat.**
   greedy/sampled gap is ~45 points. Critic EV 0.13-0.20, and its start
   (ppo3's critic) overestimates. A first launch on mixed Lua versions is in
   `runs/rl/_aborted/ppo4pilot_mixedlua`.
-- **Pilot B** `runs/rl/ppo4pilotB` (started ~10:20): A + `--target-kl 0.015`
-  (new in train.py: an update's epochs stop once one epoch's mean approx_kl
-  exceeds 1.5x the target; metrics log `epochs_run`). Same bar, pre-registered
-  on #14. Logged approx_kl averages all epochs of an update.
-- **Leads for after #14**: deaths are near misses (final hand ~72% of the
+- **Pilot B** `runs/rl/ppo4pilotB` (10:12-19:07): A + `--target-kl 0.015`
+  (train.py: an update's epochs stop once one epoch's mean approx_kl exceeds
+  1.5x the target; metrics log `epochs_run`). **Passes the bar** with two KL
+  breaches: approx_kl 0.019-0.027 in 16 of 18 policy updates, 0.047 at v3 and
+  0.038 at v6. Entropy rose 1.29 -> 1.55 (no collapse) as dropout rose 0.20
+  -> 0.285. Paired greedy, 200 dev seeds: **v20 131/200 = 65.5%**; vs ppo3
+  v43 +5.6 (p = 0.22), vs wide1 +1.5 (p = 0.80), vs A v6 +8.0 (p = 0.068).
+  Sampled training games stayed at 15-24%. 9 infra in ~2,550 games.
+- **Why A was unstable**: v3 K-buckets give ~51 Adam steps per epoch where
+  ppo3 took ~15 (Adam normalises steps, so weighting a small bucket's loss by
+  its rows barely shrinks it). `--accum-rows 1024` sums bucket gradients
+  into ppo3-sized steps (on the branch, not yet run).
+- **Confirmation (pre-registered on #14)**: B v20 vs ppo3 v43 on 500 fresh
+  seeds in `seedsets/confirm1.txt` (committed before either run; `evaluate.py
+  --seeds file:<path>`, `python -m balatro_rl.seeds --new <path> [n]`), exact
+  two-sided McNemar, p < 0.05. Runs `runs/eval/confirm1_*`.
+- **Leads for after #14**: the normalised entropy bonus H/log K weighs a
+  two-way blind choice ~9x a ~441-way play; in A, blind-select deviation
+  from the expert rose 0.046 -> 0.15. Deaths are near misses (final hand ~72% of the
   requirement) with ~$30 unspent and full joker slots (ppo3 evals: 429/471
   losses at 5 jokers): under-used rerolls / joker replacement.
 - **Infra bugs fixed in the Lua API (commits on `dev`, copied into the
