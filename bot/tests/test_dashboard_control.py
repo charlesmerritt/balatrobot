@@ -1,5 +1,6 @@
 """Dashboard learning curve, failure analysis, control panel and reasoning rounds."""
 
+import email.message
 import json
 import os
 import random
@@ -37,9 +38,9 @@ def synthetic(p_of_x, n: int, seed: int) -> list[dict]:
 def test_trend_separates_learning_from_seed_noise():
     up = synthetic(lambda x: 0.3 + 0.4 * x / 6000, 1200, 1)
     tr = stats.trend(up)
-    assert tr["lo"] > 0 and stats.verdict(tr, len(up))["key"] == "up"
+    assert tr is not None and tr["lo"] > 0 and stats.verdict(tr, len(up))["key"] == "up"
     cmp_ = stats.compare(up, 300)
-    assert cmp_["k"] == 300 and cmp_["lo"] > 0
+    assert cmp_ is not None and cmp_["k"] == 300 and cmp_["lo"] > 0
     flat = synthetic(lambda x: 0.45, 1200, 2)
     assert stats.verdict(stats.trend(flat), len(flat))["key"] == "flat"
     assert stats.verdict(stats.trend(flat[:20]), 20)["key"] == "early"
@@ -273,7 +274,7 @@ def test_reasoning_rounds(runs, monkeypatch):  # noqa: F811
     assert "buy more mult" in calls[1][2]["messages"][1]["content"]
 
     def failing(url, headers, body, timeout):
-        raise urllib.error.HTTPError(url, 500, "boom", {}, None)
+        raise urllib.error.HTTPError(url, 500, "boom", email.message.Message(), None)
 
     bad = Advisor(RunStore(runs), post=failing, autostart=False).run_round("child")
     assert (

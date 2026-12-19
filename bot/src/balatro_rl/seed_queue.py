@@ -86,7 +86,9 @@ class SeedQueue:
             "ts": round(time.time(), 1),
             "mode": mode,
             "kind": kind,
-            "seeds": [{"seed": s, "n": max(1, min(MAX_N, int(counts[s])))} for s in seeds],
+            "seeds": [
+                {"seed": s, "n": max(1, min(MAX_N, int(counts[s])))} for s in seeds
+            ],
         }
         self._append(req)
         return req

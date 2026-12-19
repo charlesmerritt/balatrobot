@@ -500,7 +500,7 @@ class TestHTTPServerConcurrency:
     """Tests for concurrent request handling."""
 
     def test_concurrent_requests_do_not_crash(
-        self, instance, balatro_server, client: httpx.Client
+        self, host: str, port: int, balatro_server, client: httpx.Client
     ) -> None:
         """Two concurrent requests must not crash the server (#193)."""
         barrier = threading.Barrier(2)
@@ -511,13 +511,13 @@ class TestHTTPServerConcurrency:
                 {"jsonrpc": "2.0", "method": method, "params": {}, "id": rid}
             )
             req = (
-                f"POST / HTTP/1.1\r\nHost: {instance.host}:{instance.port}\r\n"
+                f"POST / HTTP/1.1\r\nHost: {host}:{port}\r\n"
                 f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n{body}"
             )
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
                 s.settimeout(10)
                 try:
-                    s.connect((instance.host, instance.port))
+                    s.connect((host, port))
                     barrier.wait(timeout=5)
                     s.sendall(req.encode())
                     chunks = b""

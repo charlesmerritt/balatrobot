@@ -45,7 +45,9 @@ def main() -> None:
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--batch", type=int, default=512)
     ap.add_argument("--lr", type=float, default=1e-3)
-    ap.add_argument("--keep", type=float, default=1.0, help="weight of the keep-the-teacher loss")
+    ap.add_argument(
+        "--keep", type=float, default=1.0, help="weight of the keep-the-teacher loss"
+    )
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
 
@@ -53,7 +55,11 @@ def main() -> None:
     from balatro_rl.policy_net import build_torch_net, load_state_into, to_torch_batch
 
     paths = [ROOT / p for p in args.data.split(",")]
-    data = Frozen.load(paths[0]) if len(paths) == 1 else concat([Frozen.load(p) for p in paths])
+    data = (
+        Frozen.load(paths[0])
+        if len(paths) == 1
+        else concat([Frozen.load(p) for p in paths])
+    )
     game, phase, y = data.col("game"), data.col("phase"), data.col("y")
     held = (game % 10) == 0
     tr_idx, te_idx = np.nonzero(~held)[0], np.nonzero(held)[0]
@@ -70,9 +76,13 @@ def main() -> None:
     load_state_into(net, src["net"])
     for p in net.value_parameters():
         p.requires_grad_(False)
-    opt = torch.optim.AdamW(list(net.policy_parameters()), lr=args.lr, weight_decay=1e-4)
+    opt = torch.optim.AdamW(
+        list(net.policy_parameters()), lr=args.lr, weight_decay=1e-4
+    )
     steps = max(1, len(tr_idx) // args.batch)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=args.epochs * steps)
+    sched = torch.optim.lr_scheduler.OneCycleLR(
+        opt, max_lr=args.lr, total_steps=args.epochs * steps
+    )
     rng = np.random.default_rng(args.seed)
 
     def losses(bi):
@@ -100,12 +110,19 @@ def main() -> None:
                 for k, i in enumerate(bi):
                     a = acc[PHASES[phase[i]]]
                     o = data.ok[i]
-                    a[0] += int(data.a["cx"][o + pred[k], GAP_COL] >= data.a["cx"][o + y[i], GAP_COL] - 1e-6)
+                    a[0] += int(
+                        data.a["cx"][o + pred[k], GAP_COL]
+                        >= data.a["cx"][o + y[i], GAP_COL] - 1e-6
+                    )
                     a[1] += int(pred[k] == tpred[k])
                     a[2] += 1
         net.train()
         return {
-            p: {"expert_tie": round(a[0] / a[2], 4), "teacher": round(a[1] / a[2], 4), "n": a[2]}
+            p: {
+                "expert_tie": round(a[0] / a[2], 4),
+                "teacher": round(a[1] / a[2], 4),
+                "n": a[2],
+            }
             for p, a in acc.items()
         }
 
@@ -118,16 +135,18 @@ def main() -> None:
             bi = perm[s * args.batch : (s + 1) * args.batch]
             _, _, play, ce, kl = losses(bi)
             pf = play.float()
-            loss = (ce * pf).sum() / pf.sum().clamp(min=1) + args.keep * (kl * (1 - pf)).sum() / (
-                1 - pf
-            ).sum().clamp(min=1)
+            loss = (ce * pf).sum() / pf.sum().clamp(min=1) + args.keep * (
+                kl * (1 - pf)
+            ).sum() / (1 - pf).sum().clamp(min=1)
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             opt.step()
             sched.step()
             tot_ce += float((ce.detach() * pf).sum() / pf.sum().clamp(min=1))
-            tot_kl += float((kl.detach() * (1 - pf)).sum() / (1 - pf).sum().clamp(min=1))
+            tot_kl += float(
+                (kl.detach() * (1 - pf)).sum() / (1 - pf).sum().clamp(min=1)
+            )
         print(
             f"epoch {ep + 1}/{args.epochs} play ce {tot_ce / steps:.4f} keep kl {tot_kl / steps:.4f} | "
             + json.dumps(evaluate())
@@ -137,8 +156,13 @@ def main() -> None:
     final = evaluate()
     out = ROOT / "runs/bc" / args.name
     out.mkdir(parents=True, exist_ok=True)
-    torch.save({"net": net.state_dict(), "ref": src["ref"], "cfg": net.cfg, "from": args.init}, out / "net.pt")
-    (out / "metrics.json").write_text(json.dumps({"init": args.init, "data": args.data, **final}, indent=1))
+    torch.save(
+        {"net": net.state_dict(), "ref": src["ref"], "cfg": net.cfg, "from": args.init},
+        out / "net.pt",
+    )
+    (out / "metrics.json").write_text(
+        json.dumps({"init": args.init, "data": args.data, **final}, indent=1)
+    )
     print("final", json.dumps(final), flush=True)
 
 

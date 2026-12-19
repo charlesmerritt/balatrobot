@@ -2,12 +2,16 @@
 
 import json
 
+import pytest
 from typer.testing import CliRunner
 
 from balatrobot.cli import app
 from balatrobot.cli.client import BalatroClient
+from balatrobot.config import Config
 
 runner = CliRunner()
+# the test instances are started from the environment's config (conftest.py)
+HEADLESS = Config.from_env().headless
 
 
 class TestApiCommand:
@@ -37,22 +41,57 @@ class TestApiCommand:
         result = runner.invoke(app, ["api", "start", params, "--port", str(cli_port)])
         assert result.exit_code == 0
 
-    def test_api_screenshots_before_and_after(self, cli_port: int, balatro_client: BalatroClient, tmp_path):
-        """--screenshots saves the game screen before and after the call."""
+    def test_api_screenshots_before_and_after(
+        self, cli_port: int, balatro_client: BalatroClient, tmp_path
+    ):
+        """--screenshots saves the game screen before and after the call.
+
+        A headless server draws nothing, so there it refuses at once instead.
+        """
         balatro_client.call("menu")
         params = json.dumps({"deck": "RED", "stake": "WHITE"})
         shots = tmp_path / "shots"
-        result = runner.invoke(app, ["api", "start", params, "--port", str(cli_port), "--screenshots", str(shots)])
+        result = runner.invoke(
+            app,
+            [
+                "api",
+                "start",
+                params,
+                "--port",
+                str(cli_port),
+                "--screenshots",
+                str(shots),
+            ],
+        )
+        if HEADLESS:
+            assert result.exit_code == 1
+            assert "NOT_ALLOWED" in result.output and "headless" in result.output
+            assert not list(shots.glob("*.png"))
+            return
         assert result.exit_code == 0
         for name in ("start-before.png", "start-after.png"):
             png = shots / name
             assert png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
             assert f"Screenshot: {png.resolve()}" in result.output
 
-    def test_api_screenshots_after_an_error(self, cli_port: int, balatro_client: BalatroClient, tmp_path):
+    @pytest.mark.skipif(HEADLESS, reason="a headless server takes no screenshots")
+    def test_api_screenshots_after_an_error(
+        self, cli_port: int, balatro_client: BalatroClient, tmp_path
+    ):
         """The after screenshot is saved when the call fails too."""
         balatro_client.call("menu")
-        result = runner.invoke(app, ["api", "buy", '{"card": 0}', "--port", str(cli_port), "--screenshots", str(tmp_path)])
+        result = runner.invoke(
+            app,
+            [
+                "api",
+                "buy",
+                '{"card": 0}',
+                "--port",
+                str(cli_port),
+                "--screenshots",
+                str(tmp_path),
+            ],
+        )
         assert result.exit_code == 1
         assert (tmp_path / "buy-before.png").exists()
         assert (tmp_path / "buy-after.png").exists()

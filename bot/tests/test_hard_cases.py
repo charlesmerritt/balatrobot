@@ -3,7 +3,13 @@ from balatro_rl.seed_queue import SeedQueue
 
 
 def game(seed, won, hands_left=3, **kw):
-    return {"seed": seed, "won": won, "ante": 8, "death": {"hands_left": hands_left, "blind": "The Wall"}, **kw}
+    return {
+        "seed": seed,
+        "won": won,
+        "ante": 8,
+        "death": {"hands_left": hands_left, "blind": "The Wall"},
+        **kw,
+    }
 
 
 def test_challenge():

@@ -74,10 +74,10 @@ uvx balatrobot api METHOD [PARAMS] [OPTIONS]
 
 ### Options
 
-| CLI Flag            | Default     | Description                                                                                  |
-| ------------------- | ----------- | -------------------------------------------------------------------------------------------- |
-| `--host HOST`       | `127.0.0.1` | Server hostname                                                                              |
-| `--port PORT`       | `12346`     | Server port                                                                                  |
+| CLI Flag            | Default     | Description                                                                                      |
+| ------------------- | ----------- | ------------------------------------------------------------------------------------------------ |
+| `--host HOST`       | `127.0.0.1` | Server hostname                                                                                  |
+| `--port PORT`       | `12346`     | Server port                                                                                      |
 | `--screenshots DIR` | -           | Save the game screen before and after the call as `DIR/METHOD-before.png` and `METHOD-after.png` |
 
 `--screenshots` shows what the game displays, to check against what the API reports. The after screenshot is taken even when the call fails. It needs a server that renders: `--headless` draws nothing, so use `--render-on-api` or a normal window.

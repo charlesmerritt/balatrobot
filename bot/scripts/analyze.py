@@ -12,6 +12,7 @@ import glob
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,7 +33,7 @@ def load_decisions(name: str) -> dict[str, list[dict]]:
 
 def round_table(decs: list[dict]) -> list[dict]:
     rounds = []
-    cur = None
+    cur: dict[str, Any] | None = None
     for r in decs:
         s = r["s"]
         if r["phase"] == "SELECTING_HAND":
@@ -71,7 +72,9 @@ def main() -> None:
     ap.add_argument("--deaths", type=int, default=6)
     ap.add_argument("--shops", action="store_true")
     args = ap.parse_args()
-    games = [json.loads(line) for line in open(ROOT / "runs/eval" / f"{args.name}.jsonl")]
+    games = [
+        json.loads(line) for line in open(ROOT / "runs/eval" / f"{args.name}.jsonl")
+    ]
     decs = load_decisions(args.name)
     print(f"{len(games)} games, {sum(g['won'] for g in games)} wins")
     print(

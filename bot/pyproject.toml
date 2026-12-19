@@ -20,3 +20,8 @@ packages = ["src/balatro_rl"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ty.environment]
+python = ".venv"
+# tests import the training scripts (e.g. `from train import ...`)
+extra-paths = ["scripts"]

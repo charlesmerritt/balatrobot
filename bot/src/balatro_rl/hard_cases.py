@@ -22,7 +22,9 @@ import json
 import time
 from pathlib import Path
 
-MAX_REPLAY_SHARE = 0.2  # hard cases: at most 20% of training games (HANDOFF.md, "Replay games")
+MAX_REPLAY_SHARE = (
+    0.2  # hard cases: at most 20% of training games (HANDOFF.md, "Replay games")
+)
 
 
 def challenge(rec: dict) -> str | None:
@@ -85,7 +87,12 @@ class HardCases:
             if not isinstance(s, str):
                 continue
             if e.get("kind") == "add" and s not in out:
-                out[s] = {"reason": e.get("reason"), "added": e.get("ts") or 0, "replays": 0, "wins": 0}
+                out[s] = {
+                    "reason": e.get("reason"),
+                    "added": e.get("ts") or 0,
+                    "replays": 0,
+                    "wins": 0,
+                }
             elif e.get("kind") == "replay" and s in out:
                 out[s]["replays"] += 1
                 out[s]["wins"] += int(bool(e.get("won")))
@@ -104,7 +111,9 @@ class HardCases:
         One game per seed while there are enough seeds; with fewer, seeds get more games, up to what is left
         of their `max_replays`.
         """
-        act = sorted(self.active().items(), key=lambda kv: (kv[1]["replays"], -kv[1]["added"]))
+        act = sorted(
+            self.active().items(), key=lambda kv: (kv[1]["replays"], -kv[1]["added"])
+        )
         out: dict[str, int] = {}
         left = n_games
         while left > 0:

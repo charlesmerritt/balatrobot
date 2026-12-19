@@ -56,6 +56,8 @@ format: ## Run formatters (ruff, mdformat, stylua)
 typecheck: ## Run type checkers (Python and Lua)
 	@$(PRINT) "$(YELLOW)Running Python type checker...$(RESET)"
 	@ty check
+	@$(PRINT) "$(YELLOW)Running Python type checker on bot/ (its own environment)...$(RESET)"
+	@ty check --project bot
 	@if command -v lua-language-server >/dev/null 2>&1 && [ -f .luarc.json ]; then \
 		$(PRINT) "$(YELLOW)Running Lua type checker...$(RESET)"; \
 		lua-language-server --check balatrobot.lua src/lua \

@@ -102,6 +102,7 @@ class Spectator:
             if (
                 self._alive()
                 and not self.stopping
+                and self.session is not None
                 and not (self.session / "result.json").exists()
             ):
                 raise RuntimeError("an example game is already running")
@@ -129,16 +130,17 @@ class Spectator:
         return self.status()
 
     def _end(self, wait: float = 0.0) -> None:
-        if not self._alive():
+        proc = self.proc
+        if proc is None or not self._alive():
             return
         self.stopping = True
-        self.proc.terminate()  # watch.py: SIGTERM stops the bot and closes the game
+        proc.terminate()  # watch.py: SIGTERM stops the bot and closes the game
         if wait:
             try:
-                self.proc.wait(timeout=wait)
+                proc.wait(timeout=wait)
             except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait()
+                proc.kill()
+                proc.wait()
 
     def status(self) -> dict:
         with self.lock:

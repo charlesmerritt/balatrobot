@@ -171,6 +171,7 @@ def main() -> None:
     try:
         print(f"Starting one visible {deck}/{stake} game with {who}", flush=True)
         inst.start()
+        assert inst.proc is not None  # start() launched the game
         if stop.is_set():
             return
         (out / "session.json").write_text(

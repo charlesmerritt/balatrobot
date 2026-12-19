@@ -37,11 +37,15 @@ class TestCashOutEndpoint:
         api(client, "skip", {})
         api(client, "select", {})
         api(client, "set", {"chips": 10**9})
-        assert_gamestate_response(api(client, "play", {"cards": [0]}), state="ROUND_EVAL")
+        assert_gamestate_response(
+            api(client, "play", {"cards": [0]}), state="ROUND_EVAL"
+        )
         gamestate = assert_gamestate_response(api(client, "cash_out", {}), state="SHOP")
         assert [c["cost"]["buy"] for c in gamestate["shop"]["cards"]] == [0, 0]
         money = gamestate["money"]
-        gamestate = assert_gamestate_response(api(client, "buy", {"card": 0}), state="SHOP")
+        gamestate = assert_gamestate_response(
+            api(client, "buy", {"card": 0}), state="SHOP"
+        )
         assert gamestate["money"] == money
         assert gamestate["jokers"]["count"] + gamestate["consumables"]["count"] == 1
 

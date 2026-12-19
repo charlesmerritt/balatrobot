@@ -180,6 +180,7 @@ def actor(k: int, cfg: dict, out_q, stop_ev, retire=None, seed_q=None) -> None:
                 seed = req["seed"]
                 gid = f"rl_{cfg['name']}-a{k}-seed{n_seeded:04d}"
             greedy = is_eval or probe
+            assert net is not None  # the loop waits until weights load
             policy = NetPolicy(
                 net,
                 phases=phases,
@@ -296,12 +297,14 @@ def value_report(games: list[dict], values: np.ndarray, shaping: float) -> dict:
     - `calib`: reliability data, counts [n, sum of predicted P(win), wins], over decision points:
       `bins` by predicted P(win) in tenths, `ante` by the ante the decision was made in (1..8).
     """
-    won = np.concatenate(
-        [np.full(len(g["steps"]), float(bool(g["rec"]["won"]))) for g in games]
-    ) if games else np.zeros(0)
-    prog = np.array(
-        [s["prog"] for g in games for s in g["steps"]], dtype=np.float64
+    won = (
+        np.concatenate(
+            [np.full(len(g["steps"]), float(bool(g["rec"]["won"]))) for g in games]
+        )
+        if games
+        else np.zeros(0)
     )
+    prog = np.array([s["prog"] for g in games for s in g["steps"]], dtype=np.float64)
     v = np.asarray(values, dtype=np.float64)
     out: dict = {"ev": None, "calib": None}
     if not len(v):
@@ -320,7 +323,9 @@ def value_report(games: list[dict], values: np.ndarray, shaping: float) -> dict:
         ]
 
     out["calib"] = {
-        "bins": table(np.minimum((p * CALIB_BINS).astype(int), CALIB_BINS - 1), CALIB_BINS),
+        "bins": table(
+            np.minimum((p * CALIB_BINS).astype(int), CALIB_BINS - 1), CALIB_BINS
+        ),
         "ante": table(ante - 1, 8),
     }
     return out
@@ -492,7 +497,9 @@ class Learner:
                     a=s["a"],
                     logp=s["logp"],
                     dev=-1 if s["expert"] < 0 else int(s["a"] != s["expert"]),
-                    ph=PHASE_KEYS.index(s["phase"]) if s.get("phase") in PHASE_KEYS else 0,
+                    ph=PHASE_KEYS.index(s["phase"])
+                    if s.get("phase") in PHASE_KEYS
+                    else 0,
                     drop=int(s.get("drop", False)),
                 )
         data = R.freeze(cx_dtype=np.float16 if wide else np.float32)
@@ -508,7 +515,9 @@ class Learner:
         act = data.col("a")
         phase = data.col("ph").astype(np.int64)
         n_ph = len(PHASE_KEYS)
-        ph_stats = {k: np.zeros(n_ph) for k in ("n", "ent", "kl_bc", "approx_kl", "clipfrac")}
+        ph_stats = {
+            k: np.zeros(n_ph) for k in ("n", "ent", "kl_bc", "approx_kl", "clipfrac")
+        }
         old_logp = data.col("logp").astype(np.float32)
         # values with the current critic
         vals = np.zeros(n, dtype=np.float32)
@@ -870,8 +879,12 @@ def main() -> None:
         default=0,
         help="after every N fresh-seed training games, queue a replay cycle of hard seeds (0 = off)",
     )
-    ap.add_argument("--replay-games", type=int, default=96, help="games in one replay cycle")
-    ap.add_argument("--replay-max", type=int, default=3, help="replays of one hard seed at most")
+    ap.add_argument(
+        "--replay-games", type=int, default=96, help="games in one replay cycle"
+    )
+    ap.add_argument(
+        "--replay-max", type=int, default=3, help="replays of one hard seed at most"
+    )
     ap.add_argument("--max-updates", type=int, default=100000)
     ap.add_argument(
         "--dashboard",
@@ -901,7 +914,11 @@ def main() -> None:
         raise SystemExit(f"at most {MAX_INSTANCES} instances")
     from balatro_rl.hard_cases import MAX_REPLAY_SHARE
 
-    if args.replay_every and args.replay_games / (args.replay_every + args.replay_games) > MAX_REPLAY_SHARE + 1e-9:
+    if (
+        args.replay_every
+        and args.replay_games / (args.replay_every + args.replay_games)
+        > MAX_REPLAY_SHARE + 1e-9
+    ):
         raise SystemExit(
             f"replay cycles would be {args.replay_games}/{args.replay_every + args.replay_games} of training; "
             f"hard cases are capped at {MAX_REPLAY_SHARE:.0%}"
@@ -1077,7 +1094,12 @@ def main() -> None:
             give = min(room, p["left"] - seeds_out[k])
             for _ in range(give):
                 seed_q.put(
-                    {"batch": p["batch"], "seed": p["seed"], "mode": p["mode"], "kind": p.get("kind")}
+                    {
+                        "batch": p["batch"],
+                        "seed": p["seed"],
+                        "mode": p["mode"],
+                        "kind": p.get("kind"),
+                    }
                 )
             seeds_out[k] += max(0, give)
             room -= max(0, give)
@@ -1098,7 +1120,10 @@ def main() -> None:
 
     def maybe_replay_cycle() -> None:
         """Queue a replay cycle once `--replay-every` fresh-seed training games have passed since the last."""
-        if not args.replay_every or learner.counters["fresh_since_cycle"] < args.replay_every:
+        if (
+            not args.replay_every
+            or learner.counters["fresh_since_cycle"] < args.replay_every
+        ):
             return
         if any(p.get("kind") == "hard" for p in seed_queue.pending()):
             return  # the last cycle is not finished yet

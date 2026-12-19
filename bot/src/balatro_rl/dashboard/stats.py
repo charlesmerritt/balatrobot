@@ -181,7 +181,9 @@ def compare_survival(games: list[dict], k: int) -> dict | None:
     """Survival curves of the first `k` and the last `k` games (k at most half of them)."""
     k = min(k, len(games) // 2)
     if k < 30:
-        return {"k": len(games), "first": None, "last": survival(games)} if games else None
+        return (
+            {"k": len(games), "first": None, "last": survival(games)} if games else None
+        )
     return {"k": k, "first": survival(games[:k]), "last": survival(games[-k:])}
 
 
@@ -200,7 +202,11 @@ def depth_curve(games: list[dict], k: int) -> list[dict]:
         pool = games[max(0, i - k) : i]
         b = [blinds_cleared(g) for g in pool]
         m = mean(b)
-        sd = math.sqrt(sum((x - m) ** 2 for x in b) / (len(b) - 1)) if len(b) > 1 else 0.0
+        sd = (
+            math.sqrt(sum((x - m) ** 2 for x in b) / (len(b) - 1))
+            if len(b) > 1
+            else 0.0
+        )
         half = Z * sd / math.sqrt(len(b))
         out.append(
             {
