@@ -159,7 +159,7 @@ return {
 
     local initial_shop_count = 0
     local initial_dest_count = 0
-    local initial_money = gamestate.money
+    local initial_money = G.GAME.dollars
 
     if args.card then
       initial_shop_count = gamestate.shop.count
@@ -209,7 +209,26 @@ return {
       G.FUNCS.buy_from_shop(btn)
     end
 
+    -- The game charges the card's cost when the purchase lands (nothing if it is
+    -- 0 by then): compare money with the live card's cost, not the price read
+    -- before buying.
+    local live_card = (args.card and G.shop_jokers.cards[pos])
+      or (args.voucher and G.shop_vouchers.cards[pos])
+      or (args.pack and G.shop_booster.cards[pos])
+    local charged_at -- the cost when the card left the shop, the event that charged it
+    local function charged()
+      if charged_at then
+        return charged_at
+      end
+      local cost = (live_card and type(live_card.cost) == "number") and live_card.cost or card.cost.buy
+      if live_card and live_card.area ~= G.shop_jokers and live_card.area ~= G.shop_vouchers and live_card.area ~= G.shop_booster then
+        charged_at = cost
+      end
+      return cost
+    end
+
     -- Wait for buy completion with comprehensive verification
+    local started, stall_logged = G.TIMERS.REAL, false
     G.E_MANAGER:add_event(Event({
       trigger = "condition",
       blocking = false,
@@ -223,9 +242,28 @@ return {
             + (G.deck and G.deck.config and G.deck.config.card_count or 0)
           local shop_decreased = (shop_count == initial_shop_count - 1)
           local dest_increased = (dest_count == initial_dest_count + 1)
-          local money_deducted = (G.GAME.dollars == initial_money - card.cost.buy)
+          local money_deducted = (G.GAME.dollars == initial_money - charged())
           if shop_decreased and dest_increased and money_deducted and G.STATE == G.STATES.SHOP then
             done = true
+          elseif not stall_logged and G.TIMERS.REAL - started > 3 then
+            stall_logged = true
+            sendWarnMessage(
+              string.format(
+                "buy() waiting: shop %d (was %d), dest %d (was %d: jokers %d, consumables %d, deck %d), dollars %s (was %s, cost %s), state %s",
+                shop_count,
+                initial_shop_count,
+                dest_count,
+                initial_dest_count,
+                G.jokers and G.jokers.config.card_count or -1,
+                G.consumeables and G.consumeables.config.card_count or -1,
+                G.deck and G.deck.config.card_count or -1,
+                tostring(G.GAME.dollars),
+                tostring(initial_money),
+                tostring(charged()),
+                tostring(G.STATE)
+              ),
+              "BB.ENDPOINTS"
+            )
           end
         elseif args.voucher then
           local shop_count = (G.shop_vouchers and G.shop_vouchers.config and G.shop_vouchers.config.card_count or 0)
@@ -237,13 +275,13 @@ return {
           end
           local shop_decreased = (shop_count == initial_shop_count - 1)
           local dest_increased = (dest_count == initial_dest_count + 1)
-          local money_deducted = (G.GAME.dollars == initial_money - card.cost.buy)
+          local money_deducted = (G.GAME.dollars == initial_money - charged())
 
           if shop_decreased and dest_increased and money_deducted and G.STATE == G.STATES.SHOP then
             done = true
           end
         elseif args.pack then
-          local money_deducted = (G.GAME.dollars == initial_money - card.cost.buy)
+          local money_deducted = (G.GAME.dollars == initial_money - charged())
           done = money_deducted and BB_BOOSTER.just_opened(live_pack, old_pack_area)
         end
 
