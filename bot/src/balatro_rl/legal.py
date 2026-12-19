@@ -143,13 +143,15 @@ class WideGenerator:
             if tgt is None:
                 # not enumerated (fallback, forced-card play, ...): keep it as a one-call move
                 kind = e.kind if not seq else _kind_of(m, p, e.kind)
-                a = Action(kind, [(m, p)], e.label if not seq else f"{m} (from {e.label})", f)
+                a = Action(
+                    kind, [(m, p)], e.label if not seq else f"{m} (from {e.label})", f
+                )
                 by_key[k] = a
                 out.append(a)
                 continue
-            if tgt.features.get("scored") and float(tgt.features.get("value", 0.0)) >= float(
-                f.get("value", 0.0)
-            ):
+            if tgt.features.get("scored") and float(
+                tgt.features.get("value", 0.0)
+            ) >= float(f.get("value", 0.0)):
                 continue  # a better-valued sequence already starts with this call
             keep = {
                 kk: tgt.features[kk]
@@ -198,9 +200,20 @@ class WideGenerator:
                 if pc is not None:
                     f["score"] = round(pc.score, 1)
                     f["hand"] = pc.hand_name
-                out.append(Action("play", [("play", {"cards": list(sub)})], f"play {list(sub)}", f))
+                out.append(
+                    Action(
+                        "play", [("play", {"cards": list(sub)})], f"play {list(sub)}", f
+                    )
+                )
         if forced and room <= 0:
-            out.append(Action("play", [("play", {"cards": []})], "play forced", {"n_cards": len(forced)}))
+            out.append(
+                Action(
+                    "play",
+                    [("play", {"cards": []})],
+                    "play forced",
+                    {"n_cards": len(forced)},
+                )
+            )
         if run.round.discards_left > 0:
             full_mask = (1 << n) - 1
             masks = list(best_by_mask.items())
@@ -234,8 +247,22 @@ class WideGenerator:
                         )
                     )
             else:
-                out.append(Action("use", [("use", {"consumable": k})], f"use {c.key}", {"key": c.key}))
-            out.append(Action("sell", [("sell", {"consumable": k})], f"sell {c.key}", {"key": c.key}))
+                out.append(
+                    Action(
+                        "use",
+                        [("use", {"consumable": k})],
+                        f"use {c.key}",
+                        {"key": c.key},
+                    )
+                )
+            out.append(
+                Action(
+                    "sell",
+                    [("sell", {"consumable": k})],
+                    f"sell {c.key}",
+                    {"key": c.key},
+                )
+            )
         out += self.joker_sells(run)
         out += self.rearranges(run)
         return out
@@ -247,7 +274,9 @@ class WideGenerator:
         free_j = run.joker_limit - len(run.jokers)
         free_c = run.consumable_limit - len(run.consumables)
         for it in run.shop:
-            cost = 0 if (it.set == "PLANET" and run.has_joker("j_astronomer")) else it.cost
+            cost = (
+                0 if (it.set == "PLANET" and run.has_joker("j_astronomer")) else it.cost
+            )
             if cost > money:
                 continue
             if it.set == "JOKER" and free_j <= 0 and it.edition != "NEGATIVE":
@@ -284,11 +313,27 @@ class WideGenerator:
                 )
         rc = run.round.reroll_cost
         if money >= rc >= 0:
-            out.append(Action("reroll", [("reroll", {})], f"reroll ${rc}", {"cost": rc}))
+            out.append(
+                Action("reroll", [("reroll", {})], f"reroll ${rc}", {"cost": rc})
+            )
         for k, c in enumerate(run.consumables):
             if c.key not in TARGETED:  # targeted uses need the hand (use.lua)
-                out.append(Action("use", [("use", {"consumable": k})], f"use {c.key}", {"key": c.key}))
-            out.append(Action("sell", [("sell", {"consumable": k})], f"sell {c.key}", {"key": c.key}))
+                out.append(
+                    Action(
+                        "use",
+                        [("use", {"consumable": k})],
+                        f"use {c.key}",
+                        {"key": c.key},
+                    )
+                )
+            out.append(
+                Action(
+                    "sell",
+                    [("sell", {"consumable": k})],
+                    f"sell {c.key}",
+                    {"key": c.key},
+                )
+            )
         out += self.joker_sells(run)
         out += self.rearranges(run)
         return out
@@ -387,5 +432,3 @@ def _kind_of(method: str, params: dict, kind: str) -> str:
     if method == "use":
         return "use"
     return kind
-
-

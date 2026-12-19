@@ -73,7 +73,9 @@ def build_torch_net(
             }
             self.emb = nn.Embedding(N_TOKENS, emb)
             self.joker = mlp(emb + JX_DIM, hid, hid)
-            self.state = mlp(G_DIM + 4 * emb + 2 * hid + emb * (2 if ctx else 1), hid, hid)
+            self.state = mlp(
+                G_DIM + 4 * emb + 2 * hid + emb * (2 if ctx else 1), hid, hid
+            )
             self.cand = mlp(CX_DIM + 2 * emb, hid, hid)
             self.head = mlp(3 * hid, hid, 1, out_act=False)
             self.v_emb = nn.Embedding(N_TOKENS, vemb)
@@ -177,7 +179,8 @@ def load_state_into(net, sd: dict) -> list[str]:
         if (
             k in ("state.0.weight", "v_state.0.weight")
             and cfg.get("feat_version", 1) >= 3
-            and t.shape[1] - w.shape[1] == (cfg["emb"] if k == "state.0.weight" else cfg["vemb"])
+            and t.shape[1] - w.shape[1]
+            == (cfg["emb"] if k == "state.0.weight" else cfg["vemb"])
         ):
             # v1 -> v3: same globals, a context-token sum appended at the end
             cut, add = w.shape[1], t.shape[1] - w.shape[1]

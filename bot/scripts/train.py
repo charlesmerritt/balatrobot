@@ -442,7 +442,9 @@ class Learner:
         }
         if self.feat_version >= 3 and a.drop_start > 0:
             # half-life form on (1 - p): from drop_start toward drop_ceil
-            out["drop_p"] = 1.0 - decay(1.0 - a.drop_start, a.drop_half, 1.0 - a.drop_ceil, t)
+            out["drop_p"] = 1.0 - decay(
+                1.0 - a.drop_start, a.drop_half, 1.0 - a.drop_ceil, t
+            )
         return {k: round(v, 5) for k, v in out.items()}
 
     def publish(self) -> None:
@@ -456,7 +458,13 @@ class Learner:
         )
         tmp = self.dir / "latest.json.tmp"
         tmp.write_text(
-            json.dumps({"version": self.version, "path": name, "drop_p": self.coefs()["drop_p"]})
+            json.dumps(
+                {
+                    "version": self.version,
+                    "path": name,
+                    "drop_p": self.coefs()["drop_p"],
+                }
+            )
         )
         tmp.replace(self.dir / "latest.json")
         old = self.dir / f"policy_v{self.version - 3}.npz"
@@ -507,8 +515,12 @@ class Learner:
         nk = data.a["nk"]
 
         def batches(rng):
-            if wide:  # grouped by K (ADR 0003): a shop row is never padded to a play's K
-                return bucket_batches(nk, rng, max_rows=a.minibatch, cand_budget=a.cand_budget)
+            if (
+                wide
+            ):  # grouped by K (ADR 0003): a shop row is never padded to a play's K
+                return bucket_batches(
+                    nk, rng, max_rows=a.minibatch, cand_budget=a.cand_budget
+                )
             perm = rng.permutation(n)
             return [perm[s : s + a.minibatch] for s in range(0, n, a.minibatch)]
 
@@ -538,7 +550,9 @@ class Learner:
         for ep in range(a.epochs):
             ep_kl, ep_nb = 0.0, 0
             ep_batches = [idx for idx in batches(rng) if wide or len(idx) >= 32]
-            acc_rows = 0  # --accum-rows: rows whose gradients are summed into the next step
+            acc_rows = (
+                0  # --accum-rows: rows whose gradients are summed into the next step
+            )
             self.opt.zero_grad()
             for bi, idx in enumerate(ep_batches):
                 b = to_torch_batch(data.batch(idx), self.dev)
@@ -555,12 +569,16 @@ class Learner:
                 vloss = ((v - torch.as_tensor(ret[idx], device=self.dev)) ** 2).mean()
                 m = b["cm"] > 0
                 p_all = logp_all.exp()
-                ent_i = -(torch.where(m, p_all * logp_all, torch.zeros_like(p_all))).sum(1)
+                ent_i = -(
+                    torch.where(m, p_all * logp_all, torch.zeros_like(p_all))
+                ).sum(1)
                 ent = ent_i.mean()
                 if a.ent_norm:  # H / log K (issue #12): comparable from K = 2 to 1,024
                     kk = m.sum(1).float()
                     ent_n = torch.where(
-                        kk > 1, ent_i / torch.log(kk.clamp(min=2.0)), torch.zeros_like(ent_i)
+                        kk > 1,
+                        ent_i / torch.log(kk.clamp(min=2.0)),
+                        torch.zeros_like(ent_i),
                     ).mean()
                 else:
                     ent_n = ent
@@ -574,7 +592,9 @@ class Learner:
                 if self.version < a.value_warmup:
                     loss = a.vcoef * vloss  # critic warm-up: policy stays the BC policy
                 else:
-                    loss = pg + a.vcoef * vloss - co["c_ent"] * ent_n + co["c_kl"] * kl_ref
+                    loss = (
+                        pg + a.vcoef * vloss - co["c_ent"] * ent_n + co["c_kl"] * kl_ref
+                    )
                 if wide:  # minibatches differ in rows: weight by size
                     loss = loss * (len(idx) / a.minibatch)
                 loss.backward()
@@ -822,12 +842,36 @@ def main() -> None:
     ap.add_argument("--vlr", type=float, default=3e-4, help="critic learning rate")
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--vcoef", type=float, default=0.5)
-    ap.add_argument("--ent", type=float, default=0.002, help="entropy coefficient (start of its schedule)")
-    ap.add_argument("--ent-half", type=float, default=0, help="entropy half-life in training games (0 = constant)")
+    ap.add_argument(
+        "--ent",
+        type=float,
+        default=0.002,
+        help="entropy coefficient (start of its schedule)",
+    )
+    ap.add_argument(
+        "--ent-half",
+        type=float,
+        default=0,
+        help="entropy half-life in training games (0 = constant)",
+    )
     ap.add_argument("--ent-floor", type=float, default=0.0)
-    ap.add_argument("--ent-norm", action="store_true", help="normalised entropy H / log K (issue #12)")
-    ap.add_argument("--kl-bc", type=float, default=0.05, help="KL-anchor coefficient (start of its schedule)")
-    ap.add_argument("--kl-half", type=float, default=0, help="KL half-life in training games (0 = constant)")
+    ap.add_argument(
+        "--ent-norm",
+        action="store_true",
+        help="normalised entropy H / log K (issue #12)",
+    )
+    ap.add_argument(
+        "--kl-bc",
+        type=float,
+        default=0.05,
+        help="KL-anchor coefficient (start of its schedule)",
+    )
+    ap.add_argument(
+        "--kl-half",
+        type=float,
+        default=0,
+        help="KL half-life in training games (0 = constant)",
+    )
     ap.add_argument("--kl-floor", type=float, default=0.0)
     ap.add_argument(
         "--snap-every",
@@ -835,7 +879,12 @@ def main() -> None:
         default=0,
         help="copy the policy into the KL anchor every N updates (0 = fixed anchor)",
     )
-    ap.add_argument("--drop-start", type=float, default=0.0, help="heuristic dropout at clock 0 (feature v3)")
+    ap.add_argument(
+        "--drop-start",
+        type=float,
+        default=0.0,
+        help="heuristic dropout at clock 0 (feature v3)",
+    )
     ap.add_argument("--drop-ceil", type=float, default=0.8)
     ap.add_argument("--drop-half", type=float, default=8000)
     ap.add_argument(
@@ -1012,7 +1061,9 @@ def main() -> None:
 
     for k in range(args.instances):
         spawn(k)
-        time.sleep(2.0)  # Lovely wipes its shared dump dir at init: staggered starts avoid the race
+        time.sleep(
+            2.0
+        )  # Lovely wipes its shared dump dir at init: staggered starts avoid the race
     target = args.instances
     control_rev = read_control(run_dir).get("rev", 0)
     (run_dir / "control.json").write_text(
@@ -1238,9 +1289,13 @@ def main() -> None:
             elif m["type"] == "infra":
                 learner.counters["infra"] += 1
                 print(f"  infra {m['game_id']}: {m['msg'][:300]}", flush=True)
-                if m["msg"].startswith("crash"):  # the printed line cuts the traceback short
+                if m["msg"].startswith(
+                    "crash"
+                ):  # the printed line cuts the traceback short
                     with open(ROOT / "runs/rl" / args.name / "crash.log", "a") as cf:
-                        cf.write(f"=== {m['game_id']} {time.strftime('%H:%M:%S')}\n{m['msg']}\n")
+                        cf.write(
+                            f"=== {m['game_id']} {time.strftime('%H:%M:%S')}\n{m['msg']}\n"
+                        )
             elif m["type"] == "log":
                 print("  " + m["msg"], flush=True)
             elif m["type"] == "done":
@@ -1282,7 +1337,9 @@ def main() -> None:
                         / max(1e-6, sum(g["rec"]["seconds"] for g in buf)),
                         3,
                     ),
-                    "game_s_p50": round(float(np.median([g["rec"]["seconds"] for g in buf])), 1),
+                    "game_s_p50": round(
+                        float(np.median([g["rec"]["seconds"] for g in buf])), 1
+                    ),
                     **st,
                 }
                 t_upd = time.time()

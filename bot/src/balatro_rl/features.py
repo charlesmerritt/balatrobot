@@ -675,9 +675,7 @@ def featurize(
         "cx": np.asarray(cx, dtype=np.float32).reshape(-1, cxd),
     }
     if version >= 3:
-        out["xid"] = np.asarray(
-            context_tokens(phase, s), dtype=np.int64
-        ).reshape(-1)
+        out["xid"] = np.asarray(context_tokens(phase, s), dtype=np.int64).reshape(-1)
     return out
 
 

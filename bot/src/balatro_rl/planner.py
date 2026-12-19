@@ -226,10 +226,8 @@ class Planner:
         hand = run.hand
         n = len(hand)
         forced = [i for i, c in enumerate(hand) if c.forced]
-        known = [i for i, c in enumerate(hand) if c.known]
         hidden = [i for i, c in enumerate(hand) if not c.known]
         limit = max(1, run.highlighted_limit)
-        boss = ctx.boss
         ranked = sorted(plays.values(), key=lambda p: -p.score)
         best = ranked[0]
 

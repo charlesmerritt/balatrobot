@@ -51,6 +51,7 @@ class Ragged:
     def freeze(self, cx_dtype=np.float32) -> Frozen:
         """`cx_dtype=np.float16` halves the memory of wide candidate sets;
         `batch()` always returns float32."""
+
         def cat(xs, shape, dtype):
             xs = [x for x in xs if len(x)]
             return (

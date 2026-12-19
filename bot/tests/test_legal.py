@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
 from balatro_rl.actions import Action
 from balatro_rl.dataset import bucket_batches
 from balatro_rl.features import KINDS, SETS, collate, featurize
@@ -19,7 +18,9 @@ def test_target_sets_follow_game_limits():
 
 def test_call_key_ignores_card_order_but_not_joker_order():
     assert call_key("play", {"cards": [2, 0]}) == call_key("play", {"cards": [0, 2]})
-    assert call_key("rearrange", {"jokers": [1, 0]}) != call_key("rearrange", {"jokers": [0, 1]})
+    assert call_key("rearrange", {"jokers": [1, 0]}) != call_key(
+        "rearrange", {"jokers": [0, 1]}
+    )
 
 
 def test_merge_splits_sequences_and_keeps_the_best_value():
@@ -31,20 +32,37 @@ def test_merge_splits_sequences_and_keeps_the_best_value():
     ]
     scored = [
         Action("leave", [("next_round", {})], "leave shop", {"value": 0.0}),
-        Action("swap", [("sell", {"joker": 0}), ("buy", {"card": 1})], "swap 1", {"value": 0.3}),
-        Action("swap", [("sell", {"joker": 0}), ("buy", {"card": 2})], "swap 2", {"value": 0.5}),
+        Action(
+            "swap",
+            [("sell", {"joker": 0}), ("buy", {"card": 1})],
+            "swap 1",
+            {"value": 0.3},
+        ),
+        Action(
+            "swap",
+            [("sell", {"joker": 0}), ("buy", {"card": 2})],
+            "swap 2",
+            {"value": 0.5},
+        ),
     ]
     out = gen.merge(scored, legal)
     assert [len(a.calls) for a in out] == [1, 1, 1]
     sell = out[0]
-    assert sell.features["scored"] and sell.features["value"] == 0.5 and sell.features["seq"] == "swap"
+    assert (
+        sell.features["scored"]
+        and sell.features["value"] == 0.5
+        and sell.features["seq"] == "swap"
+    )
     assert not out[1].features.get("scored")  # the buy is scored at the next decision
     assert out[2].features["scored"]
 
 
 def test_cap_keeps_scored_then_best_exact_score():
     gen = WideGenerator(expert=None, k_cap=3)
-    cands = [Action("play", [("play", {"cards": [i]})], str(i), {"score": float(i)}) for i in range(6)]
+    cands = [
+        Action("play", [("play", {"cards": [i]})], str(i), {"score": float(i)})
+        for i in range(6)
+    ]
     cands[0].features["scored"] = True
     out = gen.cap(cands)
     assert [a.label for a in out] == ["0", "5", "4"]
@@ -52,14 +70,40 @@ def test_cap_keeps_scored_then_best_exact_score():
 
 def _cands():
     return [
-        {"kind": "play", "calls": [["play", {"cards": [0, 1]}]], "label": "p",
-         "f": {"scored": True, "planner": True, "value": 0.9, "p_clear": 0.9, "score": 300.0, "hand": "Pair"}},
-        {"kind": "play", "calls": [["play", {"cards": [2]}]], "label": "q", "f": {"scored": False, "score": 50.0}},
-        {"kind": "discard", "calls": [["discard", {"cards": [2, 3]}]], "label": "d", "f": {"scored": False}},
+        {
+            "kind": "play",
+            "calls": [["play", {"cards": [0, 1]}]],
+            "label": "p",
+            "f": {
+                "scored": True,
+                "planner": True,
+                "value": 0.9,
+                "p_clear": 0.9,
+                "score": 300.0,
+                "hand": "Pair",
+            },
+        },
+        {
+            "kind": "play",
+            "calls": [["play", {"cards": [2]}]],
+            "label": "q",
+            "f": {"scored": False, "score": 50.0},
+        },
+        {
+            "kind": "discard",
+            "calls": [["discard", {"cards": [2, 3]}]],
+            "label": "d",
+            "f": {"scored": False},
+        },
     ]
 
 
-SUMMARY = {"hand": ["AS", "AH", "2C", "3D"], "jokers": [], "consumables": [], "money": 4}
+SUMMARY = {
+    "hand": ["AS", "AH", "2C", "3D"],
+    "jokers": [],
+    "consumables": [],
+    "money": 4,
+}
 
 
 def test_v3_value_columns_only_for_scored_and_dropout_blanks_them():
@@ -101,7 +145,9 @@ def test_v3_warm_start_reproduces_v1_net_when_every_candidate_is_scored():
 
 def test_bucket_batches_cover_every_row_within_budget():
     rng = np.random.default_rng(0)
-    nk = np.concatenate([np.full(500, 9), np.full(300, 441), np.full(5, 1024), np.full(40, 2)])
+    nk = np.concatenate(
+        [np.full(500, 9), np.full(300, 441), np.full(5, 1024), np.full(40, 2)]
+    )
     bs = bucket_batches(nk, rng, max_rows=256, cand_budget=8192)
     seen = np.concatenate(bs)
     assert sorted(seen.tolist()) == list(range(len(nk)))

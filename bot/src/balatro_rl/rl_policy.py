@@ -103,7 +103,9 @@ class NetPolicy:
             c = np.cumsum(p)
             idx = int(min(np.searchsorted(c, u * c[-1], side="right"), len(p) - 1))
         if self.record:
-            if self.feat_version >= 3:  # wide candidate sets: halve what crosses the queue
+            if (
+                self.feat_version >= 3
+            ):  # wide candidate sets: halve what crosses the queue
                 f = {**f, "cx": f["cx"].astype(np.float16)}
             self.steps.append(
                 {

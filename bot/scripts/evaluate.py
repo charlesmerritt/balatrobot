@@ -141,7 +141,9 @@ def worker(
                 hl_weight=args.hl_weight,
                 shop_cfg=args.shop_cfg,
             )
-            if getattr(policy, "feat_version", 0) >= 3:  # every legal move a candidate (ADR 0003)
+            if (
+                getattr(policy, "feat_version", 0) >= 3
+            ):  # every legal move a candidate (ADR 0003)
                 from balatro_rl.legal import WideGenerator
 
                 expert = WideGenerator(expert)
@@ -358,7 +360,9 @@ def main() -> None:
     t_start = time.time()
     for p in procs:
         p.start()
-        time.sleep(2.0)  # Lovely wipes its shared dump dir at init: staggered starts avoid the race
+        time.sleep(
+            2.0
+        )  # Lovely wipes its shared dump dir at init: staggered starts avoid the race
     print(
         f"[{name}] {args.instances} workers, {args.games} games, deck {args.deck}",
         flush=True,

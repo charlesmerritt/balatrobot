@@ -105,7 +105,9 @@ def test_seed_is_passed_but_hidden_from_generator():
 
 def shop(order):
     g = gs("SHOP")
-    g["jokers"] = {"cards": [{"id": i, "key": f"j_{i}", "label": str(i)} for i in order]}
+    g["jokers"] = {
+        "cards": [{"id": i, "key": f"j_{i}", "label": str(i)} for i in order]
+    }
     return g
 
 
@@ -116,9 +118,15 @@ class SwapShop:
     def decide(self, g):
         run = parse(g)
         if g["state"] != "SHOP":
-            return Decision(g["state"], run, [Action("select", [("select", {})], "select")])
+            return Decision(
+                g["state"], run, [Action("select", [("select", {})], "select")]
+            )
         c = [
-            Action("rearrange", [("rearrange", {"jokers": [1, 0, 2]})], "rearrange jokers (1, 0, 2)"),
+            Action(
+                "rearrange",
+                [("rearrange", {"jokers": [1, 0, 2]})],
+                "rearrange jokers (1, 0, 2)",
+            ),
             Action("leave", [("next_round", {})], "leave shop"),
         ]
         return Decision("SHOP", run, c)
@@ -127,7 +135,7 @@ class SwapShop:
 class FirstChoice:
     name = "first"
 
-    def choose(self, dec):
+    def choose(self, dec: Decision) -> int:
         return 0
 
 
@@ -160,7 +168,11 @@ def test_visited_orders_reset_after_another_action():
     fc.state = shop([1, 2, 3])
     GameRunner(fc, SwapShop(), FirstChoice()).play("RED", "WHITE", "t7")
     assert [m for m, _ in fc.calls if m != "gamestate"] == [
-        "rearrange", "next_round", "select", "rearrange", "next_round",
+        "rearrange",
+        "next_round",
+        "select",
+        "rearrange",
+        "next_round",
     ]
 
 
@@ -168,7 +180,9 @@ class EndlessShop:
     """Shop generator whose only move keeps the game in the shop."""
 
     def decide(self, g):
-        return Decision("SHOP", parse(g), [Action("reroll", [("reroll", {})], "reroll")])
+        return Decision(
+            "SHOP", parse(g), [Action("reroll", [("reroll", {})], "reroll")]
+        )
 
 
 def test_step_limit_is_a_loss_not_infra():
@@ -209,7 +223,7 @@ class DropPolicy:
         self.pre = phase == "BLIND_SELECT"
         return self.pre
 
-    def choose(self, dec):
+    def choose(self, dec: Decision) -> int:
         self.seen.append(self.pre)
         return 0
 
@@ -224,4 +238,6 @@ def test_dropped_decision_is_generated_light():
 
 def test_generator_without_light_support_is_called_plainly():
     fc = FakeClient([("select", gs("GAME_OVER"))])
-    GameRunner(fc, OneShot(), DropPolicy()).play("RED", "WHITE", "t10")  # OneShot.decide(g) only
+    GameRunner(fc, OneShot(), DropPolicy()).play(
+        "RED", "WHITE", "t10"
+    )  # OneShot.decide(g) only

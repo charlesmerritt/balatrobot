@@ -251,6 +251,8 @@ def test_feature_v2_widening_keeps_the_policy():
 
 
 def test_predrawn_drop_is_used_once_and_marks_expert_unknown():
+    from typing import Any, cast
+
     import numpy as np
     from balatro_rl.actions import Action, Decision
     from balatro_rl.rl_policy import NetPolicy
@@ -262,11 +264,27 @@ def test_predrawn_drop_is_used_once_and_marks_expert_unknown():
         def forward(self, f):
             return np.zeros(len(f["cid"])), 0.0
 
-    p = NetPolicy(Net(), phases=("SHOP",), greedy=False, record=True, seed=0, drop_p=1.0)
+    p = NetPolicy(
+        cast(Any, Net()),  # a stand-in for NumpyPolicy: meta and forward only
+        phases=("SHOP",),
+        greedy=False,
+        record=True,
+        seed=0,
+        drop_p=1.0,
+    )
     assert p.predraw_drop("SHOP") is True
     assert p.predraw_drop("BLIND_SELECT") is False and p._pre_drop is None
-    g = {"state": "SHOP", "money": 4, "ante_num": 1, "round_num": 1, "hand": {"cards": []}}
-    c = [Action("leave", [("next_round", {})], "leave"), Action("reroll", [("reroll", {})], "reroll")]
+    g = {
+        "state": "SHOP",
+        "money": 4,
+        "ante_num": 1,
+        "round_num": 1,
+        "hand": {"cards": []},
+    }
+    c = [
+        Action("leave", [("next_round", {})], "leave"),
+        Action("reroll", [("reroll", {})], "reroll"),
+    ]
     dec = Decision("SHOP", parse(g), c, {}, {})
     p.predraw_drop("SHOP")
     p.choose(dec)

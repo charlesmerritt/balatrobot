@@ -47,7 +47,7 @@ class Decision:
 class Policy(Protocol):
     name: str
 
-    def choose(self, decision: Decision) -> int: ...
+    def choose(self, decision: Decision, /) -> int: ...
 
 
 class ExpertPolicy:

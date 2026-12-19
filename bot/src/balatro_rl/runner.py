@@ -171,7 +171,9 @@ class GameRunner:
         return gs if gs is not None else self.call("gamestate")
 
     @staticmethod
-    def revisits(act: Action, order: tuple[int, ...], seen: set[tuple[int, ...]]) -> bool:
+    def revisits(
+        act: Action, order: tuple[int, ...], seen: set[tuple[int, ...]]
+    ) -> bool:
         """Whether a rearrange would put the jokers back in an order already visited."""
         if act.kind != "rearrange":
             return False
@@ -276,12 +278,15 @@ class GameRunner:
             td = time.perf_counter()
             # heuristic dropout drawn before generating: a decision whose
             # candidates will all be shown unscored skips the expert's valuations
+            predraw = getattr(self.policy, "predraw_drop", None)
             light = (
                 getattr(self.gen, "supports_light", False)
-                and hasattr(self.policy, "predraw_drop")
-                and self.policy.predraw_drop(st)
+                and callable(predraw)
+                and predraw(st)
             )
-            dec: Decision = self.gen.decide(gs, light=True) if light else self.gen.decide(gs)
+            dec: Decision = (
+                self.gen.decide(gs, light=True) if light else self.gen.decide(gs)
+            )
             dec_s = time.perf_counter() - td
             res.decide_seconds += dec_s
             order = tuple(j.id for j in dec.run.jokers)
@@ -341,7 +346,9 @@ class GameRunner:
                     res.error_log.append(f"{st}:{act.label}:{e.name}:{e.message[:80]}")
                 gs = self.call("gamestate")
         res.seconds = time.monotonic() - t0
-        res.won = bool(gs.get("won")) and gs.get("state") != "GAME_OVER" and not step_limited
+        res.won = (
+            bool(gs.get("won")) and gs.get("state") != "GAME_OVER" and not step_limited
+        )
         res.ante = int(gs.get("ante_num", 0) or 0)
         res.round = int(gs.get("round_num", 0) or 0)
         res.money = int(gs.get("money", 0) or 0)
