@@ -1,5 +1,7 @@
 """Linux platform launcher (Steam/Proton)."""
 
+import asyncio
+import fcntl
 import os
 import signal
 import subprocess
@@ -132,6 +134,38 @@ class LinuxLauncher(BaseLauncher):
         # to; its log still goes to the Mods/lovely/log directory.
         return [config.love_path, "run", balatro_exe, "--disable-console"]
 
+    async def start(self, config: Config, session_dir: Path) -> subprocess.Popen:
+        """Launch one at a time per prefix, each in a later second than the last.
+
+        lovely names its log by the second it starts (lovely-<date>-<HH.MM.SS>
+        .log) and cannot initialise when that file already exists, so a second
+        instance starting in the same second in the same prefix never comes up
+        (parallel test workers hit this at random). A lock file in the prefix,
+        held across processes, keeps the next launch waiting until this
+        instance's log exists and the clock is into the next second.
+        """
+        compat_data = _compat_data_path()
+        if compat_data is None or not compat_data.is_dir():
+            return await super().start(config, session_dir)
+        lock = await asyncio.to_thread(
+            _acquire, compat_data / ".balatrobot-launch.lock"
+        )
+        try:
+            log_dir = compat_data / LOVELY_LOG_DIR
+            before = _names(log_dir)
+            process = await super().start(config, session_dir)
+            deadline = time.monotonic() + LAUNCH_LOG_TIMEOUT
+            while (
+                time.monotonic() < deadline
+                and process.poll() is None
+                and not (_names(log_dir) - before)
+            ):
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(1.05 - time.time() % 1.0)  # into the next second
+            return process
+        finally:
+            os.close(lock)
+
     def cleanup(self, config: Config) -> None:
         """Stop this instance's Wine processes; shut the prefix down after the last.
 
@@ -155,6 +189,28 @@ class LinuxLauncher(BaseLauncher):
         _stop_pids(_instance_pids(config.port, compat_data))
         if compat_data is not None and not _instance_pids(None, compat_data):
             _shutdown_prefix(config, compat_data)
+
+
+# lovely's log directory inside a Proton compat data dir
+LOVELY_LOG_DIR = Path(
+    "pfx/drive_c/users/steamuser/AppData/Roaming/Balatro/Mods/lovely/log"
+)
+# how long a launch may hold the next one back waiting for its lovely log
+LAUNCH_LOG_TIMEOUT = 20.0
+
+
+def _acquire(path: Path) -> int:
+    """Open path and take an exclusive flock on it (blocks); returns the fd."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    return fd
+
+
+def _names(directory: Path) -> set[str]:
+    try:
+        return set(os.listdir(directory))
+    except OSError:
+        return set()
 
 
 def _compat_data_path() -> Path | None:
