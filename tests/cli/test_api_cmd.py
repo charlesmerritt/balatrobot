@@ -37,6 +37,26 @@ class TestApiCommand:
         result = runner.invoke(app, ["api", "start", params, "--port", str(cli_port)])
         assert result.exit_code == 0
 
+    def test_api_screenshots_before_and_after(self, cli_port: int, balatro_client: BalatroClient, tmp_path):
+        """--screenshots saves the game screen before and after the call."""
+        balatro_client.call("menu")
+        params = json.dumps({"deck": "RED", "stake": "WHITE"})
+        shots = tmp_path / "shots"
+        result = runner.invoke(app, ["api", "start", params, "--port", str(cli_port), "--screenshots", str(shots)])
+        assert result.exit_code == 0
+        for name in ("start-before.png", "start-after.png"):
+            png = shots / name
+            assert png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+            assert f"Screenshot: {png.resolve()}" in result.output
+
+    def test_api_screenshots_after_an_error(self, cli_port: int, balatro_client: BalatroClient, tmp_path):
+        """The after screenshot is saved when the call fails too."""
+        balatro_client.call("menu")
+        result = runner.invoke(app, ["api", "buy", '{"card": 0}', "--port", str(cli_port), "--screenshots", str(tmp_path)])
+        assert result.exit_code == 1
+        assert (tmp_path / "buy-before.png").exists()
+        assert (tmp_path / "buy-after.png").exists()
+
     # --- Method validation tests ---
 
     def test_api_invalid_method(self, cli_port: int):

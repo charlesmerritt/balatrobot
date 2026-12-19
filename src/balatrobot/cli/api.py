@@ -2,6 +2,7 @@
 
 import json
 from enum import StrEnum
+from pathlib import Path
 from typing import Annotated
 
 import httpx
@@ -41,6 +42,14 @@ def api(
     params: Annotated[str, typer.Argument(help="JSON params object")] = "{}",
     host: Annotated[str, typer.Option(help="Server hostname")] = "127.0.0.1",
     port: Annotated[int, typer.Option(help="Server port")] = 12346,
+    screenshots: Annotated[
+        Path | None,
+        typer.Option(
+            help="Directory to save a screenshot of the game before and after the call "
+            "(<method>-before.png, <method>-after.png), to compare what the game shows "
+            "with what the API reports",
+        ),
+    ] = None,
 ) -> None:
     """Call API endpoint on a running BalatroBot server."""
     # Validate JSON params
@@ -53,7 +62,14 @@ def api(
     # Make API call
     client = BalatroClient(host=host, port=port)
     try:
-        result = client.call(method.value, params_dict)
+        if screenshots is not None:
+            _screenshot(client, screenshots, f"{method.value}-before.png")
+        try:
+            result = client.call(method.value, params_dict)
+        finally:
+            if screenshots is not None:
+                # after the call, whether it succeeded or not
+                _screenshot(client, screenshots, f"{method.value}-after.png")
         typer.echo(json.dumps(result, indent=2))
     except APIError as e:
         typer.echo(f"Error: {e.name} - {e.message}", err=True)
@@ -61,3 +77,11 @@ def api(
     except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPStatusError) as e:
         typer.echo(f"Error: Connection failed - {e}", err=True)
         raise typer.Exit(code=1)
+
+
+def _screenshot(client: BalatroClient, directory: Path, name: str) -> None:
+    """Save a screenshot of the game to directory/name (the game writes the file)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = (directory / name).resolve()
+    client.call("screenshot", {"path": str(path)})
+    typer.echo(f"Screenshot: {path}", err=True)
