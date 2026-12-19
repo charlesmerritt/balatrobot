@@ -6,7 +6,7 @@ import pytest
 
 from balatrobot.config import Config
 from balatrobot.platforms import VALID_PLATFORMS, get_launcher
-from balatrobot.platforms.linux import LinuxLauncher
+from balatrobot.platforms.linux import LinuxLauncher, _instance_pids
 from balatrobot.platforms.macos import MacOSLauncher
 from balatrobot.platforms.native import NativeLauncher
 from balatrobot.platforms.windows import WindowsLauncher
@@ -101,6 +101,47 @@ class TestMacOSLauncher:
 @pytest.mark.skipif(not IS_LINUX, reason="Linux only")
 class TestLinuxLauncher:
     """Tests for Linux launcher (Linux only)."""
+
+    @staticmethod
+    def _fake_proc(tmp_path, procs):
+        """A fake /proc: {pid: (cmdline args, environ entries)}."""
+        for pid, (cmd, env) in procs.items():
+            d = tmp_path / str(pid)
+            d.mkdir()
+            (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in cmd) + b"\0")
+            (d / "environ").write_bytes(b"\0".join(e.encode() for e in env) + b"\0")
+        (tmp_path / "self").mkdir()  # non-numeric entries are skipped
+        return tmp_path
+
+    def test_instance_pids_only_this_instances_game(self, tmp_path):
+        """Cleanup stops one instance's Balatro.exe, never the prefix's shared services.
+
+        The first instance's port is also in the environment of the services
+        it started (wineserver, explorer.exe, ...), which every instance in the
+        prefix uses.
+        """
+        proc = self._fake_proc(
+            tmp_path,
+            {
+                10: (
+                    ["steam.exe", "Balatro.exe", "--disable-console"],
+                    ["BALATROBOT_PORT=1001"],
+                ),
+                11: (
+                    ["Z:\\Balatro.exe", "--disable-console"],
+                    ["BALATROBOT_PORT=1001"],
+                ),
+                12: (["wineserver"], ["BALATROBOT_PORT=1001"]),
+                13: (["C:\\windows\\system32\\explorer.exe"], ["BALATROBOT_PORT=1001"]),
+                20: (["Z:\\Balatro.exe"], ["BALATROBOT_PORT=10012"]),
+                30: (
+                    ["Balatro.exe"],
+                    ["HOME=/home/x"],
+                ),  # a game balatrobot did not launch
+            },
+        )
+        assert sorted(_instance_pids(1001, proc)) == [10, 11]
+        assert sorted(_instance_pids(None, proc)) == [10, 11, 20]
 
     def test_validate_paths_missing_steam_root(self, tmp_path, monkeypatch):
         """Raises RuntimeError when Steam root not found."""

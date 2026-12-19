@@ -1,7 +1,9 @@
 """Linux platform launcher (Steam/Proton)."""
 
 import os
+import signal
 import subprocess
+import time
 from pathlib import Path
 
 from balatrobot.config import Config
@@ -131,36 +133,104 @@ class LinuxLauncher(BaseLauncher):
         return [config.love_path, "run", balatro_exe, "--disable-console"]
 
     def cleanup(self, config: Config) -> None:
-        """Shut down the Wine prefix via wineserver -k.
+        """Stop this instance's Wine processes; shut the prefix down after the last.
 
-        Proton/Wine double-forks its children away from the original
-        process group, so process.terminate() alone leaves orphans.
-        wineserver -k cleanly terminates all Wine processes and
-        closes display connections so the compositor removes windows.
+        Proton/Wine double-forks its children away from the original process
+        group, so process.terminate() alone leaves orphans. Every instance in
+        the prefix shares one wineserver, though, so `wineserver -k` would stop
+        all of them (parallel test workers lost their instance whenever another
+        worker stopped one). An instance's own processes are those with
+        Balatro.exe on the command line and its BALATROBOT_PORT in their
+        environment; the prefix's shared services carry the port of whichever
+        instance started them, so the port alone is not enough. Once no
+        instance is left, `wineserver -k` closes the rest (and its windows).
         """
         if config.love_path is None:
             return
+        _stop_pids(_instance_pids(config.port))
+        if not _instance_pids(None):
+            _shutdown_prefix(config)
 
-        # wineserver lives next to the proton script
-        proton_dir = Path(config.love_path).parent
-        wineserver = proton_dir / "files" / "bin" / "wineserver"
-        if not wineserver.is_file():
-            return
 
-        # WINEPREFIX is inside the Steam compat data directory
-        steam_root = _detect_steam_root()
-        if not steam_root:
-            return
-        compat_data = _detect_compat_data_path(steam_root)
-        if not compat_data:
-            return
-        wineprefix = compat_data / "pfx"
-        if not wineprefix.is_dir():
-            return
+def _instance_pids(port: int | None, proc: Path = Path("/proc")) -> list[int]:
+    """Pids of balatrobot's Balatro.exe processes (steam.exe wrapper included).
 
-        subprocess.run(
-            [str(wineserver), "-k"],
-            env={"WINEPREFIX": str(wineprefix)},
-            capture_output=True,
-            timeout=10,
-        )
+    port: only those of the instance on this port; None: any instance.
+    """
+    want = b"BALATROBOT_PORT=" + (str(port).encode() if port is not None else b"")
+    pids = []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmdline = (entry / "cmdline").read_bytes()
+            environ = (entry / "environ").read_bytes()
+        except OSError:
+            continue
+        if b"Balatro.exe" not in cmdline:
+            continue
+        entries = environ.split(b"\0")
+        if port is None:
+            ok = any(e.startswith(want) for e in entries)
+        else:
+            ok = want in entries
+        if ok:
+            pids.append(int(entry.name))
+    return pids
+
+
+def _stop_pids(pids: list[int], timeout: float = 5.0) -> None:
+    """SIGTERM the pids, then SIGKILL any still alive after timeout seconds."""
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    deadline = time.monotonic() + timeout
+    alive = list(pids)
+    while alive and time.monotonic() < deadline:
+        time.sleep(0.1)
+        alive = [pid for pid in alive if _alive(pid)]
+    for pid in alive:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _shutdown_prefix(config: Config) -> None:
+    """`wineserver -k` on balatrobot's Wine prefix: stops every Wine process in it."""
+    if config.love_path is None:
+        return
+
+    # wineserver lives next to the proton script
+    proton_dir = Path(config.love_path).parent
+    wineserver = proton_dir / "files" / "bin" / "wineserver"
+    if not wineserver.is_file():
+        return
+
+    # WINEPREFIX is inside the Steam compat data directory
+    steam_root = _detect_steam_root()
+    if not steam_root:
+        return
+    compat_data = _detect_compat_data_path(steam_root)
+    if not compat_data:
+        return
+    wineprefix = compat_data / "pfx"
+    if not wineprefix.is_dir():
+        return
+
+    subprocess.run(
+        [str(wineserver), "-k"],
+        env={"WINEPREFIX": str(wineprefix)},
+        capture_output=True,
+        timeout=10,
+    )
