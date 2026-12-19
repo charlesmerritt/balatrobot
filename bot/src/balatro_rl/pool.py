@@ -71,7 +71,7 @@ class NativeInstance:
     runtime: Path = RUNTIME
     fast: bool = True
     headless: bool = True
-    # runtime patch 3 (HANDOFF gotcha 17): drop the per-frame LONG DT print and
+    # src/lua/utils/runtime.lua (HANDOFF gotcha 17): drop the per-frame LONG DT print and
     # block in socket.select while idle instead of spinning at 100% CPU.
     # Off by default so older experiments stay comparable; --speed turns on.
     quiet_dt: bool = False
