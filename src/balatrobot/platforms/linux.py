@@ -144,20 +144,42 @@ class LinuxLauncher(BaseLauncher):
         environment; the prefix's shared services carry the port of whichever
         instance started them, so the port alone is not enough. Once no
         instance is left, `wineserver -k` closes the rest (and its windows).
+
+        Both act on the prefix this process launched into (its
+        STEAM_COMPAT_DATA_PATH, as build_env passes it on), so a run with its
+        own prefix never reaches the shared one.
         """
         if config.love_path is None:
             return
-        _stop_pids(_instance_pids(config.port))
-        if not _instance_pids(None):
-            _shutdown_prefix(config)
+        compat_data = _compat_data_path()
+        _stop_pids(_instance_pids(config.port, compat_data))
+        if compat_data is not None and not _instance_pids(None, compat_data):
+            _shutdown_prefix(config, compat_data)
 
 
-def _instance_pids(port: int | None, proc: Path = Path("/proc")) -> list[int]:
-    """Pids of balatrobot's Balatro.exe processes (steam.exe wrapper included).
+def _compat_data_path() -> Path | None:
+    """The Proton compat data dir instances launch into: STEAM_COMPAT_DATA_PATH
+    if set (build_env keeps it), else the detected one."""
+    if "STEAM_COMPAT_DATA_PATH" in os.environ:
+        return Path(os.environ["STEAM_COMPAT_DATA_PATH"])
+    steam_root = _detect_steam_root()
+    return _detect_compat_data_path(steam_root) if steam_root else None
+
+
+def _instance_pids(
+    port: int | None, compat_data: Path | None, proc: Path = Path("/proc")
+) -> list[int]:
+    """Pids of balatrobot's Balatro.exe processes (steam.exe wrapper included)
+    in the prefix of compat_data (any prefix when None).
 
     port: only those of the instance on this port; None: any instance.
     """
     want = b"BALATROBOT_PORT=" + (str(port).encode() if port is not None else b"")
+    prefix = (
+        b"STEAM_COMPAT_DATA_PATH=" + str(compat_data).encode()
+        if compat_data is not None
+        else None
+    )
     pids = []
     for entry in proc.iterdir():
         if not entry.name.isdigit():
@@ -174,7 +196,7 @@ def _instance_pids(port: int | None, proc: Path = Path("/proc")) -> list[int]:
             ok = any(e.startswith(want) for e in entries)
         else:
             ok = want in entries
-        if ok:
+        if ok and (prefix is None or prefix in entries):
             pids.append(int(entry.name))
     return pids
 
@@ -206,8 +228,8 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def _shutdown_prefix(config: Config) -> None:
-    """`wineserver -k` on balatrobot's Wine prefix: stops every Wine process in it."""
+def _shutdown_prefix(config: Config, compat_data: Path) -> None:
+    """`wineserver -k` on the Wine prefix in compat_data: stops every Wine process in it."""
     if config.love_path is None:
         return
 
@@ -218,12 +240,6 @@ def _shutdown_prefix(config: Config) -> None:
         return
 
     # WINEPREFIX is inside the Steam compat data directory
-    steam_root = _detect_steam_root()
-    if not steam_root:
-        return
-    compat_data = _detect_compat_data_path(steam_root)
-    if not compat_data:
-        return
     wineprefix = compat_data / "pfx"
     if not wineprefix.is_dir():
         return
