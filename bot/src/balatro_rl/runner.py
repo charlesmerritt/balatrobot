@@ -23,7 +23,8 @@ import time
 from dataclasses import asdict, dataclass, field
 
 from balatro_rl.actions import Action, Decision, Policy
-from balatro_rl.client import BalatroError, Client
+from balatro_rl.client import BalatroError, GameClient
+from balatro_rl.state import area_cards, as_dict
 
 DECISION_PHASES = (
     "BLIND_SELECT",
@@ -70,18 +71,16 @@ class GameResult:
 
 
 def _hand_size_ready(gs: dict) -> bool:
-    hand = gs.get("hand") if isinstance(gs.get("hand"), dict) else {}
-    cards = hand.get("cards") if isinstance(hand.get("cards"), list) else []
-    limit = int(hand.get("limit", 8) or 8)
-    deck = gs.get("cards") if isinstance(gs.get("cards"), dict) else {}
-    deck_n = len(deck.get("cards") or []) if isinstance(deck.get("cards"), list) else 0
+    cards = area_cards(gs, "hand")
+    limit = int(as_dict(gs.get("hand")).get("limit", 8) or 8)
+    deck_n = len(area_cards(gs, "cards"))
     return len(cards) >= min(limit, len(cards) + deck_n)
 
 
 class GameRunner:
     def __init__(
         self,
-        client: Client,
+        client: GameClient,
         generator,  # Expert-like: decide(gs) -> Decision
         policy: Policy,
         log_file=None,
@@ -113,27 +112,20 @@ class GameRunner:
         gs = self.call("gamestate")
         st = gs.get("state")
         if st == "SELECTING_HAND":
-            rnd = gs.get("round") if isinstance(gs.get("round"), dict) else {}
+            rnd = as_dict(gs.get("round"))
             first = (
                 int(rnd.get("hands_played", 0) or 0) == 0
                 and int(rnd.get("discards_used", 0) or 0) == 0
             )
-            jokers = (
-                (gs.get("jokers") or {}).get("cards")
-                if isinstance(gs.get("jokers"), dict)
-                else []
+            cert = any(
+                as_dict(j).get("key") == "j_certificate"
+                for j in area_cards(gs, "jokers")
             )
-            cert = any((j or {}).get("key") == "j_certificate" for j in (jokers or []))
             if first:
                 deadline = time.monotonic() + (2.0 if cert else 0.6)
                 while time.monotonic() < deadline:
-                    hand = gs.get("hand") if isinstance(gs.get("hand"), dict) else {}
-                    n = (
-                        len(hand.get("cards") or [])
-                        if isinstance(hand.get("cards"), list)
-                        else 0
-                    )
-                    limit = int(hand.get("limit", 8) or 8)
+                    n = len(area_cards(gs, "hand"))
+                    limit = int(as_dict(gs.get("hand")).get("limit", 8) or 8)
                     if (cert and n > limit) or (not cert and _hand_size_ready(gs)):
                         break
                     time.sleep(0.1)
@@ -141,9 +133,8 @@ class GameRunner:
                     if gs.get("state") != "SELECTING_HAND":
                         break
         elif st == "SMODS_BOOSTER_OPENED":
-            pack = gs.get("pack") if isinstance(gs.get("pack"), dict) else {}
-            cards = pack.get("cards") if isinstance(pack.get("cards"), list) else []
-            if cards and cards[0].get("set") in ("TAROT", "SPECTRAL"):
+            cards = area_cards(gs, "pack")
+            if cards and as_dict(cards[0]).get("set") in ("TAROT", "SPECTRAL"):
                 deadline = time.monotonic() + 3.0
                 while time.monotonic() < deadline and not _hand_size_ready(gs):
                     time.sleep(0.1)
@@ -320,19 +311,14 @@ class GameRunner:
         res.ante = int(gs.get("ante_num", 0) or 0)
         res.round = int(gs.get("round_num", 0) or 0)
         res.money = int(gs.get("money", 0) or 0)
-        jk = gs.get("jokers") if isinstance(gs.get("jokers"), dict) else {}
-        res.jokers = (
-            [c.get("key") for c in (jk.get("cards") or [])]
-            if isinstance(jk.get("cards"), list)
-            else []
-        )
-        hands = gs.get("hands") if isinstance(gs.get("hands"), dict) else {}
+        res.jokers = [as_dict(c).get("key") for c in area_cards(gs, "jokers")]
+        hands = as_dict(gs.get("hands"))
         res.levels = {
             k: v.get("level")
             for k, v in hands.items()
             if isinstance(v, dict) and v.get("level", 1) > 1
         }
-        rnd = gs.get("round") if isinstance(gs.get("round"), dict) else {}
+        rnd = as_dict(gs.get("round"))
         res.death = dict(last_hand_state or {})
         res.death["final_chips"] = rnd.get("chips")
         res.reason = "won" if res.won else "lost"

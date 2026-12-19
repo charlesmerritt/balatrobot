@@ -29,7 +29,7 @@ from balatro_rl.planner import Planner, PlayCand, main_suit
 from balatro_rl.scoring import PLANET_HAND
 from balatro_rl.shop import UTILITY, BuildEval, Valuer, deck_of, joker_from_item
 from balatro_rl.sim import Ctx
-from balatro_rl.state import _canon_key, parse
+from balatro_rl.state import _canon_key, as_dict, parse
 
 FLUSH_TYPES = ("Flush", "Straight Flush", "Flush House", "Flush Five")
 HAND_PLANET = {v: k for k, v in PLANET_HAND.items()}
@@ -680,8 +680,8 @@ class Expert:
     @staticmethod
     def playing_card_value(it, ms: str, fl: bool) -> float:
         raw = it.raw or {}
-        val = raw.get("value") if isinstance(raw.get("value"), dict) else {}
-        mod = raw.get("modifier") if isinstance(raw.get("modifier"), dict) else {}
+        val = as_dict(raw.get("value"))
+        mod = as_dict(raw.get("modifier"))
         v = -0.004
         suit = val.get("suit")
         enh = mod.get("enhancement")

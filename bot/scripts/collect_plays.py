@@ -178,11 +178,15 @@ class Worker:
         by_suit: dict[str, list[int]] = {}
         for i in known:
             by_suit.setdefault(hand[i].suit, []).append(i)
-        best_suit = max(by_suit.values(), key=len, default=[])
+        best_suit: list[int] = []  # the first longest, as max(key=len) picks
+        for cards in by_suit.values():
+            if len(cards) > len(best_suit):
+                best_suit = cards
         if len(best_suit) >= 4 or (
             len(best_suit) == 3 and run.round.discards_left >= 2
         ):
-            return set(sorted(best_suit, key=lambda i: -hand[i].nominal)[:5])
+            ordered = sorted(best_suit, key=lambda i: hand[i].nominal, reverse=True)
+            return set(ordered[:5])
         ranks: dict[int, list[int]] = {}
         for i in known:
             ranks.setdefault(hand[i].rank_id, []).append(i)

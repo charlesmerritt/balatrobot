@@ -92,7 +92,7 @@ def build(runs: list[str], out: Path, version: int = 1) -> None:
             for k, a in enumerate(alist):
                 n_games += 1
                 won = -1.0
-                if k == valid_k:
+                if k == valid_k and rec is not None:
                     won = 1.0 if rec["won"] else 0.0
                     n_valid += 1
                 gkey = zlib.crc32(f"{run}/{g}/{k}".encode())

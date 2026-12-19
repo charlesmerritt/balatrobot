@@ -191,7 +191,7 @@ def test_clock_times_roll_over_midnight():
         {"time": "bad"},
     ]
     fill_clock_times(lines, anchor)
-    got = [datetime.fromtimestamp(ln["t"]) if ln["t"] else None for ln in lines]
+    got = [datetime.fromtimestamp(float(ln["t"])) if ln["t"] else None for ln in lines]
     assert got[0] == datetime(2026, 10, 25, 20, 24, 8)
     assert got[1] == datetime(2026, 10, 25, 23, 59, 0)
     assert got[2] == datetime(2026, 10, 26, 0, 10, 0)
@@ -262,7 +262,16 @@ def test_snapshot_critic_survival_and_phase(runs: Path):
     sv = snap["learning"]["survival_run"]
     assert sv["first"] is None and sv["k"] == 10
     reach = {r["label"]: r["hits"] for r in sv["last"]}
-    assert reach == {"A2": 10, "A3": 10, "A4": 10, "A5": 10, "A6": 9, "A7": 7, "A8": 6, "Won": 4}
+    assert reach == {
+        "A2": 10,
+        "A3": 10,
+        "A4": 10,
+        "A5": 10,
+        "A6": 9,
+        "A7": 7,
+        "A8": 6,
+        "Won": 4,
+    }
     d = snap["learning"]["depth_run"][-1]
     # losses: A5 Wall 14, A6 Wall 17, A6 Big 16, A7 Wall 20, A8 boss 23, A8 Big 22; 4 wins x 24
     assert d["m"] == pytest.approx((14 + 17 + 16 + 20 + 23 + 22 + 96) / 10)
@@ -459,7 +468,8 @@ def test_watch_a_game_api(runs: Path):
         code, st = _post(base, "/api/watch", {"run": "child"})
         assert code == 200 and len(launched) == 3 and st["state"] == "playing"
     finally:
-        srv.spectator.stop()
+        if srv.spectator is not None:
+            srv.spectator.stop()
         srv.shutdown()
         srv.server_close()
 
@@ -496,3 +506,13 @@ def test_http_api(runs: Path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_post_paths_name_every_route():
+    # do_POST answers 404 for paths outside POST_PATHS before it builds the routes
+    from typing import Any, cast
+
+    from balatro_rl.dashboard.server import POST_PATHS, _routes
+
+    none = cast(Any, None)
+    assert set(_routes(none, none, none)) == set(POST_PATHS)

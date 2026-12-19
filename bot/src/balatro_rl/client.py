@@ -4,7 +4,7 @@ import http.client
 import json
 import random
 import time
-from typing import Any
+from typing import Any, Protocol
 
 
 class BalatroError(Exception):
@@ -17,6 +17,14 @@ class BalatroError(Exception):
         self.name = (error.get("data") or {}).get("name", "")
         self.message = error.get("message", "")
         super().__init__(f"{method}({params}) -> {self.name}: {self.message}")
+
+
+class GameClient(Protocol):
+    """What a GameRunner needs of a client (Client, or a test fake)."""
+
+    def call(self, method: str, params: dict | None = None) -> Any: ...
+
+    def new_run(self, deck: str, stake: str, *, seed: str | None = None) -> dict: ...
 
 
 class Client:

@@ -44,13 +44,13 @@ HAND_NAMES = (
 _EXTRA_CHIPS_RE = re.compile(r"\+(\d+) extra chips?")
 
 
-def _obj(x: Any) -> dict:
+def as_dict(x: Any) -> dict:
     """Lua empty tables arrive as []; treat anything non-dict as {}."""
     return x if isinstance(x, dict) else {}
 
 
-def _area_cards(gs: dict, key: str) -> list[dict]:
-    area = _obj(gs.get(key))
+def area_cards(gs: dict, key: str) -> list[dict]:
+    area = as_dict(gs.get(key))
     cards = area.get("cards")
     return cards if isinstance(cards, list) else []
 
@@ -114,9 +114,9 @@ class PlayingCard:
 
     @staticmethod
     def from_json(c: dict, mask_hidden: bool = True) -> PlayingCard:
-        value = _obj(c.get("value"))
-        mod = _obj(c.get("modifier"))
-        st = _obj(c.get("state"))
+        value = as_dict(c.get("value"))
+        mod = as_dict(c.get("modifier"))
+        st = as_dict(c.get("state"))
         hidden = bool(st.get("hidden"))
         if hidden and mask_hidden:
             return PlayingCard.unknown(int(c.get("id", 0)))
@@ -170,14 +170,14 @@ class Joker:
 
     @staticmethod
     def from_json(c: dict) -> Joker:
-        mod = _obj(c.get("modifier"))
-        st = _obj(c.get("state"))
-        cost = _obj(c.get("cost"))
+        mod = as_dict(c.get("modifier"))
+        st = as_dict(c.get("state"))
+        cost = as_dict(c.get("cost"))
         return Joker(
             id=int(c.get("id", 0)),
             key=c.get("key", ""),
             label=c.get("label", ""),
-            effect=_obj(c.get("value")).get("effect") or "",
+            effect=as_dict(c.get("value")).get("effect") or "",
             edition=mod.get("edition"),
             debuff=bool(st.get("debuff")),
             eternal=bool(mod.get("eternal")),
@@ -201,16 +201,16 @@ class Consumable:
 
     @staticmethod
     def from_json(c: dict) -> Consumable:
-        mod = _obj(c.get("modifier"))
+        mod = as_dict(c.get("modifier"))
         return Consumable(
             id=int(c.get("id", 0)),
             key=c.get("key", ""),
             set=c.get("set", ""),
             label=c.get("label", ""),
-            effect=_obj(c.get("value")).get("effect") or "",
+            effect=as_dict(c.get("value")).get("effect") or "",
             edition=mod.get("edition"),
-            debuff=bool(_obj(c.get("state")).get("debuff")),
-            sell=int(_obj(c.get("cost")).get("sell", 0)),
+            debuff=bool(as_dict(c.get("state")).get("debuff")),
+            sell=int(as_dict(c.get("cost")).get("sell", 0)),
         )
 
 
@@ -234,9 +234,9 @@ class ShopItem:
             key=c.get("key", ""),
             set=c.get("set", ""),
             label=c.get("label", ""),
-            effect=_obj(c.get("value")).get("effect") or "",
-            cost=int(_obj(c.get("cost")).get("buy", 0)),
-            edition=_obj(c.get("modifier")).get("edition"),
+            effect=as_dict(c.get("value")).get("effect") or "",
+            cost=int(as_dict(c.get("cost")).get("buy", 0)),
+            edition=as_dict(c.get("modifier")).get("edition"),
             raw=c,
         )
 
@@ -334,10 +334,10 @@ def _canon_key(c: PlayingCard) -> tuple:
 
 def parse(gs: dict, mask_hidden: bool = True) -> Run:
     """Parse a gamestate dict. Never touches `gs["seed"]`."""
-    rnd = _obj(gs.get("round"))
+    rnd = as_dict(gs.get("round"))
     hands = {}
-    for name, h in _obj(gs.get("hands")).items():
-        h = _obj(h)
+    for name, h in as_dict(gs.get("hands")).items():
+        h = as_dict(h)
         hands[name] = HandLevel(
             chips=int(h.get("chips", 0)),
             mult=int(h.get("mult", 0)),
@@ -347,8 +347,8 @@ def parse(gs: dict, mask_hidden: bool = True) -> Run:
             order=int(h.get("order", 0)),
         )
     blinds = {}
-    for k, b in _obj(gs.get("blinds")).items():
-        b = _obj(b)
+    for k, b in as_dict(gs.get("blinds")).items():
+        b = as_dict(b)
         blinds[k] = BlindInfo(
             type=b.get("type", k.upper()),
             name=b.get("name", ""),
@@ -358,17 +358,17 @@ def parse(gs: dict, mask_hidden: bool = True) -> Run:
             tag_name=b.get("tag_name", ""),
             tag_effect=b.get("tag_effect", ""),
         )
-    hand_area = _obj(gs.get("hand"))
-    hand = [PlayingCard.from_json(c, mask_hidden) for c in _area_cards(gs, "hand")]
+    hand_area = as_dict(gs.get("hand"))
+    hand = [PlayingCard.from_json(c, mask_hidden) for c in area_cards(gs, "hand")]
     deck_cards = [
-        PlayingCard.from_json(c, mask_hidden=False) for c in _area_cards(gs, "cards")
+        PlayingCard.from_json(c, mask_hidden=False) for c in area_cards(gs, "cards")
     ]
     deck = Counter(c.kind() for c in deck_cards)
     unseen = Counter(deck)
     unseen_list = [replace(c, id=0, hidden=False, forced=False) for c in deck_cards]
     if mask_hidden:
-        for c in _area_cards(gs, "hand"):
-            if _obj(c.get("state")).get("hidden"):
+        for c in area_cards(gs, "hand"):
+            if as_dict(c.get("state")).get("hidden"):
                 hc = PlayingCard.from_json(c, mask_hidden=False)
                 unseen[hc.kind()] += 1
                 unseen_list.append(replace(hc, id=0, hidden=False, forced=False))
@@ -392,24 +392,22 @@ def parse(gs: dict, mask_hidden: bool = True) -> Run:
             reroll_cost=int(rnd.get("reroll_cost", 0)),
         ),
         blinds=blinds,
-        jokers=[Joker.from_json(c) for c in _area_cards(gs, "jokers")],
-        joker_limit=int(_obj(gs.get("jokers")).get("limit", 5)),
-        consumables=[Consumable.from_json(c) for c in _area_cards(gs, "consumables")],
-        consumable_limit=int(_obj(gs.get("consumables")).get("limit", 2)),
+        jokers=[Joker.from_json(c) for c in area_cards(gs, "jokers")],
+        joker_limit=int(as_dict(gs.get("jokers")).get("limit", 5)),
+        consumables=[Consumable.from_json(c) for c in area_cards(gs, "consumables")],
+        consumable_limit=int(as_dict(gs.get("consumables")).get("limit", 2)),
         hand=hand,
         hand_limit=int(hand_area.get("limit", 8)),
         highlighted_limit=int(hand_area.get("highlighted_limit", 5)),
         deck=deck,
         deck_size=len(deck_cards),
         unseen=unseen,
-        shop=[ShopItem.from_json(i, c) for i, c in enumerate(_area_cards(gs, "shop"))],
+        shop=[ShopItem.from_json(i, c) for i, c in enumerate(area_cards(gs, "shop"))],
         vouchers=[
-            ShopItem.from_json(i, c) for i, c in enumerate(_area_cards(gs, "vouchers"))
+            ShopItem.from_json(i, c) for i, c in enumerate(area_cards(gs, "vouchers"))
         ],
-        packs=[
-            ShopItem.from_json(i, c) for i, c in enumerate(_area_cards(gs, "packs"))
-        ],
-        pack=[ShopItem.from_json(i, c) for i, c in enumerate(_area_cards(gs, "pack"))],
+        packs=[ShopItem.from_json(i, c) for i, c in enumerate(area_cards(gs, "packs"))],
+        pack=[ShopItem.from_json(i, c) for i, c in enumerate(area_cards(gs, "pack"))],
         used_vouchers=frozenset(uv.keys()) if isinstance(uv, dict) else frozenset(),
         unseen_cards=unseen_list,
     )

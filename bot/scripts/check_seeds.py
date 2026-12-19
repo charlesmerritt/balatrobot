@@ -17,7 +17,7 @@ from balatro_rl.pool import NativeInstance, set_port_range
 n_inst = int(sys.argv[1]) if len(sys.argv) > 1 else 4
 runs = int(sys.argv[2]) if len(sys.argv) > 2 else 8
 set_port_range(17000, 17900)
-seeds: list[str] = []
+seeds: list[str | None] = []
 lock = threading.Lock()
 
 

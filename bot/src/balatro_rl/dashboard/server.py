@@ -39,6 +39,18 @@ from .spectate import Spectator
 
 PAGE = Path(__file__).with_name("index.html")
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
+POST_PATHS = (
+    "/api/watch",
+    "/api/watch/stop",
+    "/api/train/start",
+    "/api/train/stop",
+    "/api/train/scale",
+    "/api/seeds",
+    "/api/seeds/clear",
+    "/api/notes",
+    "/api/advisor/round",
+    "/api/advisor/settings",
+)
 MAX_BODY = 16_384
 
 
@@ -85,6 +97,34 @@ class DashboardServer(ThreadingHTTPServer):
         self.spectator = spectator
         self.control = control
         self.advisor = advisor
+
+
+def _routes(spectator: Spectator, control: Control, advisor: Advisor) -> dict:
+    """POST routes of the control panel: path -> handler of the request body
+    (the keys are POST_PATHS)."""
+    return {
+        "/api/watch": lambda b: spectator.start(b["run"], b.get("seed") or None),
+        "/api/watch/stop": lambda b: spectator.stop(),
+        "/api/train/start": lambda b: control.start(b["run"], _int(b.get("instances"))),
+        "/api/train/stop": lambda b: control.stop(b["run"]),
+        "/api/train/scale": lambda b: control.scale(
+            b["run"], _int(b.get("instances"), 0)
+        ),
+        "/api/seeds": lambda b: control.request_seeds(
+            b["run"], b.get("seeds"), b.get("mode", "probe"), _int(b.get("n"), 1)
+        ),
+        "/api/seeds/clear": lambda b: control.clear_seeds(b["run"]),
+        "/api/notes": lambda b: control.add_note(
+            b.get("title"),
+            b.get("detail", ""),
+            b.get("kind", "procedure"),
+            b.get("run") or None,
+        ),
+        "/api/advisor/round": lambda b: advisor.request(b["run"]),
+        "/api/advisor/settings": lambda b: advisor.save_settings(
+            b["run"], b.get("auto"), _int(b.get("every")), b.get("model")
+        ),
+    }
 
 
 def _int(v, default=None):
@@ -172,38 +212,12 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         srv = self.server
         path = urlsplit(self.path).path
-        routes = {
-            "/api/watch": lambda b: srv.spectator.start(
-                b["run"], b.get("seed") or None
-            ),
-            "/api/watch/stop": lambda b: srv.spectator.stop(),
-            "/api/train/start": lambda b: srv.control.start(
-                b["run"], _int(b.get("instances"))
-            ),
-            "/api/train/stop": lambda b: srv.control.stop(b["run"]),
-            "/api/train/scale": lambda b: srv.control.scale(
-                b["run"], _int(b.get("instances"), 0)
-            ),
-            "/api/seeds": lambda b: srv.control.request_seeds(
-                b["run"], b.get("seeds"), b.get("mode", "probe"), _int(b.get("n"), 1)
-            ),
-            "/api/seeds/clear": lambda b: srv.control.clear_seeds(b["run"]),
-            "/api/notes": lambda b: srv.control.add_note(
-                b.get("title"),
-                b.get("detail", ""),
-                b.get("kind", "procedure"),
-                b.get("run") or None,
-            ),
-            "/api/advisor/round": lambda b: srv.advisor.request(b["run"]),
-            "/api/advisor/settings": lambda b: srv.advisor.save_settings(
-                b["run"], b.get("auto"), _int(b.get("every")), b.get("model")
-            ),
-        }
         try:
-            if path not in routes:
+            if path not in POST_PATHS:
                 self._json(404, {"error": "not found"})
                 return
-            if srv.control is None:
+            # the three are on together (make_server), only on a loopback-bound dashboard
+            if srv.control is None or srv.spectator is None or srv.advisor is None:
                 self._json(
                     403,
                     {
@@ -229,6 +243,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": f"no run named {run!r}"})
                 return
             try:
+                routes = _routes(srv.spectator, srv.control, srv.advisor)
                 self._json(200, routes[path](body))
             except KeyError as e:
                 self._json(404, {"error": f"no run named {e.args[0]!r}"})
