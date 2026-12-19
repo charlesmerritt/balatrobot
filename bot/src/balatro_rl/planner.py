@@ -71,6 +71,14 @@ class PlayCand:
     _hl: list = field(default_factory=list, repr=False)
     _prog: list = field(default_factory=list, repr=False)
     _scores: list = field(default_factory=list, repr=False)
+    # set while planning, outside equality: the full hand indices played
+    # (forced card included), a play scored per sample (face-down cards), how
+    # its value was found ("comfortable"; None: from n and certain) and
+    # whether it got the prior bonus
+    _full: tuple[int, ...] = field(default=(), repr=False, compare=False)
+    blind: bool = field(default=False, repr=False, compare=False)
+    mode: str | None = field(default=None, repr=False, compare=False)
+    prior: bool = field(default=False, repr=False, compare=False)
 
     def features(self) -> dict:
         return {
@@ -84,10 +92,10 @@ class PlayCand:
             "money": round(self.money, 2),
             "n_mc": self.n,
             "value": round(self.value, 5),
-            "mode": getattr(
-                self, "mode", "mc" if self.n else ("win" if self.certain else "")
-            ),
-            "prior": bool(getattr(self, "prior", False)),
+            "mode": self.mode
+            if self.mode is not None
+            else ("mc" if self.n else ("win" if self.certain else "")),
+            "prior": self.prior,
         }
 
 
@@ -210,9 +218,9 @@ class Planner:
                 score_min=float(r.min) if not r.debuffed else 0.0,
                 hand_name=r.hand_name,
             )
-            pc._full = idx  # type: ignore[attr-defined]
+            pc._full = idx
             if any(not hand[i].known for i in idx):
-                pc.blind = True  # type: ignore[attr-defined]  # scored per sample
+                pc.blind = True  # scored per sample
             pc.money = self._play_money(run, idx, r, ox_names)
             pc.label = f"play {r.hand_name} {int(pc.score)}"
             plays[idx] = pc
@@ -232,12 +240,8 @@ class Planner:
         best = ranked[0]
 
         # ---- 2. immediate win ---------------------------------------------
-        winners = [
-            p for p in ranked if p.score_min >= need and not getattr(p, "blind", False)
-        ]
-        likely = [
-            p for p in ranked if p.score >= need and not getattr(p, "blind", False)
-        ]
+        winners = [p for p in ranked if p.score_min >= need and not p.blind]
+        likely = [p for p in ranked if p.score >= need and not p.blind]
         if winners or (
             likely and (run.round.hands_left <= 1 or run.round.discards_left == 0)
         ):
@@ -274,7 +278,7 @@ class Planner:
         # dump variants: same scoring core, also cycle the weakest cards
         if not ctx.psychic:
             for p in list(cands[:3]):
-                full = p._full  # type: ignore[attr-defined]
+                full = p._full
                 if len(full) >= limit:
                     continue
                 rest = [i for i in range(n) if i not in full]
@@ -297,17 +301,17 @@ class Planner:
                         p.score_min,
                         p.hand_name,
                     )
-                    q._full = idx  # type: ignore[attr-defined]
+                    q._full = idx
                     q.money = p.money
-                    q.blind = True  # type: ignore[attr-defined]
+                    q.blind = True
                 if q.score + 1e-9 >= p.score and q not in cands:
                     q.label = f"play {q.hand_name} {int(q.score)} +dump{len(add)}"
                     cands.append(q)
         if hidden and not ctx.psychic:
             # blind plays: face-down cards may complete hands (The Mark only
             # flips face cards, so they are J/Q/K there)
-            seen_full = {getattr(c, "_full", None) for c in cands}
-            bases = [c._full for c in cands[:2] if getattr(c, "_full", None)]  # type: ignore[attr-defined]
+            seen_full = {c._full for c in cands}
+            bases = [c._full for c in cands[:2] if c._full]
             bases.append(tuple(forced))
             for full in bases:
                 room = limit - len(full)
@@ -326,8 +330,8 @@ class Planner:
                     0.0,
                     base.hand_name if base else "High Card",
                 )
-                q._full = idx  # type: ignore[attr-defined]
-                q.blind = True  # type: ignore[attr-defined]
+                q._full = idx
+                q.blind = True
                 q.label = f"blind play {len(idx) - len(full)} face-down + {len(full)}"
                 cands.append(q)
         msuit = main_suit(run)
@@ -347,7 +351,7 @@ class Planner:
             )
             keep_sets = [(tuple(k.keep), k.label) for k in keeps]
             for p in cands[:3]:
-                full = p._full  # type: ignore[attr-defined]
+                full = p._full
                 r = score_run(run, list(full))
                 core = tuple(full[i] for i in r.scoring) if r.scoring else full
                 keep_sets.append((tuple(sorted(core)), f"keep_{p.hand_name}"))
@@ -381,7 +385,7 @@ class Planner:
             )
             for p in cands:
                 if p.kind == kind and (
-                    getattr(p, "_full", None) == full_idx
+                    p._full == full_idx
                     if kind == "play"
                     else p.idx == tuple(i for i in full_idx if i not in forced)
                 ):
@@ -412,7 +416,7 @@ class Planner:
             for p in cands:
                 p.p_clear = 0.99 if p is best else 0.5
                 p.value = p.p_clear + 0.004 * p.money
-                p.mode = "comfortable"  # type: ignore[attr-defined]
+                p.mode = "comfortable"
             self.last_stats = {
                 "mode": "comfortable",
                 "ms": (time.perf_counter() - t0) * 1000,
@@ -462,7 +466,7 @@ class Planner:
                 p.value -= 1e-3
             if p is prior and self.prior_bonus:
                 p.value += self.prior_bonus
-                p.prior = True  # type: ignore[attr-defined]
+                p.prior = True
         self.last_stats = {
             "mode": "mc",
             "ms": (time.perf_counter() - t0) * 1000,
@@ -542,15 +546,15 @@ class Planner:
         if p.kind == "play":
             score = p.score
             name = p.hand_name
-            if getattr(p, "blind", False):
-                full = p._full  # type: ignore[attr-defined]
+            if p.blind:
+                full = p._full
                 sel = set(full)
                 played = [hand[i] for i in sorted(full)]
                 held = [c for i, c in enumerate(hand) if i not in sel]
                 score, name, deb, _ = ctx.score(played, held, h, d, run.deck_size, ptr)
                 if deb:
                     score = 0.0
-                p._scores.append(score)  # type: ignore[attr-defined]
+                p._scores.append(score)
             prog = score
             need2 = need - score
             h -= 1

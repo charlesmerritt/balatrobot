@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from balatro_rl.dashboard import RunStore, serve_in_thread, stats
@@ -150,7 +151,7 @@ def test_control_panel(runs):  # noqa: F811
 
     ctl = Control(
         RunStore(runs),
-        launch=lambda cmd, cwd, log: launched.append((cmd, log)) or Proc(),
+        launch=lambda cmd, cwd, log: launched.append((cmd, log)) or cast(Any, Proc()),
         kill=lambda pid, sig: killed.append((pid, sig)),
         cmdline=lambda pid: [
             "python",

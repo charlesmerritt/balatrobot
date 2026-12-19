@@ -283,6 +283,7 @@ class Worker:
                 if kind == "reroll":
                     gs = c.call("reroll")
                     continue
+                assert it is not None  # every other option carries its item
                 if kind == "joker":
                     if joker_full:
                         # selling a ready Invisible Joker hangs `sell` (it

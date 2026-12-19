@@ -29,6 +29,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from balatro_rl.seed_queue import SeedQueue
 
@@ -374,7 +375,7 @@ class RunStore:
     # -- run list -----------------------------------------------------------------
 
     def runs(self) -> list[dict]:
-        out = []
+        out: list[dict[str, Any]] = []
         for name in self.names():
             rd = self._run_dir(name)
             cfg = _read_json(rd / "config.json") or {}

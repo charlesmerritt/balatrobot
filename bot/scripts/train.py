@@ -76,8 +76,9 @@ import subprocess
 import sys
 import time
 import traceback
-from collections import Counter, deque
+from collections import Counter, defaultdict, deque
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -541,7 +542,7 @@ class Learner:
         self.net.train()
         adv, ret = gae(games, vals, a.lam, a.shaping)
         adv_n = (adv - adv.mean()) / (adv.std() + 1e-8)
-        stats = Counter()
+        stats: dict[str, float] = defaultdict(float)
         nb = 0
         rng = np.random.default_rng(self.version)
         t_learn0 = time.time()
@@ -642,7 +643,7 @@ class Learner:
                 and ep_kl / max(1, ep_nb) > 1.5 * a.target_kl
             ):
                 break
-        out = {k: round(v / max(1, nb), 5) for k, v in stats.items()}
+        out: dict[str, Any] = {k: round(v / max(1, nb), 5) for k, v in stats.items()}
         out["epochs_run"] = epochs_run
         out["opt_steps"] = opt_steps
         self.counters["since_snap"] += 1
