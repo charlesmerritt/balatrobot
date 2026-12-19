@@ -112,6 +112,18 @@ endpoint = {
     -- bought pack, blind select for a pack from a skip tag.
     local return_state = G.GAME.PACK_INTERRUPT or G.STATES.SHOP
 
+    -- Closed: the pack area is gone, the game is back in that state, and the
+    -- hand an Arcana or Spectral pack dealt is back in the deck (end_consumeable
+    -- returns it through events). A select sent while those cards are still in
+    -- the hand draws onto a full hand, which leaves SMODS's old_slots unset when
+    -- no round has been drawn yet, and the game crashes (game.lua:3418).
+    local function closed()
+      return (not G.pack_cards or G.pack_cards.REMOVED)
+        and G.STATE == return_state
+        and G.STATE_COMPLETE
+        and (not G.hand or #G.hand.cards == 0)
+    end
+
     -- Validate that exactly one of card or skip is provided
     local set = 0
     if args.card then
@@ -307,11 +319,8 @@ endpoint = {
               return true
             end
           else
-            -- Pack closes - wait for return to shop
-            local pack_closed = not G.pack_cards or G.pack_cards.REMOVED
-            local back_to_shop = G.STATE == return_state and G.STATE_COMPLETE
-
-            if pack_closed and back_to_shop then
+            -- Pack closes - wait until it is closed (see closed above)
+            if closed() then
               sendDebugMessage("Return pack() after selection", "BB.ENDPOINTS")
               send_response(BB_GAMESTATE.get_gamestate())
               return true
@@ -335,10 +344,7 @@ endpoint = {
         trigger = "condition",
         blocking = false,
         func = function()
-          local pack_closed = not G.pack_cards or G.pack_cards.REMOVED
-          local back_to_shop = G.STATE == return_state and G.STATE_COMPLETE
-
-          if pack_closed and back_to_shop then
+          if closed() then
             sendDebugMessage("Return pack() after skip", "BB.ENDPOINTS")
             send_response(BB_GAMESTATE.get_gamestate())
             return true
