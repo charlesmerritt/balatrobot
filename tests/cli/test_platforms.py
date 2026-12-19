@@ -1,6 +1,7 @@
 """Tests for balatrobot.platforms module."""
 
 import platform as platform_module
+from pathlib import Path
 
 import pytest
 
@@ -118,30 +119,29 @@ class TestLinuxLauncher:
 
         The first instance's port is also in the environment of the services
         it started (wineserver, explorer.exe, ...), which every instance in the
-        prefix uses.
+        prefix uses. A run in its own prefix (another STEAM_COMPAT_DATA_PATH)
+        is never touched.
         """
+        shared = "STEAM_COMPAT_DATA_PATH=/compat/shared"
+        other = "STEAM_COMPAT_DATA_PATH=/compat/other"
+        game = ["Z:\\Balatro.exe", "--disable-console"]
         proc = self._fake_proc(
             tmp_path,
             {
-                10: (
-                    ["steam.exe", "Balatro.exe", "--disable-console"],
-                    ["BALATROBOT_PORT=1001"],
-                ),
-                11: (
-                    ["Z:\\Balatro.exe", "--disable-console"],
-                    ["BALATROBOT_PORT=1001"],
-                ),
-                12: (["wineserver"], ["BALATROBOT_PORT=1001"]),
-                13: (["C:\\windows\\system32\\explorer.exe"], ["BALATROBOT_PORT=1001"]),
-                20: (["Z:\\Balatro.exe"], ["BALATROBOT_PORT=10012"]),
-                30: (
-                    ["Balatro.exe"],
-                    ["HOME=/home/x"],
-                ),  # a game balatrobot did not launch
+                10: (["steam.exe", "Balatro.exe"], ["BALATROBOT_PORT=1001", shared]),
+                11: (game, ["BALATROBOT_PORT=1001", shared]),
+                12: (["wineserver"], ["BALATROBOT_PORT=1001", shared]),
+                13: (["explorer.exe"], ["BALATROBOT_PORT=1001", shared]),
+                20: (game, ["BALATROBOT_PORT=10012", shared]),
+                30: (game, ["HOME=/home/x"]),  # a game balatrobot did not launch
+                40: (game, ["BALATROBOT_PORT=1001", other]),  # another prefix
             },
         )
-        assert sorted(_instance_pids(1001, proc)) == [10, 11]
-        assert sorted(_instance_pids(None, proc)) == [10, 11, 20]
+        shared_dir, other_dir = Path("/compat/shared"), Path("/compat/other")
+        assert sorted(_instance_pids(1001, shared_dir, proc)) == [10, 11]
+        assert sorted(_instance_pids(None, shared_dir, proc)) == [10, 11, 20]
+        assert sorted(_instance_pids(None, other_dir, proc)) == [40]
+        assert sorted(_instance_pids(1001, None, proc)) == [10, 11, 40]
 
     def test_validate_paths_missing_steam_root(self, tmp_path, monkeypatch):
         """Raises RuntimeError when Steam root not found."""
