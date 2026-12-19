@@ -212,16 +212,17 @@ return {
     -- The game charges the card's cost when the purchase lands (nothing if it is
     -- 0 by then): compare money with the live card's cost, not the price read
     -- before buying.
-    local live_card = (args.card and G.shop_jokers.cards[pos])
-      or (args.voucher and G.shop_vouchers.cards[pos])
-      or (args.pack and G.shop_booster.cards[pos])
+    -- Cards only: opening a pack or redeeming a voucher does not charge the
+    -- live card's cost the same way (packs hung waiting on it), and a Coupon
+    -- has already applied by the time cash_out answers (cash_out.lua).
+    local live_card = args.card and G.shop_jokers.cards[pos] or nil
     local charged_at -- the cost when the card left the shop, the event that charged it
     local function charged()
       if charged_at then
         return charged_at
       end
       local cost = (live_card and type(live_card.cost) == "number") and live_card.cost or card.cost.buy
-      if live_card and live_card.area ~= G.shop_jokers and live_card.area ~= G.shop_vouchers and live_card.area ~= G.shop_booster then
+      if live_card and live_card.area ~= G.shop_jokers then
         charged_at = cost
       end
       return cost
