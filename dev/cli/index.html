@@ -1197,8 +1197,14 @@
 <td><code>12346</code></td>
 <td>Server port</td>
 </tr>
+<tr>
+<td><code>--screenshots DIR</code></td>
+<td>-</td>
+<td>Save the game screen before and after the call as <code>DIR/METHOD-before.png</code> and <code>METHOD-after.png</code></td>
+</tr>
 </tbody>
 </table>
+<p><code>--screenshots</code> shows what the game displays, to check against what the API reports. The after screenshot is taken even when the call fails. It needs a server that renders: <code>--headless</code> draws nothing, so use <code>--render-on-api</code> or a normal window.</p>
 <h3 id="available-methods">Available Methods</h3>
 <p><code>add</code>, <code>buy</code>, <code>cash_out</code>, <code>discard</code>, <code>gamestate</code>, <code>health</code>, <code>load</code>, <code>menu</code>, <code>next_round</code>, <code>pack</code>, <code>play</code>, <code>rearrange</code>, <code>reroll</code>, <code>save</code>, <code>screenshot</code>, <code>select</code>, <code>sell</code>, <code>set</code>, <code>skip</code>, <code>start</code>, <code>use</code></p>
 <p>For detailed method documentation including parameters and schemas, see the <a href="../src/lua/utils/openrpc.json">OpenRPC specification</a>.</p>
@@ -1217,6 +1223,9 @@
 </span><span id="__span-3-12">
 </span><span id="__span-3-13"><span class="c1"># Connect to server on different port</span>
 </span><span id="__span-3-14">uvx<span class="w"> </span>balatrobot<span class="w"> </span>api<span class="w"> </span>health<span class="w"> </span>--port<span class="w"> </span><span class="m">8080</span>
+</span><span id="__span-3-15">
+</span><span id="__span-3-16"><span class="c1"># Buy the first pack, saving screenshots of the shop before and the open pack after</span>
+</span><span id="__span-3-17">uvx<span class="w"> </span>balatrobot<span class="w"> </span>api<span class="w"> </span>buy<span class="w"> </span><span class="s1">&#39;{&quot;pack&quot;: 0}&#39;</span><span class="w"> </span>--screenshots<span class="w"> </span>shots/
 </span></code></pre></div>
 <h3 id="error-handling">Error Handling</h3>
 <p>On success, prints JSON result to stdout (exit code 0).
