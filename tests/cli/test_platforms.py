@@ -172,6 +172,12 @@ class TestLinuxLauncher:
         env = launcher.build_env(config)
         assert env["WINEDLLOVERRIDES"] == "version=n,b"
 
+    def test_build_env_sets_window_class_id(self, monkeypatch):
+        """build_env sets SteamAppId so Wine names the window steam_app_balatrobot."""
+        monkeypatch.delenv("SteamAppId", raising=False)
+        env = LinuxLauncher().build_env(Config())
+        assert env["SteamAppId"] == "balatrobot"
+
     def test_build_env_includes_steam_compat_vars(self, tmp_path, monkeypatch):
         """build_env includes STEAM_COMPAT_* vars when Steam root detected."""
         steam_root = tmp_path / ".local/share/Steam"
