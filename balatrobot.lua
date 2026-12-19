@@ -78,4 +78,7 @@ love.update = function(dt) ---@diagnostic disable-line: duplicate-set-field
   BB_SERVER.update(BB_DISPATCHER)
 end
 
+-- Seed entropy for unseeded runs, and opt-in speed settings for bot instances
+assert(SMODS.load_file("src/lua/utils/runtime.lua"))()
+
 sendInfoMessage("BalatroBot loaded - version " .. SMODS.current_mod.version, "BB.BALATROBOT")
