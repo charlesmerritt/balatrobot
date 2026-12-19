@@ -352,7 +352,7 @@ def failure_digest(games: list[dict], top: int = 10) -> dict:
             {"hand": h, "games": len(r), "win_rate": sum(r) / len(r)}
             for h, r in hands.items()
         ),
-        key=lambda r: -r["games"],
+        key=lambda r: -float(r["games"]),
     )[:8]
     base = len(wins) / n
     jk: dict[str, list[bool]] = defaultdict(list)

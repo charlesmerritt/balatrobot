@@ -76,8 +76,9 @@ import subprocess
 import sys
 import time
 import traceback
-from collections import Counter, deque
+from collections import Counter, defaultdict, deque
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -483,7 +484,7 @@ class Learner:
         self.net.train()
         adv, ret = gae(games, vals, a.lam, a.shaping)
         adv_n = (adv - adv.mean()) / (adv.std() + 1e-8)
-        stats = Counter()
+        stats: dict[str, float] = defaultdict(float)
         nb = 0
         rng = np.random.default_rng(self.version)
         for ep in range(a.epochs):
@@ -546,7 +547,7 @@ class Learner:
                             ph_b, weights=vec.double().cpu().numpy(), minlength=n_ph
                         )
                 nb += 1
-        out = {k: round(v / max(1, nb), 5) for k, v in stats.items()}
+        out: dict[str, Any] = {k: round(v / max(1, nb), 5) for k, v in stats.items()}
         out.update(
             {
                 "steps": n,

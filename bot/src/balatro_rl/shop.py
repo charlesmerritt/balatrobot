@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 import random
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 
 from balatro_rl.jokerdata import JOKERS
@@ -325,7 +325,7 @@ class Build:
 @dataclass
 class Stats:
     totals: list[float]
-    types: Counter = field(default_factory=Counter)
+    types: dict[str, float] = field(default_factory=lambda: defaultdict(float))
     best: list[float] = field(default_factory=list)  # best single hand per sample
     plays: list = field(default_factory=list, repr=False)  # rollout play logs
 
@@ -343,7 +343,9 @@ class Stats:
 
     @property
     def main_type(self) -> str:
-        return self.types.most_common(1)[0][0] if self.types else "High Card"
+        return (
+            max(self.types, key=self.types.__getitem__) if self.types else "High Card"
+        )
 
 
 def round_struct(run: Run) -> tuple[int, int, int]:
@@ -423,7 +425,7 @@ class BuildEval:
         totals = []
         best: list[float] = []
         plays: list = []
-        types: Counter = Counter()
+        types: defaultdict[str, float] = defaultdict(float)
         rng = random.Random(7)
         for pile in piles:
             hs = b.hand_size
@@ -476,7 +478,8 @@ class BuildEval:
             held_steel_possible=steel,
             boss=b.boss,
         )
-        totals, best, types = [], [], Counter()
+        totals, best = [], []
+        types: defaultdict[str, float] = defaultdict(float)
         for log in bs.plays:
             tot = 0.0
             bst = 0.0
