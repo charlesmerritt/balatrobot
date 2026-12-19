@@ -121,7 +121,9 @@ class LinuxLauncher(BaseLauncher):
         assert config.love_path is not None
         assert config.balatro_path is not None
         balatro_exe = str(Path(config.balatro_path) / "Balatro.exe")
-        return [config.love_path, "run", balatro_exe]
+        # lovely opens a Windows console window per instance unless told not
+        # to; its log still goes to the Mods/lovely/log directory.
+        return [config.love_path, "run", balatro_exe, "--disable-console"]
 
     def cleanup(self, config: Config) -> None:
         """Shut down the Wine prefix via wineserver -k.

@@ -198,7 +198,12 @@ class TestLinuxLauncher:
             balatro_path="/path/to/Balatro",
         )
         cmd = launcher.build_cmd(config)
-        assert cmd == ["/path/to/proton", "run", "/path/to/Balatro/Balatro.exe"]
+        assert cmd == [
+            "/path/to/proton",
+            "run",
+            "/path/to/Balatro/Balatro.exe",
+            "--disable-console",
+        ]
 
 
 @pytest.mark.skipif(not IS_LINUX, reason="Linux only")
