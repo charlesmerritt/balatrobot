@@ -103,6 +103,11 @@ class LinuxLauncher(BaseLauncher):
         """Build environment with Proton-required variables."""
         env = os.environ.copy()
         env["WINEDLLOVERRIDES"] = "version=n,b"
+        # Wine names the window class steam_app_<SteamAppId> (steam_proton
+        # when unset, shared with any Proton game run outside Steam). A fixed
+        # non-numeric id gives game windows their own class for window rules
+        # and keeps them clear of rules for real Steam games (steam_app_<digits>).
+        env.setdefault("SteamAppId", "balatrobot")
 
         # Don't override user-set env vars (e.g. custom Wine prefix, Proton version)
         steam_root = _detect_steam_root()
