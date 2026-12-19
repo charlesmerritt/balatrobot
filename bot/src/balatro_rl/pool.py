@@ -110,6 +110,11 @@ class NativeInstance:
                 "BALATROBOT_HEADLESS": "1" if self.headless else "0",
                 "BALATROBOT_FAST": "1" if self.fast else "0",
                 "SDL_AUDIODRIVER": "dummy",
+                # Window class for the desktop's window rules: a game that does
+                # open a window (watch.py, --watch) lands on a hidden
+                # workspace instead of the one in use. Bundled SDL2 runs on
+                # XWayland and reads only the X11 variable.
+                "SDL_VIDEO_X11_WMCLASS": "balatrobot",
             }
         )
         if self.quiet_dt:
