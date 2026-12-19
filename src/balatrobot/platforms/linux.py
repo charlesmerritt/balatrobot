@@ -135,14 +135,16 @@ class LinuxLauncher(BaseLauncher):
         return [config.love_path, "run", balatro_exe, "--disable-console"]
 
     async def start(self, config: Config, session_dir: Path) -> subprocess.Popen:
-        """Launch one at a time per prefix, each in a later second than the last.
+        """Launch one at a time per prefix, each once the last has booted.
 
-        lovely names its log by the second it starts (lovely-<date>-<HH.MM.SS>
-        .log) and cannot initialise when that file already exists, so a second
-        instance starting in the same second in the same prefix never comes up
-        (parallel test workers hit this at random). A lock file in the prefix,
-        held across processes, keeps the next launch waiting until this
-        instance's log exists and the clock is into the next second.
+        Instances in one prefix share lovely's files, and two booting at once
+        break each other (parallel test workers hit both at random): lovely
+        names its log by the second it starts and cannot initialise when that
+        file already exists, and at boot it deletes the shared game-dump
+        directory, panicking if another instance is still writing into it. A
+        lock file in the prefix, held across processes, keeps the next launch
+        waiting until this instance's mod has loaded and its server is
+        listening (lovely's patching and dumps are done by then) and the clock is into the next second.
         """
         compat_data = _compat_data_path()
         if compat_data is None or not compat_data.is_dir():
@@ -154,12 +156,10 @@ class LinuxLauncher(BaseLauncher):
             log_dir = compat_data / LOVELY_LOG_DIR
             before = _names(log_dir)
             process = await super().start(config, session_dir)
-            deadline = time.monotonic() + LAUNCH_LOG_TIMEOUT
-            while (
-                time.monotonic() < deadline
-                and process.poll() is None
-                and not (_names(log_dir) - before)
-            ):
+            deadline = time.monotonic() + LAUNCH_BOOT_TIMEOUT
+            while time.monotonic() < deadline and process.poll() is None:
+                if any(_listening(log_dir / n) for n in _names(log_dir) - before):
+                    break
                 await asyncio.sleep(0.1)
             await asyncio.sleep(1.05 - time.time() % 1.0)  # into the next second
             return process
@@ -195,8 +195,8 @@ class LinuxLauncher(BaseLauncher):
 LOVELY_LOG_DIR = Path(
     "pfx/drive_c/users/steamuser/AppData/Roaming/Balatro/Mods/lovely/log"
 )
-# how long a launch may hold the next one back waiting for its lovely log
-LAUNCH_LOG_TIMEOUT = 20.0
+# how long a launch may hold the next one back waiting for it to boot
+LAUNCH_BOOT_TIMEOUT = 30.0
 
 
 def _acquire(path: Path) -> int:
@@ -211,6 +211,14 @@ def _names(directory: Path) -> set[str]:
         return set(os.listdir(directory))
     except OSError:
         return set()
+
+
+def _listening(lovely_log: Path) -> bool:
+    """Whether this lovely log shows balatrobot loaded (its server listening)."""
+    try:
+        return b"BalatroBot loaded" in lovely_log.read_bytes()
+    except OSError:
+        return False
 
 
 def _compat_data_path() -> Path | None:
