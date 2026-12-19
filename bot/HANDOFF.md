@@ -102,12 +102,22 @@ Train with many headless instances in parallel. **Don't cheat.**
       +1.3 points per 1k training games (95% CI +0.2..+2.4).
 - [~] ppo4 (2026-12): wayfinder map "Wayfinder: beat ppo3 with wider candidates,
       new anchors and synergy shaping" (GitHub #9). Pilot of the widened
-      candidate set (#14) running — see "ppo4 pilot status".
+      candidate set (#14): pilots A-C done, stopped 2026-12-19, parity with
+      ppo3 and no improvement claim — see "ppo4 pilot status".
 
-## ppo4 pilot status (2026-12-17) — every legal move a candidate (#14)
+## ppo4 pilot status (2026-12-19) — every legal move a candidate (#14)
 
+- **Where it stands (2026-12-19)**: training stopped. Pilot C v40 is the last
+  clean snapshot; v42-v44 trained on biased batches (pack-buy regression,
+  below). No snapshot beat both ppo3 v43 and pilot B v20 on the dev seeds, so
+  there is no confirmation run and no improvement claim. Closing #14 is the
+  user's call (HITL); result posted on #14 (2026-12-19). Per-update metrics
+  and evals: report artifact https://claude.ai/artifact/96svpLmDzs317KJNKh4QnE
+  (private to the owner), built from `runs/rl/ppo4pilotC/metrics.jsonl` and
+  `runs/eval/dev2_*`, so those raw files may be discarded.
 - **Code**: branch `ppo4/wide-candidates` (worktree `../balatrobot-wide`, its
-  `bot/runs` and `bot/data` are symlinks to this checkout's), rebased on `dev`.
+  `bot/runs` and `bot/data` are symlinks to this checkout's), merged with
+  `dev`, pushed to `origin` (not merged into `dev`).
   ADR 0003; schedules from #12. Plan and pass bar pre-registered on #14
   (comment of 2026-12-17) before any pilot result.
 - **Warm start** `runs/bc/wide1` (ppo3 v43 distilled over full legal sets).
@@ -160,8 +170,17 @@ Train with many headless instances in parallel. **Don't cheat.**
   Dev, 200 seeds, all re-run under the fixed runner: ppo3 v43 118 (59.0%),
   B v20 125 (62.5%), **C v20 124 (62.0%)**; C vs ppo3 p = 0.55, C vs B
   p = 1.0. No confirmation (pre-registered: C had to beat both). 0 infra in
-  those 600 games. Resumed at v20 to v80 with the speedups below; evaluate
-  v40 / v60 / v80 the same way (`runs/eval/dev2_*` are the baselines).
+  those 600 games. Resumed at v20 with the speedups below and stopped at v44
+  (2026-12-19). **C v40: 121/197 = 61.4% [54.5, 67.9]** on the same dev
+  seeds; paired vs ppo3 v43 +3.0 points (p = 0.50), vs B v20 -1.0 (p = 0.90).
+  Stable throughout (approx_kl 0.013-0.018 every update to v40).
+- **Pack-buy regression (v41-v44 are biased)**: b8066e1 (Coupon Tag fix)
+  made `buy` re-read the live cost for packs too, and pack buys hung. Infra
+  rose from 34 games (cumulative, v40) to 1,717 (v44) and throughput fell to
+  62-76 games/h; infra games are dropped, so the batches over-represented
+  games that never bought a pack (batch win rate 3-7%, was ~18%). Fixed in
+  e6c3f8a (live cost for cards only). Do not resume from v42-v44 or count
+  them.
 - **Actor speed**: CPU-bound, 12 actors + 12 games on 12 cores, ~200
   games/h; SHOP decisions are 82% of decision time. 8f5dae8 (memoised
   `poker.evaluate`, shared joker-order totals) makes them ~35% faster with
@@ -178,7 +197,7 @@ Train with many headless instances in parallel. **Don't cheat.**
   requirement) with ~$30 unspent and full joker slots (ppo3 evals: 429/471
   losses at 5 jokers): under-used rerolls / joker replacement.
 - **Infra bugs fixed in the Lua API (commits on `dev`, copied into the
-  runtime snapshot `~/.local/share/balatrobot-native/mods/balatrobot`)**.
+  runtime copy `~/.local/share/balatrobot-native/mods/balatrobot`)**.
   These were almost all of ppo3's 135 infra failures, and an infra game is
   dropped from the stats, so they also biased which games were counted:
   1. `buy({pack})` decided whether to wait for a dealt hand from the first
@@ -201,8 +220,9 @@ Train with many headless instances in parallel. **Don't cheat.**
      in `src/lua/utils/booster.lua` (`BB_BOOSTER`, loaded by balatrobot.lua,
      also in the runtime copy).
   After these, a 200-game dev-seed eval had 7 infra failures (was 70).
-  `tests/lua/core` has 36 failures that predate this work (test endpoints
-  not loaded).
+  `tests/lua/core` needs the test endpoints: run `make test` with the
+  `.envrc` from docs/contributing.md (`BALATROBOT_DEBUG=1`, headless, fast).
+  With it, 2026-12-19: CLI 74 passed / 9 skipped, Lua 464 passed / 2 skipped.
 - **Debugging aids**: instances keep `game.log.1..3` across restarts
   (`pool.NativeInstance._rotate_logs`), so an infra failure's game log
   survives the restart. A failed game can be replayed call by call from its
@@ -813,10 +833,11 @@ Features always include `value`; play/discard candidates also `p_clear`,
 - `love/` — `love-11.5-x86_64.AppImage --appimage-extract`.
 - `lovely/liblovely.so` — lovely-injector **v0.9.0** linux build.
 - `mods/smods` — Steamodded 26.1002.0 (copied from Proton prefix install).
-- `mods/balatrobot` — **snapshot copy** of repo `balatrobot.json`,
-  `balatrobot.lua`, `src/lua` with two patches (gotcha 1: `viewed_back` in
-  start.lua; gotcha 16: seed entropy in balatrobot.lua). Re-copy + re-patch
-  if the repo Lua changes.
+- `mods/balatrobot` — **copy** of repo `balatrobot.json`, `balatrobot.lua`,
+  `src/lua`. The runtime patches (gotchas 1, 16, 17) are in the repo since
+  2026-12-19 (`start.lua`, `src/lua/utils/runtime.lua`), so a plain re-copy
+  is enough when the repo Lua changes: `cp -r balatrobot.json balatrobot.lua
+  src ~/.local/share/balatrobot-native/mods/balatrobot/`.
 - `mods/lovely/dump/` — **the patched game sources as they actually run**
   (Lovely writes them at boot). This is the reference for game rules, not
   `game/`: Steamodded rewrites scoring (`SMODS.calculate_*`, `score_card`,
@@ -836,8 +857,8 @@ dir, smods + balatrobot symlink in the prefix Mods dir) — works for
 
 1. **`start` after a game over fails** (`viewed_back` nil) in upstream
    `src/lua/endpoints/start.lua`: run-setup opens on the "New Run" tab which
-   never creates `G.GAME.viewed_back`. Patched in the runtime snapshot (create
-   `Back(deck_data)` if nil). Worth upstreaming.
+   never creates `G.GAME.viewed_back`. Fixed in the repo's `start.lua`
+   (creates `Back(deck_data)` if nil). Worth upstreaming.
 2. `health` answers before the main menu is built; `start` within ~1s of
    the menu appearing fails. `Client.new_run` waits/retries; pool sleeps 1.5s
    after health.
@@ -892,22 +913,22 @@ dir, smods + balatrobot symlink in the prefix Mods dir) — works for
     the cursor position + `cursor_hover.time` (= `G.TIMERS.TOTAL`, which
     every main menu resets to 12). Headless fast mode never moves the cursor
     and steps a fixed dt, so v1/v2 (102 + 100 games) were played on only
-    ~40 distinct seeds — **their win rates are biased**. Fix in the runtime
-    snapshot `mods/balatrobot/balatrobot.lua` (not the repo; next to the
-    `viewed_back` patch of gotcha 1): `generate_starting_seed` is wrapped to
+    ~40 distinct seeds — **their win rates are biased**. Fix in
+    `src/lua/utils/runtime.lua` (loaded by balatrobot.lua; was a runtime-only
+    patch until 2026-12-19): `generate_starting_seed` is wrapped to
     add 6 bytes of `/dev/urandom` (fallback: timer + time + port) to
     `cursor_hover.time` during the original call — same `random_string`
     path, nothing passed via the API, the bot never learns the seed. The
     game log shows "generate_starting_seed patched with OS entropy".
     `Client.new_run` also waits a random 1–3.5 s after `menu`.
     `scripts/check_seeds.py` (infra diagnostic, the only code that reads
-    `gamestate.seed`, never fed to a policy/logs) verified 32/32 distinct.
-    Re-copy the patch if the snapshot is refreshed.
+    `gamestate.seed`, never fed to a policy/logs) verified 32/32 distinct,
+    and 24/24 from the repo copy on 2026-12-19.
 17. **Idle game processes spin at ~95% CPU** (fast mode: FPS cap 500 in
     `love.run`, ~2-3 ms of `Game:update` per frame) and headless dt 4.99/60
     > 0.05 makes `game.lua` print "LONG DT" every frame into game.log and the
-    lovely log (both GBs per day). Runtime patch 3 in the snapshot's
-    `balatrobot.lua` (env-gated, so old runs are unchanged):
+    lovely log (both GBs per day). In `src/lua/utils/runtime.lua`
+    (env-gated, so old runs are unchanged):
     `BALATROBOT_QUIET_DT=1` filters that print; `BALATROBOT_IDLE_SLEEP=s`
     blocks in `socket.select` on the listening socket (wakes on connect)
     while no client is connected, no response was sent in the last 50 ms
