@@ -48,22 +48,36 @@ class TestSkipEndpoint:
         """
         api(client, "menu", {})
         gamestate = assert_gamestate_response(
-            api(client, "start", {"deck": "CHECKERED", "stake": "WHITE", "seed": "TAGS0014"})
+            api(
+                client,
+                "start",
+                {"deck": "CHECKERED", "stake": "WHITE", "seed": "TAGS0014"},
+            )
         )
         assert gamestate["blinds"]["small"]["tag_name"] == "Charm Tag"
-        gamestate = assert_gamestate_response(api(client, "skip", {}), state="SMODS_BOOSTER_OPENED")
+        gamestate = assert_gamestate_response(
+            api(client, "skip", {}), state="SMODS_BOOSTER_OPENED"
+        )
         assert len(gamestate["pack"]["cards"]) == 5
         assert len(gamestate["hand"]["cards"]) == 8
-        gamestate = assert_gamestate_response(api(client, "pack", {"skip": True}), state="BLIND_SELECT")
+        gamestate = assert_gamestate_response(
+            api(client, "pack", {"skip": True}), state="BLIND_SELECT"
+        )
         assert gamestate["blinds"]["big"]["status"] == "SELECT"
-        assert len(gamestate["hand"]["cards"]) == 0  # the pack's hand is back in the deck
+        assert (
+            len(gamestate["hand"]["cards"]) == 0
+        )  # the pack's hand is back in the deck
         assert_gamestate_response(api(client, "select", {}), state="SELECTING_HAND")
 
     def test_skip_into_pack_tag_then_pick(self, client: httpx.Client) -> None:
         """Picking both choices from a tag's Mega pack returns to blind select."""
         api(client, "menu", {})
-        api(client, "start", {"deck": "CHECKERED", "stake": "WHITE", "seed": "TAGS0014"})
-        gamestate = assert_gamestate_response(api(client, "skip", {}), state="SMODS_BOOSTER_OPENED")
+        api(
+            client, "start", {"deck": "CHECKERED", "stake": "WHITE", "seed": "TAGS0014"}
+        )
+        gamestate = assert_gamestate_response(
+            api(client, "skip", {}), state="SMODS_BOOSTER_OPENED"
+        )
         for _ in range(2):  # a Mega pack: pick two
             for i in range(len(gamestate["pack"]["cards"])):
                 response = api(client, "pack", {"card": i})
@@ -71,9 +85,14 @@ class TestSkipEndpoint:
                     gamestate = response["result"]
                     break
                 # refused: needs target cards (BAD_REQUEST) or can't be used now (NOT_ALLOWED)
-                assert response["error"]["data"]["name"] in ("BAD_REQUEST", "NOT_ALLOWED")
+                assert response["error"]["data"]["name"] in (
+                    "BAD_REQUEST",
+                    "NOT_ALLOWED",
+                )
             else:
-                gamestate = assert_gamestate_response(api(client, "pack", {"skip": True}))
+                gamestate = assert_gamestate_response(
+                    api(client, "pack", {"skip": True})
+                )
             if gamestate["state"] != "SMODS_BOOSTER_OPENED":
                 break
         assert gamestate["state"] == "BLIND_SELECT"
