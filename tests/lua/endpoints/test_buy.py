@@ -196,6 +196,51 @@ class TestBuyEndpoint:
         assert gamestate["pack"] is not None
         assert len(gamestate["pack"]["cards"]) > 0
 
+    def test_buy_pack_then_skip_after_earlier_packs(self, client: httpx.Client) -> None:
+        """Skipping right after buy must not crash the game.
+
+        Replays a seeded game from bot training that crashed here
+        (card.lua: booster_obj is nil): a pack call ended a booster before its
+        cards were created. buy used to return before the new pack's cards
+        existed, and skip used to return before the pack its tag opens. The
+        replay closes the tag's pack, which the training game never saw.
+        """
+        calls = [
+            ("start", {"deck": "CHECKERED", "seed": "REKYEC5C", "stake": "WHITE"}),
+            ("select", {}),
+            ("play", {"cards": [0, 2, 3, 4, 5]}),
+            ("cash_out", {}),
+            ("buy", {"pack": 0}),
+            ("pack", {"card": 0}),
+            ("buy", {"pack": 0}),
+            ("pack", {"card": 1}),
+            ("next_round", {}),
+            ("select", {}),
+            ("play", {"cards": [0, 1, 3, 5, 7]}),
+            ("cash_out", {}),
+            ("buy", {"card": 0}),
+            ("next_round", {}),
+            ("select", {}),
+            ("play", {"cards": [2, 3, 4, 5, 7]}),
+            ("cash_out", {}),
+            ("next_round", {}),
+            ("skip", {}),  # earns a pack tag: skip answers with its pack open
+            ("pack", {"skip": True}),
+            ("select", {}),
+            ("play", {"cards": [0, 1, 5, 6]}),
+            ("play", {"cards": [0, 2, 3, 4, 5]}),
+            ("cash_out", {}),
+            ("buy", {"card": 0}),
+        ]
+        assert_gamestate_response(api(client, "menu", {}))
+        for method, params in calls:
+            assert_gamestate_response(api(client, method, params))
+        gamestate = assert_gamestate_response(api(client, "buy", {"pack": 0}))
+        assert gamestate["state"] == "SMODS_BOOSTER_OPENED"
+        assert len(gamestate["pack"]["cards"]) == 3
+        gamestate = assert_gamestate_response(api(client, "pack", {"skip": True}))
+        assert gamestate["state"] == "SHOP"
+
     def test_buy_with_credit_card_joker(self, client: httpx.Client) -> None:
         """Test buying when player has Credit Card joker (can go negative)."""
         # Get to shop state with $0

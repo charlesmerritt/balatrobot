@@ -53,25 +53,52 @@ return {
     -- Execute blind skip
     G.FUNCS.skip_blind(skip_button)
 
-    -- Wait for the skip to complete
-    -- Completion is indicated by the blind state changing to "Skipped"
+    -- skip_blind marks the blind skipped at once but applies the new tag in an
+    -- event. A pack tag (Charm, Meteor, Buffoon, Ethereal, Standard) then takes
+    -- a controller lock keyed by its ID and opens a free booster. Answer only
+    -- after that event (the marker below runs after it), with no tag lock held,
+    -- and, if a booster opened, once its cards exist: a call that ends the
+    -- booster before then crashes the game (see utils/booster.lua).
+    local tags_applied = false
+    G.E_MANAGER:add_event(Event({
+      func = function()
+        tags_applied = true
+        return true
+      end,
+    }))
+
+    local function tag_lock_held()
+      for k, v in pairs(G.CONTROLLER.locks) do
+        if type(k) == "number" and v then
+          return true
+        end
+      end
+      return false
+    end
+
+    -- Not blocking: the events that open a tag's booster are queued after this one.
     G.E_MANAGER:add_event(Event({
       trigger = "condition",
-      blocking = true,
+      blocking = false,
       func = function()
-        local blinds = BB_GAMESTATE.get_blinds_info()
-        local done = (
-          G.STATE == G.STATES.BLIND_SELECT
-          and G.GAME.blind_on_deck ~= nil
-          and G.blind_select_opts ~= nil
-          and blinds[current_blind_key].status == "SKIPPED"
-        )
+        if not tags_applied or tag_lock_held() then
+          return false
+        end
+        local done
+        if G.STATE == G.STATES.SMODS_BOOSTER_OPENED then
+          done = BB_BOOSTER.just_opened(nil, nil)
+        else
+          local blinds = BB_GAMESTATE.get_blinds_info()
+          done = G.STATE == G.STATES.BLIND_SELECT
+            and G.STATE_COMPLETE
+            and G.GAME.blind_on_deck ~= nil
+            and G.blind_select_opts ~= nil
+            and blinds[current_blind_key].status == "SKIPPED"
+        end
         if done then
           sendDebugMessage("Return skip()", "BB.ENDPOINTS")
-          local state_data = BB_GAMESTATE.get_gamestate()
-          send_response(state_data)
+          send_response(BB_GAMESTATE.get_gamestate())
         end
-
         return done
       end,
     }))
