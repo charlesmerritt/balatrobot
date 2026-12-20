@@ -113,7 +113,13 @@ return {
         if deck_data.name == deck_name then
           sendDebugMessage("Setting deck to: " .. deck_data.name .. " (from enum: " .. args.deck .. ")", "BB.ENDPOINTS")
           G.GAME.selected_back:change_to(deck_data)
-          G.GAME.viewed_back:change_to(deck_data)
+          -- After a game over the run-setup UI opens on "New Run" and never
+          -- creates viewed_back; start_run prefers viewed_back, so make one.
+          if G.GAME.viewed_back then
+            G.GAME.viewed_back:change_to(deck_data)
+          else
+            G.GAME.viewed_back = Back(deck_data)
+          end
           deck_found = true
           break
         end

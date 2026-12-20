@@ -124,7 +124,7 @@ class BalatroInstance:
                 loop.run_in_executor(None, process.wait),
                 timeout=5,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             print(f"Force killing instance on port {self._config.port}...")
             process.kill()
             await loop.run_in_executor(None, process.wait)

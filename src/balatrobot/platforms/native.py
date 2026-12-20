@@ -101,6 +101,9 @@ class NativeLauncher(BaseLauncher):
         assert config.lovely_path is not None
         env = os.environ.copy()
         env["LD_PRELOAD"] = config.lovely_path
+        # A fixed window class lets the window manager place game windows,
+        # e.g. on a hidden workspace (SDL2 under XWayland reads this one).
+        env.setdefault("SDL_VIDEO_X11_WMCLASS", "balatrobot")
         env.update(config.to_env())
         return env
 
