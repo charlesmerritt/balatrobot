@@ -105,6 +105,24 @@ Train with many headless instances in parallel. **Don't cheat.**
       candidate set (#14): pilots A-C done, stopped 2026-12-19, parity with
       ppo3 and no improvement claim — see "ppo4 pilot status".
 
+## Fresh-seed test `fresh1` (2026-12-29) — ready, not run
+
+- **Question**: did the one-seed run (v356) help or hurt on unseen seeds? It, pilot C v40 and ppo3
+  v43 each play the same new seeds greedily. Its earlier results are seeded, so none of them says.
+- **Run**: `uv run python scripts/fresh_test.py check`, then `go` (also `status`, `stop`, `result`).
+  4 instances per bot at once, so it needs the machine to itself. `go` after a stop plays only the
+  games left. In a new worktree, link `bot/runs` to the main checkout's first.
+- **Seeds**: `seedsets/fresh1.txt`, 1,000 from `python -m balatro_rl.seeds --new`; the test uses
+  the first 500. None is in `dev_seeds.txt` or `confirm1.txt`, and `check` searches every game
+  record in every worktree's `runs/` and stops on a match.
+- **Pre-registered**: the one-seed curriculum stays paused unless v356 beats pilot C v40 (more wins
+  and exact paired p < 0.05). The two comparisons with ppo3 are secondary. No win counts are shown
+  until every game is in. The number of seeds is locked at the first `go`.
+- **Power** (30% discordant pairs, as between ppo3 and pilot B): 500 seeds catch a true 7-point gap
+  about 79% of the time and 5 points about 51%; `go --games 1000` catches 5 points about 80%.
+- **Time**: 1,500 games at 190-250 games/h is 6-8 h.
+- **Not verified**: tried with a stand-in game only (no real instance, no real weights).
+
 ## ppo4 pilot status (2026-12-19) — every legal move a candidate (#14)
 
 - **Where it stands (2026-12-19)**: training stopped. Pilot C v40 is the last
