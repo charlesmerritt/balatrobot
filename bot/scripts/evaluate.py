@@ -118,7 +118,7 @@ def worker(
             if counters["infra"].value > max(20, args.games // 3):
                 break
             try:
-                slot, seed, deck = work.get(timeout=1.0)
+                slot, seed, deck, tries = work.get(timeout=1.0)
             except queue.Empty:
                 if counters["running"].value == 0:
                     break  # nothing queued, nothing that could be re-queued
@@ -167,7 +167,11 @@ def worker(
                     if isinstance(e, (InfraError, ConnectionError, RuntimeError))
                     else "crash: " + traceback.format_exc()[-1500:]
                 )
-                work.put((slot, seed, deck))
+                # a fixed seed that keeps failing is given up after --seed-tries games
+                # (0 = never); its slot then stays without a result
+                tries += 1
+                if not args.seed_tries or tries < args.seed_tries:
+                    work.put((slot, seed, deck, tries))
                 with lock:
                     counters["running"].value -= 1
                     counters["infra"].value += 1
@@ -307,6 +311,13 @@ def main() -> None:
         "dev (fixed logged dev set, paired A/B only), unseeded (game's own start), "
         "file:<path> (a fixed set from `python -m balatro_rl.seeds --new <path>`)",
     )
+    ap.add_argument(
+        "--seed-tries",
+        type=int,
+        default=0,
+        help="give a fixed seed up after this many infra failures and log each failure in "
+        "runs/eval/<name>.infra.jsonl (0 = replay it until it finishes)",
+    )
     args = ap.parse_args()
     args.shop_cfg = load_cfg(args.expert_cfg)
     if args.instances > 16:
@@ -334,17 +345,17 @@ def main() -> None:
         from balatro_rl.seeds import dev_seeds
 
         for i, sd in enumerate(dev_seeds(args.games)):
-            work.put((i + 1, sd, decks[i % len(decks)]))
+            work.put((i + 1, sd, decks[i % len(decks)], 0))
     elif args.seeds.startswith("file:"):
         # a fixed set written once by `python -m balatro_rl.seeds --new <path>`, for a
         # pre-registered paired comparison on seeds no tuning has seen
         from balatro_rl.seeds import read_seeds
 
         for i, sd in enumerate(read_seeds(args.seeds[5:], args.games)):
-            work.put((i + 1, sd, decks[i % len(decks)]))
+            work.put((i + 1, sd, decks[i % len(decks)], 0))
     elif args.seeds in ("random", "unseeded"):
         for i in range(args.games):
-            work.put((i + 1, None, decks[i % len(decks)]))
+            work.put((i + 1, None, decks[i % len(decks)], 0))
     else:
         raise SystemExit(f"bad --seeds {args.seeds}")
     signal.signal(signal.SIGTERM, lambda *_: stop_ev.set())
@@ -386,6 +397,9 @@ def main() -> None:
                 gf.flush()
             elif m["type"] == "infra":
                 infra.append(m)
+                if args.seed_tries:
+                    with open(out_dir / f"{name}.infra.jsonl", "a") as f:
+                        f.write(json.dumps({k: m[k] for k in ("seed", "worker", "msg")}) + "\n")
                 print(
                     f"  infra {m['game_id']} w{m['worker']}: {m['msg'][:400]}",
                     flush=True,

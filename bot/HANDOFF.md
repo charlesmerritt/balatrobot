@@ -113,13 +113,19 @@ Train with many headless instances in parallel. **Don't cheat.**
   4 instances per bot at once, so it needs the machine to itself. `go` after a stop plays only the
   games left. In a new worktree, link `bot/runs` to the main checkout's first.
 - **Seeds**: `seedsets/fresh1.txt`, 1,000 from `python -m balatro_rl.seeds --new`; the test uses
-  the first 500. None is in `dev_seeds.txt` or `confirm1.txt`, and `check` searches every game
-  record in every worktree's `runs/` and stops on a match.
+  the first 500. None is in `dev_seeds.txt` or `confirm1.txt`, and `check` searches the records
+  in every worktree's `runs/`, `data/` and `seedsets/` (not decision logs or weights) and stops on
+  a match.
 - **Pre-registered**: the one-seed curriculum stays paused unless v356 beats pilot C v40 (more wins
-  and exact paired p < 0.05). The two comparisons with ppo3 are secondary. No win counts are shown
-  until every game is in. The number of seeds is locked at the first `go`.
+  and exact paired p < 0.05). The two comparisons with ppo3 are secondary. A seed with 3 infra
+  failures for a bot is left out for all three, and the verdict must also hold with it as a loss;
+  over 2% such seeds for a bot stops the test. `status` and `result` show no wins until every game is
+  in (evaluate.py's logs do). Seed count, code, Lua mod and weights are locked at the first `go`.
+- **evaluate.py** gained `--seed-tries N` (default 0 = as before) for that rule.
+- **Nothing else heavy** on the machine: the planner has a time budget, so other work costs strength
+  too. `go` refuses beside a busy process, but can't stop one from starting later.
 - **Power** (30% discordant pairs, as between ppo3 and pilot B): 500 seeds catch a true 7-point gap
-  about 79% of the time and 5 points about 51%; `go --games 1000` catches 5 points about 80%.
+  about 80% of the time and 5 points about 50%; `go --games 1000` catches 5 points about 80%.
 - **Time**: 1,500 games at 190-250 games/h is 6-8 h.
 - **Not verified**: tried with a stand-in game only (no real instance, no real weights).
 
