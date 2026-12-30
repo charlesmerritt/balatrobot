@@ -301,32 +301,44 @@ class TestUseEndpointStateRequirements:
     """Test use endpoint state requirements."""
 
     def test_use_from_BLIND_SELECT(self, client: httpx.Client) -> None:
-        """Test that use fails from BLIND_SELECT state."""
-        gamestate = load_fixture(
-            client,
-            "use",
-            "state-BLIND_SELECT",
-        )
-        assert gamestate["state"] == "BLIND_SELECT"
-        assert_error_response(
-            api(client, "use", {"consumable": 0, "cards": [0]}),
-            "INVALID_STATE",
-            "Method 'use' requires one of these states: SELECTING_HAND, SHOP",
-        )
+        """Test using The Hermit at blind select."""
+        load_fixture(client, "use", "state-ROUND_EVAL")
+        assert_gamestate_response(api(client, "cash_out", {}))
+        assert_gamestate_response(api(client, "set", {"money": 12}))
+        assert_gamestate_response(api(client, "add", {"key": "c_hermit"}))
+        before = assert_gamestate_response(api(client, "next_round", {}))
+        assert before["state"] == "BLIND_SELECT"
+        after = assert_gamestate_response(api(client, "use", {"consumable": 0}))
+        assert after["state"] == "BLIND_SELECT"
+        assert after["money"] == 24
+        assert after["consumables"]["count"] == 0
 
     def test_use_from_ROUND_EVAL(self, client: httpx.Client) -> None:
-        """Test that use fails from ROUND_EVAL state."""
-        gamestate = load_fixture(
+        """Test using The Hermit before cashing out."""
+        load_fixture(client, "use", "state-ROUND_EVAL")
+        assert_gamestate_response(api(client, "set", {"money": 12}))
+        assert_gamestate_response(api(client, "add", {"key": "c_hermit"}))
+        after = assert_gamestate_response(api(client, "use", {"consumable": 0}))
+        assert after["state"] == "ROUND_EVAL"
+        assert after["money"] == 24
+
+    def test_use_aura(self, client: httpx.Client) -> None:
+        """Test using Aura, whose config doesn't say that it takes one card."""
+        load_fixture(
             client,
             "use",
-            "state-ROUND_EVAL",
+            "state-SELECTING_HAND--consumables.cards[0]-key-c_familiar",
         )
-        assert gamestate["state"] == "ROUND_EVAL"
+        assert_gamestate_response(api(client, "add", {"key": "c_aura"}))
         assert_error_response(
-            api(client, "use", {"consumable": 0, "cards": [0]}),
-            "INVALID_STATE",
-            "Method 'use' requires one of these states: SELECTING_HAND, SHOP",
+            api(client, "use", {"consumable": 1}),
+            "BAD_REQUEST",
+            "Consumable 'Aura' requires card selection",
         )
+        after = assert_gamestate_response(
+            api(client, "use", {"consumable": 1, "cards": [2]})
+        )
+        assert after["hand"]["cards"][2]["modifier"]["edition"] is not None
 
     def test_use_magician_from_SHOP(self, client: httpx.Client) -> None:
         """Test that using The Magician fails from SHOP (needs SELECTING_HAND)."""
@@ -340,7 +352,7 @@ class TestUseEndpointStateRequirements:
         assert_error_response(
             api(client, "use", {"consumable": 0, "cards": [0]}),
             "INVALID_STATE",
-            "Consumable 'The Magician' requires card selection and can only be used in SELECTING_HAND state",
+            "Consumable 'The Magician' requires card selection and can only be used in SELECTING_HAND state or in a pack that deals a hand",
         )
 
     def test_use_familiar_from_SHOP(self, client: httpx.Client) -> None:

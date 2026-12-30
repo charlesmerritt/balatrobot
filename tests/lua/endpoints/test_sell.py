@@ -170,25 +170,51 @@ class TestSellEndpointValidation:
         )
 
 
-class TestSellEndpointStateRequirements:
-    """Test sell endpoint state requirements."""
+class TestSellEndpointStates:
+    """Selling works whenever a player could: not only in a round and the shop."""
 
     def test_sell_from_BLIND_SELECT(self, client: httpx.Client) -> None:
-        """Test that sell fails from BLIND_SELECT state."""
-        gamestate = load_fixture(client, "sell", "state-BLIND_SELECT")
-        assert gamestate["state"] == "BLIND_SELECT"
-        assert_error_response(
-            api(client, "sell", {}),
-            "INVALID_STATE",
-            "Method 'sell' requires one of these states: SELECTING_HAND, SHOP",
-        )
+        """Test selling a joker and a consumable at blind select."""
+        load_fixture(client, "sell", "state-SHOP--jokers.count-1--consumables.count-1")
+        before = assert_gamestate_response(api(client, "next_round", {}))
+        assert before["state"] == "BLIND_SELECT"
+        after = assert_gamestate_response(api(client, "sell", {"joker": 0}))
+        assert after["state"] == "BLIND_SELECT"
+        assert after["jokers"]["count"] == 0
+        assert after["money"] > before["money"]
+        last = assert_gamestate_response(api(client, "sell", {"consumable": 0}))
+        assert last["consumables"]["count"] == 0
 
     def test_sell_from_ROUND_EVAL(self, client: httpx.Client) -> None:
-        """Test that sell fails from ROUND_EVAL state."""
-        gamestate = load_fixture(client, "sell", "state-ROUND_EVAL")
-        assert gamestate["state"] == "ROUND_EVAL"
-        assert_error_response(
-            api(client, "sell", {}),
-            "INVALID_STATE",
-            "Method 'sell' requires one of these states: SELECTING_HAND, SHOP",
-        )
+        """Test selling a joker before cashing out."""
+        load_fixture(client, "sell", "state-ROUND_EVAL")
+        before = assert_gamestate_response(api(client, "add", {"key": "j_joker"}))
+        assert before["state"] == "ROUND_EVAL"
+        after = assert_gamestate_response(api(client, "sell", {"joker": 0}))
+        assert after["state"] == "ROUND_EVAL"
+        assert after["jokers"]["count"] == 0
+
+    def test_sell_with_a_pack_open(self, client: httpx.Client) -> None:
+        """Test selling a joker to make room for a pack's."""
+        load_fixture(client, "sell", "state-SHOP--jokers.count-1--consumables.count-1")
+        before = assert_gamestate_response(api(client, "buy", {"pack": 0}))
+        assert before["state"] == "SMODS_BOOSTER_OPENED"
+        after = assert_gamestate_response(api(client, "sell", {"joker": 0}))
+        assert after["state"] == "SMODS_BOOSTER_OPENED"
+        assert after["jokers"]["count"] == 0
+        assert after["pack"]["count"] == before["pack"]["count"]
+
+    def test_sell_ready_invisible_joker(self, client: httpx.Client) -> None:
+        """Test that selling a ready Invisible Joker answers: a copy takes its place."""
+        load_fixture(client, "sell", "state-SHOP--jokers.count-1--consumables.count-1")
+        assert_gamestate_response(api(client, "add", {"key": "j_invisible"}))
+        for _ in range(2):
+            assert_gamestate_response(api(client, "next_round", {}))
+            assert_gamestate_response(api(client, "select", {}))
+            assert_gamestate_response(api(client, "set", {"chips": 10000}))
+            assert_gamestate_response(api(client, "play", {"cards": [0]}))
+            before = assert_gamestate_response(api(client, "cash_out", {}))
+        assert before["jokers"]["cards"][1]["key"] == "j_invisible"
+        after = assert_gamestate_response(api(client, "sell", {"joker": 1}))
+        assert after["jokers"]["count"] == 2
+        assert after["jokers"]["cards"][1]["key"] == before["jokers"]["cards"][0]["key"]

@@ -32,7 +32,13 @@ return {
     },
   },
 
-  requires_state = { G.STATES.SELECTING_HAND, G.STATES.SHOP },
+  requires_state = {
+    G.STATES.SELECTING_HAND,
+    G.STATES.SHOP,
+    G.STATES.BLIND_SELECT,
+    G.STATES.ROUND_EVAL,
+    G.STATES.SMODS_BOOSTER_OPENED,
+  },
 
   ---@param args Request.Endpoint.Sell.Params
   ---@param send_response fun(response: Response.Endpoint)
@@ -97,7 +103,7 @@ return {
 
     -- Track initial state for completion verification
     local area = sell_type == "joker" and G.jokers or G.consumeables
-    local initial_count = area.config.card_count
+    local initial_state = G.STATE
     local initial_money = G.GAME.dollars
     local expected_money = initial_money + card.sell_cost
     local card_id = card.sort_id
@@ -121,33 +127,29 @@ return {
       trigger = "condition",
       blocking = false,
       func = function()
-        -- Check all 5 completion criteria
-        local current_area = sell_type == "joker" and G.jokers or G.consumeables
-        local current_array = current_area.cards
+        -- Check all 4 completion criteria. The number of cards is none of them: a sold Invisible
+        -- Joker leaves a copy of another joker in its place.
 
-        -- 1. Card count decreased by 1
-        local count_decreased = (current_area.config.card_count == initial_count - 1)
-
-        -- 2. Money increased by sell_cost
+        -- 1. Money increased by sell_cost
         local money_increased = (G.GAME.dollars == expected_money)
 
-        -- 3. Card no longer exists (verify by unique_val)
+        -- 2. Card no longer exists (verify by unique_val)
         local card_gone = true
-        for _, c in ipairs(current_array) do
+        for _, c in ipairs(area.cards) do
           if c.sort_id == card_id then
             card_gone = false
             break
           end
         end
 
-        -- 4. State stability
+        -- 3. State stability
         local state_stable = G.STATE_COMPLETE == true
 
-        -- 5. Still in valid state
-        local valid_state = (G.STATE == G.STATES.SHOP or G.STATE == G.STATES.SELECTING_HAND)
+        -- 4. Still in the state it was sold in
+        local valid_state = (G.STATE == initial_state)
 
         -- All conditions must be met
-        if count_decreased and money_increased and card_gone and state_stable and valid_state then
+        if money_increased and card_gone and state_stable and valid_state then
           sendDebugMessage("Return sell()", "BB.ENDPOINTS")
           send_response(BB_GAMESTATE.get_gamestate())
           return true

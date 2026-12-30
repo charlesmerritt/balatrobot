@@ -297,31 +297,38 @@ class TestRearrangeEndpointStateRequirements:
     """Test rearrange endpoint state requirements."""
 
     def test_rearrange_hand_from_wrong_state(self, client: httpx.Client) -> None:
-        """Test that rearranging hand fails from wrong state."""
+        """Test that rearranging hand fails where there is none."""
         gamestate = load_fixture(client, "rearrange", "state-BLIND_SELECT")
         assert gamestate["state"] == "BLIND_SELECT"
         assert_error_response(
             api(client, "rearrange", {"hand": [0, 1, 2, 3, 4, 5, 6, 7]}),
             "INVALID_STATE",
-            "Method 'rearrange' requires one of these states: SELECTING_HAND, SHOP",
+            "Can only rearrange hand during hand selection",
         )
 
-    def test_rearrange_jokers_from_wrong_state(self, client: httpx.Client) -> None:
-        """Test that rearranging jokers fails from wrong state."""
-        gamestate = load_fixture(client, "rearrange", "state-BLIND_SELECT")
-        assert gamestate["state"] == "BLIND_SELECT"
-        assert_error_response(
-            api(client, "rearrange", {"jokers": [0, 1, 2, 3, 4]}),
-            "INVALID_STATE",
-            "Method 'rearrange' requires one of these states: SELECTING_HAND, SHOP",
+    def test_rearrange_jokers_from_BLIND_SELECT(self, client: httpx.Client) -> None:
+        """Test rearranging jokers at blind select."""
+        load_fixture(
+            client, "rearrange", "state-SHOP--jokers.count-4--consumables.count-2"
         )
+        before = assert_gamestate_response(api(client, "next_round", {}))
+        assert before["state"] == "BLIND_SELECT"
+        after = assert_gamestate_response(
+            api(client, "rearrange", {"jokers": [3, 1, 2, 0]})
+        )
+        ids = [c["id"] for c in before["jokers"]["cards"]]
+        assert [c["id"] for c in after["jokers"]["cards"]] == [
+            ids[i] for i in (3, 1, 2, 0)
+        ]
 
-    def test_rearrange_consumables_from_wrong_state(self, client: httpx.Client) -> None:
-        """Test that rearranging consumables fails from wrong state."""
-        gamestate = load_fixture(client, "rearrange", "state-BLIND_SELECT")
-        assert gamestate["state"] == "BLIND_SELECT"
-        assert_error_response(
-            api(client, "rearrange", {"jokers": [0, 1]}),
-            "INVALID_STATE",
-            "Method 'rearrange' requires one of these states: SELECTING_HAND, SHOP",
-        )
+    def test_rearrange_jokers_from_ROUND_EVAL(self, client: httpx.Client) -> None:
+        """Test rearranging jokers before cashing out."""
+        load_fixture(client, "sell", "state-ROUND_EVAL")
+        for key in ("j_joker", "j_greedy_joker"):
+            before = assert_gamestate_response(api(client, "add", {"key": key}))
+        assert before["state"] == "ROUND_EVAL"
+        after = assert_gamestate_response(api(client, "rearrange", {"jokers": [1, 0]}))
+        assert [c["key"] for c in after["jokers"]["cards"]] == [
+            "j_greedy_joker",
+            "j_joker",
+        ]

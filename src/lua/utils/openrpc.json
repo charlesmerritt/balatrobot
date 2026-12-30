@@ -121,7 +121,7 @@
     {
       "name": "buy",
       "summary": "Buy a card from the shop",
-      "description": "Buy a card, voucher, or pack from the shop. Must provide exactly one of: card, voucher, or pack.",
+      "description": "Buy a card, voucher, or pack from the shop. Must provide exactly one of: card, voucher, or pack. With card, use: true uses a consumable at once instead of keeping it.",
       "tags": [
         {
           "$ref": "#/components/tags/shop"
@@ -153,6 +153,14 @@
           "schema": {
             "type": "integer",
             "minimum": 0
+          }
+        },
+        {
+          "name": "use",
+          "description": "With card: use the consumable at once instead of keeping it",
+          "required": false,
+          "schema": {
+            "type": "boolean"
           }
         }
       ],
@@ -356,6 +364,65 @@
       ]
     },
     {
+      "name": "pack",
+      "summary": "Pick a card from an opened booster pack, or skip it",
+      "description": "Select a card from an opened booster pack, or skip the rest of the pack. Must provide exactly one of: card or skip.",
+      "tags": [
+        {
+          "$ref": "#/components/tags/shop"
+        }
+      ],
+      "params": [
+        {
+          "name": "card",
+          "description": "0-based index of card to select from pack",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        {
+          "name": "targets",
+          "description": "0-based indices of hand cards to target (for consumables requiring targets)",
+          "required": false,
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "name": "skip",
+          "description": "Skip pack selection",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "gamestate",
+        "description": "Complete game state after the pick or skip",
+        "schema": {
+          "$ref": "#/components/schemas/GameState"
+        }
+      },
+      "errors": [
+        {
+          "$ref": "#/components/errors/BadRequest"
+        },
+        {
+          "$ref": "#/components/errors/InvalidState"
+        },
+        {
+          "$ref": "#/components/errors/NotAllowed"
+        }
+      ]
+    },
+    {
       "name": "play",
       "summary": "Play cards from the hand",
       "description": "Play specified cards from the hand. Card indices are 0-based.",
@@ -460,8 +527,8 @@
     },
     {
       "name": "reroll",
-      "summary": "Reroll shop items",
-      "description": "Reroll to update the cards in the shop area. Costs money.",
+      "summary": "Reroll shop items, or the boss",
+      "description": "Reroll to update the cards in the shop area. At blind selection, reroll this ante's boss for $10 (Retcon, or Director's Cut once an ante). Costs money.",
       "tags": [
         {
           "$ref": "#/components/tags/shop"
@@ -577,7 +644,7 @@
     {
       "name": "sell",
       "summary": "Sell a joker or consumable",
-      "description": "Sell a joker or consumable from player inventory. Must provide exactly one of: joker or consumable.",
+      "description": "Sell a joker or consumable from player inventory. Must provide exactly one of: joker or consumable. Works at blind selection, during a round, after it, in the shop and with a pack open.",
       "tags": [
         {
           "$ref": "#/components/tags/shop"
@@ -794,7 +861,7 @@
     {
       "name": "use",
       "summary": "Use a consumable card",
-      "description": "Use a consumable card with optional target cards. Some consumables require card selection.",
+      "description": "Use a consumable card with optional target cards. Some consumables require card selection. Works at blind selection, during a round, after it, in the shop and with a pack open; card selection needs a hand.",
       "tags": [
         {
           "$ref": "#/components/tags/cards"

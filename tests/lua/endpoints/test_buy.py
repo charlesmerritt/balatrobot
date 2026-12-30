@@ -300,6 +300,58 @@ class TestBuyEndpointValidation:
         )
 
 
+class TestBuyAndUse:
+    """Test buying a consumable and using it at once."""
+
+    def test_buy_and_use(self, client: httpx.Client) -> None:
+        """Test that full consumable slots don't matter, and that nothing is kept."""
+        before = load_fixture(client, "buy", "state-SHOP--shop.cards[1].set-PLANET")
+        assert before["shop"]["cards"][1]["set"] == "PLANET"
+        assert_gamestate_response(api(client, "set", {"money": 100}))
+        for _ in range(2):
+            before = assert_gamestate_response(api(client, "add", {"key": "c_fool"}))
+        assert before["consumables"]["count"] == before["consumables"]["limit"]
+        price = before["shop"]["cards"][1]["cost"]["buy"]
+        after = assert_gamestate_response(api(client, "buy", {"card": 1, "use": True}))
+        assert after["money"] == before["money"] - price
+        assert after["shop"]["count"] == before["shop"]["count"] - 1
+        assert after["consumables"]["count"] == before["consumables"]["count"]
+        levels = [sum(h["level"] for h in s["hands"].values()) for s in (before, after)]
+        assert levels[1] == levels[0] + 1
+
+    def test_buy_and_use_a_joker(self, client: httpx.Client) -> None:
+        """Test that only a consumable can be used."""
+        gamestate = load_fixture(client, "buy", "state-SHOP--shop.cards[0].set-JOKER")
+        assert gamestate["shop"]["cards"][0]["set"] == "JOKER"
+        assert_gamestate_response(api(client, "set", {"money": 100}))
+        assert_error_response(
+            api(client, "buy", {"card": 0, "use": True}),
+            "BAD_REQUEST",
+            "Only a consumable can be bought with 'use'",
+        )
+
+
+class TestBuyNegative:
+    """Test that a Negative joker needs no free slot."""
+
+    def test_buy_negative_joker_with_full_slots(self, client: httpx.Client) -> None:
+        """Seed AP6W9RDC has a Negative joker in its first shop."""
+        api(client, "menu", {})
+        new_run = {"deck": "RED", "stake": "WHITE", "seed": "AP6W9RDC"}
+        for method, params in (
+            ("start", new_run),
+            ("select", {}),
+            ("set", {"chips": 1000, "money": 100}),
+            ("play", {"cards": [0]}),
+            ("cash_out", {}),
+            *[("add", {"key": "j_joker"})] * 5,
+        ):
+            before = assert_gamestate_response(api(client, method, params))
+        assert before["shop"]["cards"][0]["modifier"]["edition"] == "NEGATIVE"
+        after = assert_gamestate_response(api(client, "buy", {"card": 0}))
+        assert (after["jokers"]["count"], after["jokers"]["limit"]) == (6, 6)
+
+
 class TestBuyEndpointStateRequirements:
     """Test buy endpoint state requirements."""
 

@@ -36,7 +36,13 @@ return {
     },
   },
 
-  requires_state = { G.STATES.SELECTING_HAND, G.STATES.SHOP },
+  requires_state = {
+    G.STATES.SELECTING_HAND,
+    G.STATES.SHOP,
+    G.STATES.BLIND_SELECT,
+    G.STATES.ROUND_EVAL,
+    G.STATES.SMODS_BOOSTER_OPENED,
+  },
 
   ---@param args Request.Endpoint.Use.Params
   ---@param send_response fun(response: Response.Endpoint)
@@ -55,14 +61,18 @@ return {
     local consumable_card = G.consumeables.cards[args.consumable + 1]
 
     -- Step 2: Determine Card Selection Requirements
-    local requires_cards = consumable_card.ability.consumeable.max_highlighted ~= nil
+    -- Aura takes exactly one card, but its config doesn't say so
+    local is_aura = consumable_card.config.center.key == "c_aura"
+    local requires_cards = is_aura or consumable_card.ability.consumeable.max_highlighted ~= nil
 
     -- Step 3: State Validation for Card-Selecting Consumables
-    if requires_cards and G.STATE ~= G.STATES.SELECTING_HAND then
+    -- An Arcana or Spectral pack deals a hand to choose from, other packs don't
+    local hand_in_pack = G.STATE == G.STATES.SMODS_BOOSTER_OPENED and G.hand and #G.hand.cards > 0
+    if requires_cards and G.STATE ~= G.STATES.SELECTING_HAND and not hand_in_pack then
       send_response({
         message = "Consumable '"
           .. consumable_card.ability.name
-          .. "' requires card selection and can only be used in SELECTING_HAND state",
+          .. "' requires card selection and can only be used in SELECTING_HAND state or in a pack that deals a hand",
         name = BB_ERROR_NAMES.INVALID_STATE,
       })
       return
@@ -93,7 +103,7 @@ return {
     -- Step 5: Explicit Min/Max Card Count Validation
     if requires_cards then
       local min_cards = consumable_card.ability.consumeable.min_highlighted or 1
-      local max_cards = consumable_card.ability.consumeable.max_highlighted
+      local max_cards = is_aura and 1 or consumable_card.ability.consumeable.max_highlighted
       local card_count = #args.cards
 
       -- Check if consumable requires exact number of cards
@@ -189,6 +199,8 @@ return {
       },
     }
 
+    local initial_state = G.STATE
+
     -- Call game's use_card function
     G.FUNCS.use_card(mock_element, true, true)
 
@@ -198,7 +210,7 @@ return {
       blocking = false,
       func = function()
         -- Condition 1: State restored
-        local state_restored = G.STATE == G.STATES.SELECTING_HAND or G.STATE == G.STATES.SHOP
+        local state_restored = G.STATE == initial_state
 
         -- Condition 2: Controller unlocked
         local controller_unlocked = not G.CONTROLLER.locks.use
