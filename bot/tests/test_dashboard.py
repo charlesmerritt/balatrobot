@@ -321,6 +321,7 @@ def test_the_trainer_s_files_feed_the_dashboard(tmp_path: Path):
     log.metrics(line | {"explained_tactics": 0.2, "recent200": {"win_rate": 0.1}})
     lost = GameRecord("7K2M9QAB", "CHECKERED", "WHITE", SIMULATOR, False, 2, 5, 60)
     won = GameRecord("7K2M9QAC", "CHECKERED", "WHITE", SIMULATOR, True, 8, 24, 400)
+    log.evaluation([won, won, won], version=0)
     log.evaluation([lost, won, lost], version=1)
     log.event("resume", version=1, hparams={"reward.win": 5.0, "name": "sim"})
     log.event("stop", version=2)
@@ -332,6 +333,7 @@ def test_the_trainer_s_files_feed_the_dashboard(tmp_path: Path):
         "WHITE",
         SIMULATOR,
     )
+    # one evaluation: the next plays the same seeds again
     assert (snap["headline"]["wins"], snap["headline"]["games"]) == (1, 3)
     assert snap["baseline"] is None  # the old expert's games were real ones
     assert dict(snap["death_blinds"]) == {"Boss Blind": 2}

@@ -8,8 +8,11 @@ what it saw in training, and any difference between the two engines stops the ga
 from __future__ import annotations
 
 import json
+import queue
+import threading
+import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -41,16 +44,30 @@ class RealGame:
     """BalatroBot over HTTP, as a jackdaw backend."""
 
     simulator = False  # the shadow gives the game time to finish its events
+    # `start` fails while the main menu is being built (HANDOFF.md, gotcha 2)
+    START_TRIES = 40
 
-    def __init__(self, client: Client) -> None:
-        self.client = client
+    def __init__(self, client: Client, pause: float = 1.0) -> None:
+        self.client, self.pause = client, pause
         self.url = f"http://{client.host}:{client.port}"
+        self._answered = 0.0
 
     def handle(self, method: str, params: dict[str, Any] | None) -> Any:
-        try:
-            return self.client.call(method, params)
-        except BalatroError as e:
-            raise RPCError(e.code or 0, e.message, {"name": e.name}) from e
+        if method == "cash_out":
+            # `play` can answer before the round's total is set, and an immediate cash_out pays
+            # the last round's (BB-CASHOUT-RACE in jackdaw's catalogue)
+            time.sleep(max(0.0, self._answered + self.pause - time.monotonic()))
+        tries = self.START_TRIES if method == "start" else 1
+        while True:
+            tries -= 1
+            try:
+                return self.client.call(method, params)
+            except BalatroError as e:
+                if not tries:
+                    raise RPCError(e.code or 0, e.message, {"name": e.name}) from e
+                time.sleep(self.pause)
+            finally:
+                self._answered = time.monotonic()
 
 
 @dataclass
@@ -113,6 +130,7 @@ class Player:
         )
         # Forced steps have requests too, so none are skipped here.
         spec = {**to_plain(rules), "legality": "balatrobot", "skip_forced": False}
+        spec["max_steps"] = 1_000_000  # counted here, without the forced steps
         spec |= {
             "decks": ["b_red"],
             "stakes": [1],
@@ -180,16 +198,19 @@ class Player:
                         banned.add(move)
                         detail = str(e)
                         continue
+                if a.explained["BB-CASHOUT-RACE"]:
+                    outcome = "divergence"
+                    detail = "cash_out paid the last round's total: this game is worth nothing"
+                    break
                 banned.clear()
-                out = self.env.step(
-                    np.array([move])
-                )  # keeps the counters the policy sees
-                steps += 1
+                # a step with one legal move is no decision: in training it isn't even asked
+                steps += int(self.env.obs.mask[0].sum() > 1)
+                self.env.step(np.array([move]))  # keeps the counters the policy sees
                 if a.won:
                     outcome = "won"
                 elif a.done:
                     outcome = "lost"
-                elif steps >= self.max_steps or out.truncated[0]:
+                elif steps >= self.max_steps:
                     outcome = "step limit"
                 elif request is not None:
                     self._look(new_run=False)
@@ -216,3 +237,73 @@ class Player:
         )
         explained, vetoed = Counter(a.explained), Counter(a.vetoed)
         return LiveGame(record, outcome, detail, bundle, explained, vetoed)
+
+
+class Seat(Protocol):
+    """One game instance and the policy playing on it."""
+
+    def play(self, seed: str) -> LiveGame: ...
+
+    def restart(self) -> None: ...
+
+
+def play_all(
+    seeds: Sequence[str],
+    seats: Sequence[Seat],
+    on_game: Callable[[LiveGame, int], None] = lambda game, done: None,
+    *,
+    tries: int = 3,
+) -> tuple[list[LiveGame], list[str]]:
+    """One game on each seed, in the order of `seeds`, and what went wrong on the way.
+
+    A game whose connection broke says nothing about the policy: its instance is restarted and the seed
+    is played again. Every other game counts, however it ended. RuntimeError if a seed can't be played."""
+    todo: queue.SimpleQueue[tuple[int, int]] = queue.SimpleQueue()
+    for i in range(len(seeds)):
+        todo.put((i, tries))
+    games: dict[int, LiveGame] = {}
+    broken: list[str] = []
+    given_up = threading.Event()
+    lock = threading.Lock()
+
+    def work(seat: Seat) -> None:
+        while len(games) < len(seeds) and not given_up.is_set():
+            try:
+                i, left = todo.get(timeout=0.2)
+            except queue.Empty:
+                continue  # another seat's game may still come back
+            try:
+                game = seat.play(seeds[i])
+                problem = game.detail if game.outcome == "error" else None
+            except Exception as e:  # noqa: BLE001 - the seed must go back, whatever it was
+                game, problem = None, f"{type(e).__name__}: {e}"
+            if game is None or problem is not None:
+                with lock:
+                    broken.append(f"{seeds[i]}: {problem}")
+                if left > 1:
+                    todo.put((i, left - 1))
+                else:
+                    given_up.set()
+                    return
+                try:
+                    seat.restart()
+                except Exception as e:  # noqa: BLE001 - this seat is out; the others play on
+                    with lock:
+                        broken.append(f"an instance did not come back: {e}")
+                    return
+                continue
+            with lock:
+                games[i] = game
+                on_game(game, len(games))
+
+    threads = [threading.Thread(target=work, args=(s,), daemon=True) for s in seats]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if len(games) < len(seeds):
+        why = "; ".join(broken[-3:]) or "a worker crashed"
+        raise RuntimeError(
+            f"only {len(games)} of {len(seeds)} games were played ({why})"
+        )
+    return [games[i] for i in range(len(seeds))], broken

@@ -7,15 +7,13 @@
 Only the real game (`--engine real`) gives a headline number; the simulator is for tuning, and the two are
 never pooled. Seeds are fresh random ones unless `--seeds` says otherwise: `dev`, the fixed development
 set, or a file with one seed a line. `--against` plays both policies on the same seeds and tests the
-difference. In the real game a simulated twin checks every step; a game it stops counts as not won.
+difference. In the real game a simulated twin checks every step; a game it stops counts as not won. A game\nwhose instance broke down is played again on the same seed.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import queue
-import threading
 import time
 from pathlib import Path
 
@@ -30,65 +28,64 @@ def pick_seeds(which: str, n: int) -> list[str]:
     return dev_seeds(n) if which == "dev" else read_seeds(which, n)
 
 
+class Instance:
+    """A headless game and the policy playing on it (`live.Seat`)."""
+
+    def __init__(self, k: int, ck, deck, stake, args, out: Path) -> None:
+        from balatro_rl.pool import NativeInstance, inst_name
+
+        name = inst_name("e", out.stem, k)
+        self.inst = NativeInstance(name=name, quiet_dt=True, idle_sleep=0.03)
+        self.ck, self.deck, self.stake, self.args = ck, deck, stake, args
+        self.bundles = out.parent / "divergences"
+
+    def play(self, seed: str):
+        from balatro_rl.client import Client
+        from balatro_rl.live import Player, RealGame
+
+        client = Client(self.inst.port, timeout=60.0)
+        try:
+            player = Player(
+                self.ck.policy,
+                self.ck.experiment.rules,
+                RealGame(client),
+                device=self.args.device,
+                bundles=self.bundles,
+            )
+            return player.play(self.deck, self.stake, seed)
+        finally:
+            client.close()
+
+    def restart(self) -> None:
+        self.inst.restart()
+
+
 def play_real(ck, deck, stake, seeds: list[str], args, out: Path) -> list:
-    """The real game: one BalatroBot instance per worker, each game on its own seed."""
-    from balatro_rl.client import Client
-    from balatro_rl.live import Player, RealGame
-    from balatro_rl.pool import NativeInstance, inst_name, set_port_range
+    """The real game: one BalatroBot instance per seat, each game on its own seed."""
+    from balatro_rl.live import play_all
+    from balatro_rl.pool import set_port_range
 
     set_port_range(args.port_base, args.port_base + 250 * args.instances)
-    todo: queue.SimpleQueue[str] = queue.SimpleQueue()
-    for s in seeds:
-        todo.put(s)
-    games: list = []
-    lock = threading.Lock()
+    seats = [Instance(k, ck, deck, stake, args, out) for k in range(args.instances)]
 
-    def worker(k: int) -> None:
-        inst = NativeInstance(
-            name=inst_name("e", out.stem, k), quiet_dt=True, idle_sleep=0.03
-        )
-        try:
-            inst.start()
-            while True:
-                try:
-                    seed = todo.get_nowait()
-                except queue.Empty:
-                    return
-                client = Client(inst.port, timeout=60.0)
-                player = Player(
-                    ck.policy,
-                    ck.experiment.rules,
-                    RealGame(client),
-                    device=args.device,
-                    bundles=out.parent / "divergences",
-                )
-                game = player.play(deck, stake, seed)
-                client.close()
-                with lock:
-                    games.append(game)
-                    with open(out, "a") as f:
-                        f.write(json.dumps(game.to_json()) + "\n")
-                    print(
-                        f"{len(games)}/{len(seeds)} {seed} {game.outcome}", flush=True
-                    )
-                if game.outcome == "error":
-                    inst.restart()
-        finally:
-            inst.stop()
+    def show(game, done: int) -> None:
+        with open(out, "a") as f:
+            f.write(json.dumps(game.to_json()) + "\n")
+        print(f"{done}/{len(seeds)} {game.record.seed} {game.outcome}", flush=True)
 
-    threads = [
-        threading.Thread(target=worker, args=(k,)) for k in range(args.instances)
-    ]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    if len(games) < len(seeds):
-        raise SystemExit(
-            f"only {len(games)} of {len(seeds)} games were played: see {out}"
-        )
-    order = {s: i for i, s in enumerate(seeds)}
-    games.sort(key=lambda g: order[g.record.seed])
+    try:
+        for seat in seats:
+            seat.inst.start()
+        games, broken = play_all(seeds, seats, show)
+    except RuntimeError as e:
+        raise SystemExit(f"evaluate.py: {e}: see {out}") from None
+    finally:
+        for seat in seats:
+            seat.inst.stop()
+    if broken:
+        print(f"{len(broken)} times a game broke down and was played again:")
+        for line in broken[:5]:
+            print(f"  {line[:200]}")
     stopped = [g for g in games if not g.finished]
     if stopped:
         print(f"{len(stopped)} games stopped early and count as not won:")
@@ -108,8 +105,8 @@ def main() -> None:
     ap.add_argument("--engine", choices=("simulator", "real"), default="simulator")
     ap.add_argument("--games", type=int, default=1000)
     ap.add_argument("--seeds", default="random", help="random, dev or a file")
-    ap.add_argument("--deck", help="default: the run's own")
-    ap.add_argument("--stake", help="default: the run's own")
+    ap.add_argument("--deck", help="default: the first run's")
+    ap.add_argument("--stake", help="default: the first run's")
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--envs", type=int, default=128, help="simulator: runs at once")
     ap.add_argument("--instances", type=int, default=4, help="real: games at once")
@@ -127,12 +124,14 @@ def main() -> None:
     seeds = pick_seeds(args.seeds, args.games)
     out_dir = ROOT / "runs/eval"
     out_dir.mkdir(parents=True, exist_ok=True)
+    paths = [p for p in (args.checkpoint, args.against) if p]
+    loaded = [checkpoint.load(p, args.device) for p in paths]
+    # the first policy's deck and stake, for both: a comparison needs the same games
+    setup = loaded[0].experiment.stages[-1].setup
+    deck = Deck(args.deck.upper()) if args.deck else setup.decks[0]
+    stake = Stake(args.stake.upper()) if args.stake else setup.stakes[0]
     results = []
-    for path in filter(None, (args.checkpoint, args.against)):
-        ck = checkpoint.load(path, args.device)
-        setup = ck.experiment.stages[-1].setup
-        deck = Deck(args.deck.upper()) if args.deck else setup.decks[0]
-        stake = Stake(args.stake.upper()) if args.stake else setup.stakes[0]
+    for path, ck in zip(paths, loaded, strict=True):
         stamp = time.strftime("%Y%m%d_%H%M%S")
         name = args.name or f"{ck.experiment.name}_v{ck.version}_{args.engine}_{stamp}"
         out = out_dir / f"{name}{'_against' if results else ''}.jsonl"

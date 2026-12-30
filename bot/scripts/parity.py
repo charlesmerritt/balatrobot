@@ -110,7 +110,10 @@ def lockstep(args: argparse.Namespace) -> None:
     totals = {**summary.totals(), "new": new}
     (out / "summary.json").write_text(json.dumps(totals, indent=1) + "\n")
     print(out)
-    if new or len(summary.results) < len(jobs):
+    played = sum(r.outcome != "error" for r in summary.results)
+    if played < len(jobs):
+        print(f"only {played} of {len(jobs)} games were played")
+    if new or played < len(jobs):
         raise SystemExit(1)
 
 

@@ -49,6 +49,11 @@ def run(
             result = play_game(
                 adapter, RandomPolicy(hand_skill=0.7), job, max_steps=max_steps, rng=rng
             )
+            stopped = result.divergence or {}
+            if stopped.get("kind") == "live-error":
+                # no answer is no difference
+                result.outcome, result.error = "error", stopped["message"]
+                result.divergence = None
             with lock:
                 summary.add(result)
                 on_result(result)

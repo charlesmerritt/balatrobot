@@ -255,6 +255,67 @@ def test_a_run_can_start_from_another_s_weights(tmp_path):
         Trainer(bigger, tmp_path, device="cpu", init=path, echo=quiet)
 
 
+def test_broken_weights_never_replace_the_checkpoint(tmp_path):
+    t = Trainer(tiny(), tmp_path, device="cpu", threads=2, echo=quiet)
+    t.step()
+    t.save()
+    good = {k: v.clone() for k, v in t.policy.state_dict().items()}
+    with torch.no_grad():
+        next(t.policy.parameters()).fill_(float("nan"))
+    with pytest.raises((RuntimeError, ValueError, FloatingPointError)):
+        t.run()
+    kept = checkpoint.load(tmp_path / "rl/tiny/ckpt.pt")
+    assert kept.version == 1
+    for k, v in kept.training["weights"].items():
+        assert torch.equal(v, good[k]), k
+
+
+def test_an_update_with_a_broken_gradient_leaves_the_weights_alone(monkeypatch):
+    def broken(params, _):
+        return torch.tensor(float("inf"))
+
+    monkeypatch.setattr(torch.nn.utils, "clip_grad_norm_", broken)
+    policy = None
+    real = checkpoint.new_policy
+
+    def remember(exp):
+        nonlocal policy
+        policy = real(exp)
+        return policy
+
+    monkeypatch.setattr(checkpoint, "new_policy", remember)
+    with pytest.raises(FloatingPointError):
+        one_update(tiny())
+    assert policy is not None
+    assert all(p.isfinite().all() for p in policy.parameters())
+
+
+def test_the_best_checkpoint_gets_better_before_the_first_win(tmp_path, monkeypatch):
+    from balatro_rl import trainer
+    from balatro_rl.evaluate import SIMULATOR, GameRecord
+
+    t = Trainer(tiny(), tmp_path, device="cpu", echo=quiet)
+    best = tmp_path / "rl/tiny/best.pt"
+    kept = []
+    for version, blinds in enumerate((3, 9, 5), start=1):
+        lost = GameRecord("A", "CHECKERED", "WHITE", SIMULATOR, False, 2, blinds, 9)
+        monkeypatch.setattr(trainer, "play_seeds", lambda *a, lost=lost, **k: [lost])
+        t.version = version
+        t.evaluate()
+        kept.append(checkpoint.load(best).version)
+    assert kept == [1, 2, 2]
+
+
+def test_a_resumed_run_draws_new_random_numbers(tmp_path):
+    exp = tiny(evaluation={"every": 0})
+    t = Trainer(exp, tmp_path, device="cpu", threads=2, echo=quiet)
+    first = torch.rand(4)
+    t.step()
+    t.save()
+    Trainer(exp, tmp_path, device="cpu", resume=True, echo=quiet)
+    assert not torch.equal(first, torch.rand(4))
+
+
 def test_an_old_checkpoint_is_refused_with_a_reason(tmp_path):
     path = tmp_path / "net.pt"
     torch.save({"model": {}}, path)

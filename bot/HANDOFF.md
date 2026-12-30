@@ -134,19 +134,24 @@ dir, smods + balatrobot symlink in the prefix Mods dir) — works for
     `src/lua/endpoints/start.lua`: run-setup opens on the "New Run" tab which
     never creates `G.GAME.viewed_back`. Fixed in the repo's `start.lua`
     (creates `Back(deck_data)` if nil). Worth upstreaming.
+
 2. `health` answers before the main menu is built; `start` within ~1s of
     the menu appearing fails. `Client.new_run` waits/retries; pool sleeps 1.5s
     after health.
+
 3. The game's HTTP server closes each connection → TIME_WAIT on its port →
     restart on the same port fails to bind for ~60s. Pool rotates ports
     (14000–15999).
+
 4. Lovely v0.10.0 renamed its Windows DLL to `winmm.dll`; the repo's Proton
     launcher hardcodes `version.dll` / `WINEDLLOVERRIDES=version=n,b`. Pinned
     v0.9.0.
+
 5. The project hook runs `make quality` after every Edit/Write; from `bot/`
     it prints "No rule to make target"/lint errors — harmless noise. It also
     runs ruff format/fix repo-wide, which reflows our files (e.g. turns
     `"""a b""".split()` into list literals). Re-read before editing.
+
 6. **Responses can predate queued game events.** E.g. Certificate adds a card
     to the hand and re-sorts it *after* `select` has returned, so indices taken
     from the `select` response point at the wrong cards. The simulated
@@ -156,37 +161,46 @@ dir, smods + balatrobot symlink in the prefix Mods dir) — works for
     early: on the first hand of a round with Certificate, poll until the hand
     holds more than `hand.limit` cards (the collector now does both; 1 race
     still slipped into the v2 log before the poll was added).
+
 7. `sell` of a ready **Invisible Joker** hangs until the client timeout: the
     endpoint waits for the joker count to drop, but Invisible duplicates a
     joker. Don't sell it via the API (or expect a timeout + restart).
+
 8. `round.chips` (= `G.GAME.chips`) is only reset by `cash_out`, so
     `post.round.chips - pre.round.chips` is the exact hand score also when the
     play ends the round (ROUND_EVAL) or the run (GAME_OVER). Verified on all
     logged plays.
+
 9. Cerulean Bell: the forced card stays highlighted (`state.highlight` in the
     pre-play state) and is always played; `play` unhighlights everything else
     first. The mask offers only sets that hold it.
+
 10. A background job started with `nohup ... &` ignores SIGINT (inherited
     SIG_IGN), so Ctrl-C/`kill -INT` does nothing. `collect_plays.py` stops
     cleanly on SIGTERM. Also: `pkill -f <pattern>` from an agent's shell kills
     the shell itself when the pattern appears in the command line — use
     `pkill -f "lov[e]"` style patterns or PIDs.
+
 11. Boss `effect` strings are raw localization text: The Wheel shows
     "#1# in #2# cards get drawn face down" (placeholders not filled).
+
 12. **`G.GAME.won` is set when the ante-8 boss round ends, even when it is
     lost** (`state_events.lua` end_round sets it before the game-over
     check). A win is `won and state != GAME_OVER` (`is_run_won` in
     `rust/src/env.rs`; PRNT's reward counts such a loss as a win).
+
 13. Actions right after an animated action can be ignored by the game
     (controller locked): `buy pack` right after `use` (High Priestess) or a
     reroll hung until the 60 s client timeout (2 of ~100 Celestial packs).
     `LiveAdapter` asks again for up to 2 s when a request is refused for its
     state; the old runner slept 0.15–0.3 s after `use`/`reroll`/`sell` and retries
     `use` on "cannot be used at this time".
+
 14. Separate *processes* each have their own port cycle in `pool.py`: two
     workers picked the same free port and drove one game (identical
     trajectories, INVALID_STATE errors). `pool.set_port_range(lo, hi)` per
     worker fixes it (evaluate.py uses 250 ports per worker).
+
 15. **Unseeded runs repeated seeds (fixed by runtime patch 2).** Vanilla
     `generate_starting_seed()` (`functions/misc_functions.lua`) seeds from
     the cursor position + `cursor_hover.time` (= `G.TIMERS.TOTAL`, which
@@ -203,8 +217,10 @@ dir, smods + balatrobot symlink in the prefix Mods dir) — works for
     `scripts/check_seeds.py` (infra diagnostic, the only code that reads
     `gamestate.seed`, never fed to a policy/logs) verified 32/32 distinct,
     and 24/24 from the repo copy on 2026-12-19.
+
 16. **Idle game processes spin at ~95% CPU** (fast mode: FPS cap 500 in
     `love.run`, ~2-3 ms of `Game:update` per frame) and headless dt 4.99/60
+
     > 0.05 makes `game.lua` print "LONG DT" every frame into game.log and the
     > lovely log (both GBs per day). In `src/lua/utils/runtime.lua`
     > (env-gated, so old runs are unchanged):
@@ -215,9 +231,16 @@ dir, smods + balatrobot symlink in the prefix Mods dir) — works for
     > game.lua:2377, is ignored). `NativeInstance(quiet_dt=True,     idle_sleep=0.03)` sets them. `BALATROBOT_IDLE_DEBUG=1` logs what keeps
     > the game busy. Backup of the pre-patch file: none needed (patch is a
     > self-contained block before the final "BalatroBot loaded" line).
+
 17. The buy/pack endpoints refuse a joker when slots are full even if it is
     Negative. The Fool needs a last-used tarot/planet; Aura cannot be
     used via `use` (no `max_highlighted`; it works from packs).
+
+18. **An immediate `cash_out` can pay the round before.** From a run's second
+    round on, `play` finds the last round's cash-out button and answers before
+    this round's total is set. `live.RealGame` leaves a second before
+    `cash_out`, and a game where it happens anyway counts as not won. The cure
+    belongs in `src/lua/endpoints/play.lua`: wait for the total.
 
 ## JSON facts (verified on real payloads)
 

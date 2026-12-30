@@ -762,6 +762,9 @@ class RunStore:
                 notes.append({**n, "x": xs[-1] if xs else 0.0})
             failures = stats.failure_digest(self.outcomes(name)[-failures_n:])
             sl = games[-window:] if window > 0 else games
+            if cfg.get("engine") == "simulator" and games:
+                # every evaluation plays the same seeds, so two of them are not twice the games
+                sl = [g for g in games if g.get("version") == games[-1].get("version")]
             n, k = len(sl), sum(1 for g in sl if g["won"])
             lo, hi = wilson(k, n)
             versions = [g["version"] for g in sl if isinstance(g.get("version"), int)]

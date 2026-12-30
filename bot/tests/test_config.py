@@ -71,6 +71,10 @@ def test_a_config_overrides_its_template():
         ({"stage": [{"until": 5, "model": {}}]}, "stage 1 has no model"),
         ({"stage": [{"until": 9}, {"until": 5}]}, "stage 2: until"),
         ({"stage": [{"until": 5}]}, "must end with training"),
+        (
+            {"stage": [{"until": 5}, {"optimizer": {"template": "adam"}}]},
+            "stage 2 cannot change the optimizer",
+        ),
     ],
 )
 def test_a_mistake_in_a_config_is_an_error_that_names_it(raw, message):

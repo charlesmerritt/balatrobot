@@ -85,11 +85,32 @@ impl Scratch {
         }
     }
 
+    /// Turn the order of the face-down jokers around: another one that they may lie in.
+    fn reorder_hidden_jokers(&mut self) {
+        let areas = &mut self.known.gs.areas;
+        let mut order: Vec<usize> = (0..areas.jokers().len()).collect();
+        let hidden: Vec<usize> = order
+            .iter()
+            .copied()
+            .filter(|&i| areas.jokers().at(i).facing == Facing::Back)
+            .collect();
+        for (&to, &from) in hidden.iter().zip(hidden.iter().rev()) {
+            order[to] = from;
+        }
+        areas.reorder(AreaId::Jokers, &order);
+    }
+
     /// Copy the run without anything the player can't see.
     fn know(&mut self, game: &Game) {
         self.known.clone_from(game);
         let areas = &mut self.known.gs.areas;
-        areas.retain(AreaId::Hand, |c| c.facing != Facing::Back);
+        // Aside, where nothing scores them but jokers that count the whole deck still do.
+        for i in (0..areas.hand().len()).rev() {
+            if areas.hand().at(i).facing == Facing::Back {
+                let card = areas.remove(AreaId::Hand, i);
+                areas.push(AreaId::Discard, card);
+            }
+        }
         let jokers = areas.jokers();
         if jokers.iter().any(|c| c.facing == Facing::Back) {
             let hidden: Vec<usize> = (0..jokers.len())
@@ -173,7 +194,11 @@ pub fn compute_play_previews(
 
     let target = game.gs.blind.as_ref().map_or(1.0, |b| b.chips.max(1.0));
     let remaining = (target - game.gs.chips).max(1.0);
-    let check_high = has_stochastic_scoring(game) || boss_takes_cards(game);
+    let jokers = game.gs.areas.jokers();
+    let hidden_order = jokers.iter().filter(|c| c.facing == Facing::Back).count() > 1;
+    // Two samples of what may happen, not its bounds: they can't promise a win.
+    let sampled = boss_takes_cards(game) || hidden_order;
+    let check_high = has_stochastic_scoring(game) || sampled;
     let start_dollars = game.gs.dollars;
 
     scratch.know(game);
@@ -215,9 +240,16 @@ pub fn compute_play_previews(
         let mut score_hi = lo.total.max(0.0);
         if check_high {
             scratch.roll_with(&ROLLS[1]);
-            if let Some(hi) = scratch.play(&action, RollBound::High) {
+            if hidden_order {
+                scratch.reorder_hidden_jokers();
+            }
+            let high = scratch.play(&action, RollBound::High);
+            if hidden_order {
+                scratch.reorder_hidden_jokers(); // and back
+            }
+            if let Some(hi) = high {
                 score_hi = score_hi.max(hi.total);
-                // The Hook can take the better cards in the first of the two
+                // the second sample can be the worse one
                 if hi.total < lo.total {
                     lo = hi;
                     dollars = scratch.played.gs.dollars;
@@ -241,7 +273,12 @@ pub fn compute_play_previews(
         row[0] = (1.0 + score_lo).ln() as f32 / 15.0; // scaled log score_lo
         row[1] = (1.0 + score_hi).ln() as f32 / 15.0; // scaled log score_hi
         row[2] = ratio; // fraction of remaining blind cleared (capped at 4.0)
-        row[3] = if score_lo >= remaining { 1.0 } else { 0.0 }; // guaranteed clear
+        let certain = !(sampled && score_hi > score_lo + 0.5);
+        row[3] = if certain && score_lo >= remaining {
+            1.0
+        } else {
+            0.0
+        }; // guaranteed clear
         row[4] = if score_hi >= remaining { 1.0 } else { 0.0 }; // possible clear on high roll
         row[5] = (1.0 + chips_lo).ln() as f32 / 10.0;
         row[6] = (1.0 + mult_lo).ln() as f32 / 10.0;
@@ -380,6 +417,23 @@ mod tests {
         );
     }
 
+    /// Erosion counts the cards missing from the full deck. A face-down card isn't missing.
+    #[test]
+    fn face_down_cards_still_count_as_in_the_deck() {
+        let mut g = selecting_hand_game();
+        g.apply_setup_op(&serde_json::json!({"op": "add", "key": "j_erosion"}))
+            .unwrap();
+        let up = previews(&g);
+        for i in [6, 7] {
+            let hand = &mut g.gs.areas.get_mut(AreaId::Hand);
+            hand.get_mut(i).unwrap().facing = Facing::Back;
+        }
+        let down = previews(&g);
+        // the first card alone: no face-down card in it, and nothing held scores
+        assert!(up[0] > 0.0);
+        assert_eq!(up[..11], down[..11]);
+    }
+
     /// Jokers that Amber Acorn turned over: their order must not change any preview.
     #[test]
     fn the_order_of_face_down_jokers_does_not_leak() {
@@ -408,5 +462,10 @@ mod tests {
         assert_ne!(up[0], up[1], "+4 before or after x3 should matter");
         let down = shuffled(Facing::Back);
         assert_eq!(down[0], down[1], "the order of face-down jokers shows");
+        for (i, row) in down[0].chunks(D_PREVIEW).enumerate() {
+            let real = [&up[0], &up[1]].map(|p| p[i * D_PREVIEW]);
+            assert!((row[0] - real[0].min(real[1])).abs() < 1e-6);
+            assert!((row[1] - real[0].max(real[1])).abs() < 1e-6);
+        }
     }
 }

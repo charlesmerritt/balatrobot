@@ -174,6 +174,10 @@ def build(raw: Mapping[str, Any]) -> Experiment:
                 if "template" in section
                 else override(name, base[k], section)
             )
+        if now["optimizer"].kind is not base["optimizer"].kind:
+            raise ConfigError(
+                f"stage {i} cannot change the optimizer's kind, only its rates"
+            )
         stages.append(Stage(until=until, **now))
     if not stages:
         stages = [Stage(until=scalars["decisions"], **base)]

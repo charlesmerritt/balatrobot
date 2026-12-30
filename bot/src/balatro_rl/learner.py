@@ -245,6 +245,10 @@ def update(
                 break
             norm = torch.nn.utils.clip_grad_norm_(policy.parameters(), max_grad_norm)
             grad_norms.append(float(norm))
+            if not math.isfinite(grad_norms[-1]):  # the weights are still good
+                raise FloatingPointError(
+                    "the update gave a gradient that is not a number"
+                )
             optimizers.step()
             if average is not None:
                 average.update(policy)

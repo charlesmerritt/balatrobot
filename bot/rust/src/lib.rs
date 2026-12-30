@@ -97,6 +97,7 @@ struct StepBuffers {
     ep_won: PyBuffer<u8>,
     ep_ante: PyBuffer<f32>,
     ep_blinds: PyBuffer<f32>,
+    ep_passed: PyBuffer<f32>,
     ep_steps: PyBuffer<i32>,
 }
 
@@ -155,6 +156,7 @@ struct StepRows {
     ep_won: Rows<u8>,
     ep_ante: Rows<f32>,
     ep_blinds: Rows<f32>,
+    ep_passed: Rows<f32>,
     ep_steps: Rows<i32>,
 }
 
@@ -168,6 +170,7 @@ impl StepRows {
             ep_won: Rows::new(&b.ep_won, "ep_won", n, 1)?,
             ep_ante: Rows::new(&b.ep_ante, "ep_ante", n, 1)?,
             ep_blinds: Rows::new(&b.ep_blinds, "ep_blinds", n, 1)?,
+            ep_passed: Rows::new(&b.ep_passed, "ep_passed", n, 1)?,
             ep_steps: Rows::new(&b.ep_steps, "ep_steps", n, 1)?,
         })
     }
@@ -182,6 +185,7 @@ impl StepRows {
             self.ep_won.row(i)[0] = u8::from(r.ep_won);
             self.ep_ante.row(i)[0] = r.ep_ante;
             self.ep_blinds.row(i)[0] = r.ep_blinds;
+            self.ep_passed.row(i)[0] = r.ep_passed;
             self.ep_steps.row(i)[0] = r.ep_steps as i32;
         }
     }

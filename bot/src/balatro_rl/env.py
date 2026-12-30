@@ -44,6 +44,7 @@ STEP_FIELDS = (
     ("ep_won", np.uint8),
     ("ep_ante", np.float32),
     ("ep_blinds", np.float32),
+    ("ep_passed", np.float32),
     ("ep_steps", np.int32),
 )
 
@@ -85,7 +86,8 @@ class StepArrays:
     truncated: np.ndarray
     ep_won: np.ndarray
     ep_ante: np.ndarray
-    ep_blinds: np.ndarray
+    ep_blinds: np.ndarray  # cleared
+    ep_passed: np.ndarray  # cleared or skipped
     ep_steps: np.ndarray
 
     def __init__(self, n: int) -> None:

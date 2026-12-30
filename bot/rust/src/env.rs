@@ -110,6 +110,8 @@ pub struct StepResult {
     pub ep_won: bool,
     pub ep_ante: f32,
     pub ep_blinds: f32,
+    /// Blinds behind the run: cleared or skipped.
+    pub ep_passed: f32,
     pub ep_steps: u32,
 }
 
@@ -710,10 +712,18 @@ impl SingleEnv {
             Resolved::Engine { action, free } => {
                 self.pending = None;
                 free_move = free;
+                let hand_sort = self.game.gs.hand_sort;
                 if let Err(e) = self.game.step(&action) {
                     // A legal move the engine then refuses is a bug here or in the engine: fail
                     // loudly instead of training on it.
                     panic!("legal move {id} ({action:?}) refused: {e}");
+                }
+                // BalatroBot sorts by rearranging the cards once: the game goes on dealing them in
+                // the order it had, so it must here too.
+                if self.spec.legality == Legality::Balatrobot
+                    && matches!(action, Action::SortHand(_))
+                {
+                    self.game.gs.hand_sort = hand_sort;
                 }
             }
             Resolved::BeginTarget(pt) | Resolved::AddTarget(pt) => self.pending = Some(pt),
@@ -765,6 +775,7 @@ impl SingleEnv {
             ep_won: won,
             ep_ante: gs.round_resets.ante as f32,
             ep_blinds: self.blinds_cleared as f32,
+            ep_passed: self.blinds_passed as f32,
             ep_steps: self.step_count,
         }
     }

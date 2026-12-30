@@ -55,7 +55,10 @@ jobs:
       - name: Install
         run: uv sync --locked
       - name: Types
-        run: uvx ty check
+        working-directory: .
+        run: |
+          uv sync --locked --group dev
+          .venv/bin/ty check --project bot
       - name: Test
         run: uv run pytest -q
       - name: Parity report

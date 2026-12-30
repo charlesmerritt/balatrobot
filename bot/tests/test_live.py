@@ -1,20 +1,25 @@
 """Playing through BalatroBot's API and the parity checks, against jackdaw's stand-in for the game."""
 
 import json
+import time
 
+import numpy as np
 import pytest
 import torch
 from balatro_rl import checkpoint
 from balatro_rl.client import BalatroError
+from balatro_rl.env import NUM_SUBSETS, OBS_FIELDS, VecEnv, move_label
 from balatro_rl.evaluate import REAL, SIMULATOR, GameRecord, play_seeds, summary
-from balatro_rl.live import FIXED_HERE, Player, RealGame
+from balatro_rl.live import DEVIATIONS, FIXED_HERE, LiveGame, Player, RealGame, play_all
 from balatro_rl.parity import contract, lockstep
 from balatro_rl.parity.coverage import probe
+from balatro_rl.seeds import random_seed
 from balatro_rl.stats import mcnemar, wilson
 from balatro_rl.templates import Deck, Stake
 from helpers import tiny
 from jackdaw.bridge.backend import RPCError, SimBackend
 from jackdaw.bridge.deviations import CATALOG
+from jackdaw.bridge.live import LiveAdapter, VetoedActionError
 from jackdaw.bridge.lockstep import Job
 
 SEEDS = ["7K2M9QAB", "ZWCPL4NX", "AAAA1111", "Q8Q8Q8Q8", "1234567", "HELL9"]
@@ -38,6 +43,57 @@ def test_a_game_through_the_api_is_the_game_in_the_simulator(policy):
         assert got.finished, got.detail
         r = got.record
         assert (r.won, r.ante, r.blinds) == (want.won, want.ante, want.blinds)
+        assert r.decisions == want.decisions
+
+
+def test_random_play_through_the_api_is_the_same_game_step_by_step():
+    """Every kind of move, sorting included: after each one both ways show the same state."""
+    exp = tiny(rules={"skip_forced": False, "previews": False})
+    spec = exp.env_spec(exp.stages[0])
+    rng, moves, ended = np.random.default_rng(1), set(), 0
+    for seed in [random_seed() for _ in range(12)]:
+        direct = VecEnv(1, spec, threads=1, auto_reset=False)
+        direct.reset_one(0, seed, Deck.RED.key, 1)
+        direct.observe()
+        api = LiveAdapter(SimBackend(), catalog=DEVIATIONS)
+        api.start("RED", "WHITE", seed)
+        twin = VecEnv(1, spec, threads=1, auto_reset=False)
+        twin.restore(0, json.dumps(api.game.to_dict()))
+        twin.observe()
+        for _ in range(250):
+            for name, _, _ in OBS_FIELDS:
+                same = np.array_equal(
+                    getattr(direct.obs, name), getattr(twin.obs, name)
+                )
+                assert same, (seed, name)
+            legal = np.flatnonzero(direct.obs.mask[0])
+            plays, other = (
+                legal[legal < 2 * NUM_SUBSETS],
+                legal[legal >= 2 * NUM_SUBSETS],
+            )
+            pick = (
+                other
+                if len(other) and (not len(plays) or rng.random() < 0.5)
+                else plays
+            )
+            move = int(rng.choice(pick))
+            moves.add(move_label(move).split("[")[0])
+            request = twin.bot_request(0, move)
+            if request is not None:
+                try:
+                    api.request(request[0], request[1])
+                except VetoedActionError:
+                    break
+            done = bool(direct.step(np.array([move])).done[0])
+            twin.step(np.array([move]))
+            if done:
+                assert api.done
+                ended += 1
+                break
+            if request is not None:
+                twin.restore(0, json.dumps(api.game.to_dict()), same_run=True)
+                twin.observe()
+    assert ended > 6 and any(m.startswith("sort") for m in moves), moves
 
 
 class Tampered:
@@ -96,17 +152,80 @@ def test_a_game_that_dies_half_way_is_an_error_too(policy):
     assert (game.outcome, game.finished) == ("error", False)
 
 
+class FakeClient:
+    """A client that answers from a list; an exception in it is raised."""
+
+    host, port = "127.0.0.1", 1
+
+    def __init__(self, *answers) -> None:
+        self.answers, self.calls = list(answers), []
+
+    def call(self, method, params=None):
+        self.calls.append((method, time.monotonic()))
+        a = self.answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+
+def refusal(code: int = -32002) -> BalatroError:
+    return BalatroError("m", {}, {"code": code, "message": "no", "data": {"name": "X"}})
+
+
+def test_start_waits_for_the_main_menu():
+    client = FakeClient(refusal(), refusal(), {"state": "BLIND_SELECT"})
+    assert RealGame(client, pause=0.0).handle("start", {}) == {"state": "BLIND_SELECT"}  # ty: ignore[invalid-argument-type]
+    client = FakeClient(refusal(), {})
+    with pytest.raises(RPCError):  # any other refusal is an answer
+        RealGame(client, pause=0.0).handle("play", {})  # ty: ignore[invalid-argument-type]
+
+
+def test_cash_out_waits_for_the_round_s_total():
+    client = FakeClient({}, {})
+    game = RealGame(client, pause=0.2)  # ty: ignore[invalid-argument-type]
+    game.handle("play", {})
+    game.handle("cash_out", {})
+    (_, played), (_, cashed) = client.calls
+    assert cashed - played >= 0.19
+
+
+class FakeSeat:
+    def __init__(self, outcomes: dict[str, list[str]], restarts: bool = True) -> None:
+        self.outcomes, self.restarts, self.restarted = outcomes, restarts, 0
+
+    def play(self, seed: str) -> LiveGame:
+        outcome = self.outcomes[seed].pop(0)
+        r = GameRecord(seed, "RED", "WHITE", REAL, outcome == "won", 1, 0, 1)
+        return LiveGame(r, outcome)
+
+    def restart(self) -> None:
+        self.restarted += 1
+        if not self.restarts:
+            raise RuntimeError("no")
+
+
+def test_a_broken_game_is_played_again_and_a_divergence_is_not():
+    seat = FakeSeat({"A": ["error", "won"], "B": ["divergence", "won"], "C": ["lost"]})
+    games, broken = play_all(["A", "B", "C"], [seat])
+    assert [(g.record.seed, g.outcome) for g in games] == [
+        ("A", "won"),
+        ("B", "divergence"),
+        ("C", "lost"),
+    ]
+    assert (len(broken), seat.restarted) == (1, 1)
+
+
+def test_a_seed_that_never_works_fails_the_evaluation():
+    with pytest.raises(RuntimeError, match="only 0 of 1"):
+        play_all(["A"], [FakeSeat({"A": ["error"] * 9})], tries=2)
+    with pytest.raises(RuntimeError, match="did not come back"):
+        play_all(["A"], [FakeSeat({"A": ["error"] * 9}, restarts=False)])
+
+
 def test_errors_of_the_api_keep_their_code():
-    class Client:
-        host, port = "127.0.0.1", 1
-
-        def call(self, method, params=None):
-            error = {"code": -32002, "message": "no", "data": {"name": "INVALID_STATE"}}
-            raise BalatroError(method, params or {}, error)
-
     with pytest.raises(RPCError) as e:
-        RealGame(Client()).handle("play", {"cards": [0]})  # ty: ignore[invalid-argument-type]
-    assert (e.value.code, e.value.data["name"]) == (-32002, "INVALID_STATE")
+        RealGame(FakeClient(refusal())).handle("play", {})  # ty: ignore[invalid-argument-type]
+    assert (e.value.code, e.value.data["name"]) == (-32002, "X")
 
 
 # ---- parity ------------------------------------------------------------------------------------------
@@ -180,6 +299,20 @@ def test_lockstep_agrees_with_itself_and_reports_what_differs(tmp_path):
         bad = lockstep.run([Tampered()], jobs[:2], tmp_path, max_steps=60)
     found = lockstep.findings(bad)
     assert found and "money" in found[0]["what"] and found[0]["bundle"]
+
+
+def test_a_lost_connection_in_lockstep_is_no_difference(tmp_path):
+    class Dies(Tampered):
+        def handle(self, method, params):
+            if self.count >= 3:
+                raise ConnectionError("the game closed")
+            self.count += 1
+            return self.inner.handle(method, params)
+
+    jobs = [Job(s, "RED", "WHITE") for s in SEEDS[:3]]
+    summary = lockstep.run([Dies()], jobs, tmp_path, max_steps=60)
+    assert [r.outcome for r in summary.results] == ["error"]  # and the seat is out
+    assert lockstep.findings(summary) == []
 
 
 def test_known_differences_we_fixed_are_still_in_the_catalogue():

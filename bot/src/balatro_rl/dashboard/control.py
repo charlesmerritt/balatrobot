@@ -130,7 +130,7 @@ class Control:
         if st.get("state") not in LIVE or not isinstance(pid, int):
             raise RuntimeError(f"{name} is not training")
         args = self.cmdline(pid)
-        if not any(a.endswith("train.py") for a in args) or name not in args:
+        if not any(a.endswith("train.py") for a in args):
             raise RuntimeError(f"PID {pid} is not {name}'s trainer")
         self.kill(pid, signal.SIGTERM)  # finishes the update and saves
         return {"stopping": name, "pid": pid}

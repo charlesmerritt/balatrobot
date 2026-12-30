@@ -31,7 +31,9 @@ class GameRecord:
     engine: str
     won: bool
     ante: int
+    # behind the run when it ended, skipped ones included
     blinds: int
+    # that the policy made: steps with one legal move don't count
     decisions: int
     reason: str = ""
 
@@ -82,7 +84,7 @@ def play_seeds(
                 engine=SIMULATOR,
                 won=bool(res.ep_won[i]),
                 ante=int(res.ep_ante[i]),
-                blinds=int(res.ep_blinds[i]),
+                blinds=int(res.ep_passed[i]),
                 decisions=int(decisions[i]),
                 reason="step limit" if res.truncated[i] else "",
             )

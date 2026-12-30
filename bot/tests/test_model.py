@@ -42,7 +42,7 @@ def test_a_new_policy_starts_close_to_even(obs, template):
     legal = obs["mask"].bool()
     assert out.logits.shape == (12, ACTION_DIM)
     assert (out.logits[~legal] == ILLEGAL).all() and out.logits[legal].abs().max() < 1
-    p = out.logits.softmax(-1)
+    p = out.logits.detach().softmax(-1)
     assert float(p[~legal].sum()) == 0
     for row, ok in zip(p, legal, strict=True):
         assert float(row[ok].max() * ok.sum()) < 2

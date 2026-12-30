@@ -54,19 +54,20 @@ class Trainer:
             raise ConfigError(
                 f"{self.log.dir} already holds a run: resume it, or rename this one"
             )
-        # Every random number comes from the experiment's seed; a resumed run draws new ones.
         self.version = self.decisions = self.episodes = 0
         torch.manual_seed(exp.seed)
         self.policy = checkpoint.new_policy(exp).to(self.device)
         self.optimizers = Optimizers(self.policy, exp.stages[0].optimizer)
         ema = exp.update.ema_decay
         self.average = Average(self.policy, ema) if ema else None
-        self.best = -1.0
+        self.best = (-1.0, 0.0)  # win rate, then blinds
         self.recent: deque[bool] = deque(maxlen=200)
         if init is not None:
             self._start_from(init)
         if resume:
             self._resume()
+        # A resumed run draws new random numbers, not the ones it began with.
+        torch.manual_seed(exp.seed + self.version)
         self.rng = torch.Generator().manual_seed(exp.seed + self.version)
         self.stage_index, self.stage = exp.stage_at(self.decisions)
         self.env = self._make_env(self.stage)
@@ -113,7 +114,7 @@ class Trainer:
             self.average.model.load_state_dict(ck.policy.state_dict())
             self.average.updates = t["average_updates"]
         self.version, self.decisions = ck.version, ck.decisions
-        self.episodes, self.best = t["episodes"], t["best"]
+        self.episodes, self.best = t["episodes"], tuple(t["best"])
 
     def _make_env(self, stage: Stage) -> VecEnv:
         env = VecEnv(
@@ -233,8 +234,9 @@ class Trainer:
             threads=self.threads,
         )
         result = self.log.evaluation(records, self.version)
-        if result["win_rate"] > self.best:
-            self.best = result["win_rate"]
+        reached = (result["win_rate"], result["mean_blinds"])
+        if reached > self.best:
+            self.best = reached
             self._save_policy("best.pt")
         return result
 
@@ -255,7 +257,7 @@ class Trainer:
                 "optimizers": self.optimizers.state_dict(),
                 "average_updates": self.average.updates if self.average else 0,
                 "episodes": self.episodes,
-                "best": self.best,
+                "best": list(self.best),
             },
         )
 
@@ -284,7 +286,10 @@ class Trainer:
                 if self.version % KEEP_EVERY == 0:
                     self._save_policy(f"ckpt_v{self.version}.pt")
         finally:
-            self.save()
+            if all(p.isfinite().all() for p in self.policy.parameters()):
+                self.save()
+            else:
+                self.echo("the weights are broken: keeping the last checkpoint")
             self.log.status("stopped", version=self.version)
             self.log.event("stop", version=self.version, decisions=self.decisions)
 
