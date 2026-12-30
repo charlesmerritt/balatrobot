@@ -2,7 +2,7 @@
 
 ## Contexts
 
-- [Balatro RL bot](./bot/CONTEXT.md): the agent that learns to win Balatro runs (policy, simulator, training)
+- [Balatro RL bot](./bot/CONTEXT.md): the agent that learns to win Balatro runs (policy, engines, training)
 
 ## Relationships
 

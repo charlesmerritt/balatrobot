@@ -14,14 +14,14 @@ This supersedes ADR 0002 (deep builds are found by exploring, so nothing scores 
 
 ## Consequences
 
-- ppo1 to ppo4 can't be continued, played or compared in the simulator. Their code is in git before this change.
+- ppo1 to ppo4 can't be continued, played or compared in jackdaw. Their code is in git before this change.
 - Early training is slow to look at: the policy starts by losing to the first blind.
-- The score facts cost most of the simulator's time (5,000 decisions a second with them on 4 cores, 79,000
+- The score facts cost most of jackdaw's time (5,000 decisions a second with them on 4 cores, 79,000
     without). `rules.template = "no_previews"` turns them off, to find out what they are worth.
 
 ## Considered options
 
 - Keep the expert as an opponent or a baseline in the code: rejected, because it would have to be kept working.
     Its results stay in the records.
-- Keep the Python scoring engine to check the simulator's: rejected. The real game is the better judge, and
+- Keep the Python scoring engine to check jackdaw's: rejected. Balatro is the better judge, and
     lockstep parity compares every score with it.

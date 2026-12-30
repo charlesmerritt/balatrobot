@@ -1,7 +1,7 @@
-"""Playing a trained policy in the real game, through BalatroBot.
+"""Playing a trained policy in Balatro, through BalatroBot.
 
-The simulator follows along: jackdaw's `LiveAdapter` takes every request in a shadow run first, sends it
-to the game, and compares the two answers field by field. The policy reads the shadow, so it sees exactly
+jackdaw follows along (`engines.Lockstep`): it takes every request first, on its own copy of the run, and
+its answer is compared with Balatro's field by field. The policy reads jackdaw's copy, so it sees exactly
 what it saw in training, and any difference between the two engines stops the game and is written down.
 """
 
@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import queue
 import threading
-import time
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -20,59 +19,18 @@ from typing import Any, Protocol
 import numpy as np
 import torch
 from jackdaw.bridge.backend import RPCError
-from jackdaw.bridge.deviations import CATALOG
-from jackdaw.bridge.live import DivergenceError, LiveAdapter, VetoedActionError
+from jackdaw.bridge.live import DivergenceError, VetoedActionError
 
-from balatro_rl.client import BalatroError, Client
+from balatro_rl.engines import Backend, Lockstep
 from balatro_rl.env import VecEnv, move_label
-from balatro_rl.evaluate import REAL, SIMULATOR, GameRecord
+from balatro_rl.evaluate import GameRecord
 from balatro_rl.model import EntityPolicy
-from balatro_rl.templates import Deck, RewardSpec, RulesSpec, Stake, to_plain
-
-# Known differences that this repository's mod no longer has: `skip` here waits for a tag's pack.
-FIXED_HERE = frozenset({"BB-SKIP-PACK"})
-DEVIATIONS = tuple(d for d in CATALOG if d.id not in FIXED_HERE)
-
-
-class Backend(Protocol):
-    """Anything that answers BalatroBot requests: the game, or jackdaw's `SimBackend`."""
-
-    def handle(self, method: str, params: dict[str, Any] | None) -> Any: ...
-
-
-class RealGame:
-    """BalatroBot over HTTP, as a jackdaw backend."""
-
-    simulator = False  # the shadow gives the game time to finish its events
-    # `start` fails while the main menu is being built (HANDOFF.md, gotcha 2)
-    START_TRIES = 40
-
-    def __init__(self, client: Client, pause: float = 1.0) -> None:
-        self.client, self.pause = client, pause
-        self.url = f"http://{client.host}:{client.port}"
-        self._answered = 0.0
-
-    def handle(self, method: str, params: dict[str, Any] | None) -> Any:
-        if method == "cash_out":
-            # `play` can answer before the round's total is set, and an immediate cash_out pays
-            # the last round's (BB-CASHOUT-RACE in jackdaw's catalogue)
-            time.sleep(max(0.0, self._answered + self.pause - time.monotonic()))
-        tries = self.START_TRIES if method == "start" else 1
-        while True:
-            tries -= 1
-            try:
-                return self.client.call(method, params)
-            except BalatroError as e:
-                if not tries:
-                    raise RPCError(e.code or 0, e.message, {"name": e.name}) from e
-                time.sleep(self.pause)
-            finally:
-                self._answered = time.monotonic()
+from balatro_rl.templates import Deck, Legality, RewardSpec, RulesSpec, Stake, to_plain
 
 
 @dataclass
-class LiveGame:
-    """How one game in the real game went."""
+class PlayedGame:
+    """How one game went."""
 
     record: GameRecord
     # "won", "lost", "step limit", or why it stopped: "divergence", "stuck", "error"
@@ -125,11 +83,11 @@ class Player:
     ) -> None:
         self.policy, self.device, self.on_decision = policy.eval(), device, on_decision
         self.max_steps = rules.max_steps
-        self.adapter = LiveAdapter(
-            backend, bundle_dir=bundles, catalog=DEVIATIONS, label="balatro-rl"
-        )
+        self.game = Lockstep(backend, bundle_dir=bundles, label="balatro-rl")
         # Forced steps have requests too, so none are skipped here.
-        spec = {**to_plain(rules), "legality": "balatrobot", "skip_forced": False}
+        spec = {**to_plain(rules), "skip_forced": False}
+        if rules.legality is Legality.VANILLA:
+            spec["legality"] = Legality.BALATROBOT.value
         spec["max_steps"] = 1_000_000  # counted here, without the forced steps
         spec |= {
             "decks": ["b_red"],
@@ -137,13 +95,11 @@ class Player:
             "reward": RewardSpec(win=1.0).engine(),
         }
         self.env = VecEnv(1, json.dumps(spec), threads=1, auto_reset=False)
-        self.engine = (
-            REAL if getattr(backend, "simulator", None) is False else SIMULATOR
-        )
+        self.engine = backend.engine
 
     def _look(self, new_run: bool) -> None:
-        """Give the policy the shadow run as it stands now."""
-        snapshot = json.dumps(self.adapter.game.to_dict())
+        """Give the policy jackdaw's copy of the run as it stands now."""
+        snapshot = json.dumps(self.game.game.to_dict())
         self.env.restore(0, snapshot, same_run=not new_run)
         self.env.observe()
 
@@ -163,7 +119,7 @@ class Player:
                 probability=float(logits.softmax(-1)[best]),
                 choices=int(allowed.sum()),
                 is_strategy=bool(self.env.obs.is_strategy[0]),
-                view=self.adapter.shadow_view,
+                view=self.game.shadow_view,
             )
             self.on_decision(view)
         return best
@@ -174,9 +130,9 @@ class Player:
         stake: Stake,
         seed: str,
         stop: Callable[[], bool] = lambda: False,
-    ) -> LiveGame:
+    ) -> PlayedGame:
         """One run, to its end or to the first unexplained difference between the engines."""
-        a = self.adapter
+        a = self.game
         steps, outcome, detail, bundle = 0, "", "", None
         try:
             a.start(deck.value, stake.value, seed)
@@ -198,10 +154,6 @@ class Player:
                         banned.add(move)
                         detail = str(e)
                         continue
-                if a.explained["BB-CASHOUT-RACE"]:
-                    outcome = "divergence"
-                    detail = "cash_out paid the last round's total: this game is worth nothing"
-                    break
                 banned.clear()
                 # a step with one legal move is no decision: in training it isn't even asked
                 steps += int(self.env.obs.mask[0].sum() > 1)
@@ -236,13 +188,13 @@ class Player:
             reason="" if outcome in ("won", "lost") else outcome,
         )
         explained, vetoed = Counter(a.explained), Counter(a.vetoed)
-        return LiveGame(record, outcome, detail, bundle, explained, vetoed)
+        return PlayedGame(record, outcome, detail, bundle, explained, vetoed)
 
 
 class Seat(Protocol):
     """One game instance and the policy playing on it."""
 
-    def play(self, seed: str) -> LiveGame: ...
+    def play(self, seed: str) -> PlayedGame: ...
 
     def restart(self) -> None: ...
 
@@ -250,10 +202,10 @@ class Seat(Protocol):
 def play_all(
     seeds: Sequence[str],
     seats: Sequence[Seat],
-    on_game: Callable[[LiveGame, int], None] = lambda game, done: None,
+    on_game: Callable[[PlayedGame, int], None] = lambda game, done: None,
     *,
     tries: int = 3,
-) -> tuple[list[LiveGame], list[str]]:
+) -> tuple[list[PlayedGame], list[str]]:
     """One game on each seed, in the order of `seeds`, and what went wrong on the way.
 
     A game whose connection broke says nothing about the policy: its instance is restarted and the seed
@@ -262,7 +214,7 @@ def play_all(
     todo: queue.SimpleQueue[tuple[int, int]] = queue.SimpleQueue()
     for i in range(len(seeds)):
         todo.put((i, tries))
-    games: dict[int, LiveGame] = {}
+    games: dict[int, PlayedGame] = {}
     broken: list[str] = []
     given_up = threading.Event()
     lock = threading.Lock()

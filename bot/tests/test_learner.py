@@ -192,7 +192,7 @@ def test_a_run_trains_evaluates_stops_and_resumes(tmp_path):
     assert first.version == 2 and (rd / "best.pt").exists()
     assert [m["decisions"] for m in lines(rd / "metrics.jsonl")] == [128, 256]
     ev = lines(rd / "eval.jsonl")
-    assert (ev[0]["games"], ev[0]["engine"]) == (4, "simulator")
+    assert (ev[0]["games"], ev[0]["engine"]) == (4, "jackdaw")
     with pytest.raises(ConfigError, match="already holds a run"):
         Trainer(exp, tmp_path, device="cpu", echo=quiet)
 
@@ -292,13 +292,16 @@ def test_an_update_with_a_broken_gradient_leaves_the_weights_alone(monkeypatch):
 
 def test_the_best_checkpoint_gets_better_before_the_first_win(tmp_path, monkeypatch):
     from balatro_rl import trainer
-    from balatro_rl.evaluate import SIMULATOR, GameRecord
+    from balatro_rl.evaluate import GameRecord
+    from balatro_rl.templates import Engine
 
     t = Trainer(tiny(), tmp_path, device="cpu", echo=quiet)
     best = tmp_path / "rl/tiny/best.pt"
     kept = []
     for version, blinds in enumerate((3, 9, 5), start=1):
-        lost = GameRecord("A", "CHECKERED", "WHITE", SIMULATOR, False, 2, blinds, 9)
+        lost = GameRecord(
+            "A", "CHECKERED", "WHITE", Engine.JACKDAW, False, 2, blinds, 9
+        )
         monkeypatch.setattr(trainer, "play_seeds", lambda *a, lost=lost, **k: [lost])
         t.version = version
         t.evaluate()

@@ -1,0 +1,290 @@
+"""The two engines a run can be played in, behind one API.
+
+`Balatro` is the game itself, through this repository's BalatroBot mod. `Jackdaw` is the Rust port that
+training runs in, in this process. Both take the same requests and answer with the same view, and there is
+no third engine: tests run on jackdaw too.
+
+jackdaw answers requests like BalatroBot 1.5.2. This repository's mod takes more: every move a player can
+make (`ADDED`). `Session` adds those requests to jackdaw's, so that both engines take the same ones, in
+training (`Legality::Balatrobot` in `rust/src/env.rs`), in play and in the parity checks.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections import Counter
+from typing import Any, Protocol, cast
+
+from jackdaw import _core  # ty: ignore[unresolved-import]
+from jackdaw.bridge import live
+from jackdaw.bridge.backend import NOT_ALLOWED, RPCError, SimBackend
+from jackdaw.bridge.deviations import CATALOG
+from jackdaw.core import Game, IllegalActionError, Legality
+from jackdaw.engine.actions import (
+    BuyAndUse,
+    BuyCard,
+    PickPackCard,
+    RerollBoss,
+    SellCard,
+    SwapJokersRight,
+    UseConsumable,
+)
+
+from balatro_rl.client import BalatroError, Client
+from balatro_rl.templates import Engine
+
+
+class Backend(Protocol):
+    """An engine that answers BalatroBot requests."""
+
+    engine: Engine
+
+    def handle(self, method: str, params: dict[str, Any] | None) -> Any: ...
+
+
+class Balatro:
+    """The game, through BalatroBot over HTTP."""
+
+    engine = Engine.BALATRO
+    # tells jackdaw's `LiveAdapter` to give the game time to finish its events
+    simulator = False
+    # `start` fails while the main menu is being built (HANDOFF.md, gotcha 2)
+    START_TRIES = 40
+
+    def __init__(self, client: Client, pause: float = 1.0) -> None:
+        self.client, self.pause = client, pause
+        self.url = f"http://{client.host}:{client.port}"
+
+    def handle(self, method: str, params: dict[str, Any] | None) -> Any:
+        tries = self.START_TRIES if method == "start" else 1
+        while True:
+            tries -= 1
+            try:
+                return self.client.call(method, params)
+            except BalatroError as e:
+                if not tries:
+                    raise RPCError(e.code or 0, e.message, {"name": e.name}) from e
+                time.sleep(self.pause)
+
+
+_ANYWHERE = ["BLIND_SELECT", "ROUND_EVAL", "SMODS_BOOSTER_OPENED"]
+
+# What the mod's endpoints declare beyond 1.5.2. `parity.contract` compares this with the Lua source.
+ADDED: dict[str, dict[str, Any]] = {
+    "buy": {"params": {"use": {"type": "boolean", "required": False}}},
+    "rearrange": {"states": ["BLIND_SELECT", "ROUND_EVAL"]},
+    "reroll": {"states": ["BLIND_SELECT"]},
+    "sell": {"states": _ANYWHERE},
+    "use": {"states": _ANYWHERE},
+}
+
+
+def _card(game: Game, area: str, index: Any) -> dict[str, Any]:
+    cards = game.bot_view()[area]["cards"] if type(index) is int else []
+    return cards[index] if 0 <= index < len(cards) else {}
+
+
+def _negative_at_full_slots(game: Game, area: str, index: Any) -> bool:
+    card, jokers = _card(game, area, index), game.bot_view()["jokers"]
+    edition = (card.get("modifier") or {}).get("edition")
+    return (
+        card.get("set") == "JOKER"
+        and edition == "NEGATIVE"
+        and jokers["count"] >= jokers["limit"]
+    )
+
+
+def _swaps(order: list[int]) -> list[Any]:
+    """The neighbour swaps that put cards in this order."""
+    now, out = list(range(len(order))), []
+    for to, card in enumerate(order):
+        for i in range(now.index(card) - 1, to - 1, -1):
+            now[i], now[i + 1] = now[i + 1], now[i]
+            out.append(SwapJokersRight(i))
+    return out
+
+
+def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] | None:
+    """What a request that 1.5.2 doesn't take does here, or None: jackdaw's port answers it."""
+    phase = game.phase.name
+    elsewhere = phase in ("BLIND_SELECT", "ROUND_EVAL", "PACK_OPENING")
+    match method, params:
+        case "buy", {"card": int(i), "use": True}:
+            return [BuyAndUse(i)]
+        case "buy", {"card": int(i)} if phase == "SHOP" and _negative_at_full_slots(
+            game, "shop", i
+        ):
+            return [BuyCard(i)]
+        case "pack", {"card": int(i)} if (
+            phase == "PACK_OPENING" and _negative_at_full_slots(game, "pack", i)
+        ):
+            return [PickPackCard(i)]
+        case "reroll", _ if phase == "BLIND_SELECT":
+            return [RerollBoss()]
+        case "sell", {"joker": int(i), **rest} if elsewhere and not rest:
+            return [SellCard("jokers", i)]
+        case "sell", {"consumable": int(i), **rest} if elsewhere and not rest:
+            return [SellCard("consumables", i)]
+        case "use", {"consumable": int(i)}:
+            key = _card(game, "consumables", i).get("key")
+            if elsewhere or (key == "c_aura" and phase == "SELECTING_HAND"):
+                return [UseConsumable(i, tuple(params.get("cards") or ()) or None)]
+        case "rearrange", {"jokers": [*order]} if phase in (
+            "BLIND_SELECT",
+            "ROUND_EVAL",
+        ):
+            if sorted(order) == list(range(game.bot_view()["jokers"]["count"])):
+                return _swaps(order)
+    return None
+
+
+class Session:
+    """jackdaw's `BotSession`, taking this repository's requests too."""
+
+    def __init__(self, *args: Any) -> None:
+        self._inner = _core.BotSession(*args)
+
+    @classmethod
+    def around(cls, inner: Any) -> Session:
+        out = cls.__new__(cls)
+        out._inner = inner
+        return out
+
+    @classmethod
+    def from_game(cls, inner_game: Any) -> Session:
+        return cls.around(_core.BotSession.from_game(inner_game))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    def _added(self, method: str, params: str) -> tuple[bool, Any] | None:
+        run = self._inner.game()
+        if run is None:
+            return None
+        game = Game(run)
+        actions = added_actions(game, method, json.loads(params) or {})
+        if actions is None:
+            return None
+        try:
+            for a in actions:
+                game.step(a)
+        except IllegalActionError as e:
+            error = {"code": NOT_ALLOWED, "name": "NOT_ALLOWED", "message": str(e)}
+            return False, json.dumps(error)
+        return True, _core.BotSession.from_game(game._g)
+
+    def call(self, method: str, params: str) -> tuple[bool, str]:
+        out = self._added(method, params)
+        if out is None:
+            return self._inner.call(method, params)
+        ok, result = out
+        if not ok:
+            return False, result
+        self._inner = result
+        return self._inner.call("gamestate", "{}")
+
+    def check(self, method: str, params: str) -> tuple[bool, str]:
+        out = self._added(method, params)
+        if out is None:
+            return self._inner.check(method, params)
+        return (True, "null") if out[0] else out
+
+
+class _Core:
+    """jackdaw's compiled module with our session in place of its own."""
+
+    BotSession = Session
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(_core, name)
+
+
+# `LiveAdapter` and `replay_bundle` find the session here.
+live._core = cast(Any, _Core())
+
+
+class Jackdaw(SimBackend):
+    """jackdaw, taking this repository's requests."""
+
+    engine = Engine.JACKDAW
+
+    def __init__(self, **options: Any) -> None:
+        super().__init__(**options)
+        self._session = cast(Any, Session.around(self._session))
+
+
+def kind_of(method: str, params: dict[str, Any]) -> str:
+    """A request without its numbers: `sell joker`, `buy card use`."""
+    return " ".join([method, *sorted(params)])
+
+
+def request_for(game: Game, action: Any) -> tuple[str, dict[str, Any]] | None:
+    """The request that makes a move, or None if there is none."""
+    match action:
+        case BuyAndUse(i):
+            return "buy", {"card": i, "use": True}
+        case RerollBoss():
+            return "reroll", {}
+    return game.bot_request(action)
+
+
+def refusal(game: Game, action: Any) -> str | None:
+    """Why the API can't make a move that the game allows, or None if it can."""
+    request = request_for(game, action)
+    if request is None:
+        return "no request for it"
+    ok, text = Session.from_game(game._g).check(request[0], json.dumps(request[1]))
+    return None if ok else json.loads(text)["message"]
+
+
+def legal_actions(game: Game) -> list[Any]:
+    """The moves the API can make here."""
+    known = set(game.legal_actions(Legality.BALATROBOT))
+    return [
+        a
+        for a in game.legal_actions(Legality.VANILLA)
+        if a in known or refusal(game, a) is None
+    ]
+
+
+# Differences in jackdaw's catalogue that this repository's mod no longer has: `skip` waits for a tag's
+# pack, and `play` for the round's total. One that comes back is a new difference.
+FIXED_HERE = frozenset({"BB-SKIP-PACK", "BB-CASHOUT-RACE"})
+KNOWN_DIFFERENCES = tuple(d for d in CATALOG if d.id not in FIXED_HERE)
+
+
+class Lockstep(live.LiveAdapter):
+    """A game played in one engine and followed by jackdaw, request by request.
+
+    Every request goes to jackdaw's copy of the run first and then to the engine, and the two answers are
+    compared field by field. A difference that `KNOWN_DIFFERENCES` doesn't explain stops the game."""
+
+    def __init__(self, backend: Backend, **options: Any) -> None:
+        super().__init__(backend, catalog=KNOWN_DIFFERENCES, **options)
+        # requests both engines agreed on, by kind and phase
+        self.agreed: Counter[tuple[str, str]] = Counter()
+
+    def _lockstep(self, method: str, params: dict[str, Any], action: Any) -> dict:
+        phase = self.game.phase.name
+        view = super()._lockstep(method, params, action)
+        self.agreed[kind_of(method, params), phase] += 1
+        return view
+
+    def get_legal_actions(self) -> list[Any]:
+        ours = [a for a in legal_actions(self.game)]
+        theirs = set(super().get_legal_actions())
+        upstream = set(self.game.legal_actions(Legality.BALATROBOT))
+        # jackdaw leaves out what its catalogue vetoes: only our own additions join its list
+        return [a for a in ours if a in theirs or a not in upstream]
+
+    def step(self, action: Any) -> Any:
+        request = request_for(self.game, action)
+        if request is None or self.game.bot_request(action) is not None:
+            return super().step(action)
+        try:
+            self._lockstep(request[0], request[1], None)
+        except RPCError as e:
+            raise IllegalActionError(e.message) from e
+        self.actions[type(action).__name__] += 1
+        return self.state()

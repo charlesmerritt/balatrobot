@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from balatro_rl.config import Experiment
-from balatro_rl.evaluate import SIMULATOR, GameRecord, summary
+from balatro_rl.evaluate import GameRecord, summary
+from balatro_rl.templates import Engine
 
 BLINDS = ("Small Blind", "Big Blind", "Boss Blind")
 
@@ -68,7 +69,7 @@ class RunLog:
             "name": exp.name,
             "deck": "+".join(last.decks) if len(last.decks) < 4 else "MANY",
             "stake": "+".join(last.stakes) if len(last.stakes) < 4 else "MANY",
-            "engine": SIMULATOR,
+            "engine": Engine.JACKDAW,
             "fingerprint": exp.fingerprint(),
             "experiment": exp.to_plain(),
         }

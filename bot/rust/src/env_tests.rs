@@ -185,40 +185,45 @@ fn random_play_never_gets_stuck_and_rewards_add_up() {
 }
 
 #[test]
-fn balatrobot_moves_are_the_ones_the_real_api_takes() {
+fn moves_of_1_5_2_are_the_ones_its_api_takes() {
     let (mut shop, mut dropped, mut packs) = (0, 0, 0);
     for seed in 0..12 {
-        walk(spec(Legality::Balatrobot, false), seed, 700, |env, mask| {
-            if env.pending.is_some() {
-                return;
-            }
-            let mut vanilla = vec![0u8; ACTION_DIM];
-            env.spec.legality = Legality::Vanilla;
-            env.write_action_mask(&mut vanilla);
-            env.spec.legality = Legality::Balatrobot;
-            shop += usize::from(env.game.gs.phase == Phase::Shop);
-            packs += usize::from(env.game.gs.phase == Phase::PackOpening);
-            // plays and discards are many and always taken: check a few
-            for id in (0..ACTION_DIM).filter(|&i| i >= ACT_META_START || i % 97 == 0) {
-                if vanilla[id] == 0 {
-                    assert_eq!(mask[id], 0, "{}", crate::moves::label(id));
-                    continue;
+        walk(
+            spec(Legality::Balatrobot152, false),
+            seed,
+            700,
+            |env, mask| {
+                if env.pending.is_some() {
+                    return;
                 }
-                let action = match env.resolve(id) {
-                    Resolved::Engine { action, .. } => action,
-                    Resolved::BeginTarget(pt) => match pt.kind {
-                        CardUse::UseConsumable(i) => env.probe_use(i, pt.card_sort_id).unwrap(),
-                        // any target will do: the API checks the pick itself
-                        CardUse::PickPackCard(_) => continue,
-                        kind => kind.action(None),
-                    },
-                    _ => unreachable!(),
-                };
-                let api = bot_accepts(&env.game, &action);
-                assert_eq!(mask[id] != 0, api, "{action:?} in {:?}", env.game.gs.phase);
-                dropped += usize::from(!api);
-            }
-        });
+                let mut vanilla = vec![0u8; ACTION_DIM];
+                env.spec.legality = Legality::Vanilla;
+                env.write_action_mask(&mut vanilla);
+                env.spec.legality = Legality::Balatrobot152;
+                shop += usize::from(env.game.gs.phase == Phase::Shop);
+                packs += usize::from(env.game.gs.phase == Phase::PackOpening);
+                // plays and discards are many and always taken: check a few
+                for id in (0..ACTION_DIM).filter(|&i| i >= ACT_META_START || i % 97 == 0) {
+                    if vanilla[id] == 0 {
+                        assert_eq!(mask[id], 0, "{}", crate::moves::label(id));
+                        continue;
+                    }
+                    let action = match env.resolve(id) {
+                        Resolved::Engine { action, .. } => action,
+                        Resolved::BeginTarget(pt) => match pt.kind {
+                            CardUse::UseConsumable(i) => env.probe_use(i, pt.card_sort_id).unwrap(),
+                            // any target will do: the API checks the pick itself
+                            CardUse::PickPackCard(_) => continue,
+                            kind => kind.action(None),
+                        },
+                        _ => unreachable!(),
+                    };
+                    let api = bot_accepts(&env.game, &action);
+                    assert_eq!(mask[id] != 0, api, "{action:?} in {:?}", env.game.gs.phase);
+                    dropped += usize::from(!api);
+                }
+            },
+        );
     }
     assert!(
         shop > 50 && packs > 20 && dropped > 50,
@@ -232,7 +237,7 @@ fn nothing_hidden_reaches_the_observation() {
     s.previews = true;
     let (mut a, mut b) = (Buffers::new(), Buffers::new());
     let mut hidden = 0;
-    for seed in 20..32 {
+    for seed in 20..60 {
         let mut k = 0;
         walk(s.clone(), seed, 250, |env, _| {
             k += 1;
@@ -306,14 +311,14 @@ fn a_restored_run_plays_on_as_the_original() {
     let mut env = SingleEnv::new(0, 11, spec(Legality::Vanilla, false), false);
     env.step(ACT_SELECT_BLIND);
     let json = env.snapshot_json();
-    let mut twin = SingleEnv::new(1, 99, spec(Legality::Vanilla, false), false);
-    twin.restore(&json, None, false).unwrap();
+    let mut copy = SingleEnv::new(1, 99, spec(Legality::Vanilla, false), false);
+    copy.restore(&json, None, false).unwrap();
     for id in [0, ACT_DISCARD_START + 3] {
         env.step(id);
-        twin.step(id);
-        assert_eq!(env.snapshot_json(), twin.snapshot_json());
+        copy.step(id);
+        assert_eq!(env.snapshot_json(), copy.snapshot_json());
     }
-    assert!(twin.restore("{}", None, false).is_err());
+    assert!(copy.restore("{}", None, false).is_err());
 }
 
 #[test]
@@ -334,10 +339,10 @@ fn bad_specs_are_refused() {
     }
 }
 
-/// The API never answers the sale of a ready Invisible Joker beside another joker.
+/// BalatroBot 1.5.2 never answers the sale of a ready Invisible Joker beside another joker.
 #[test]
-fn a_ready_invisible_joker_is_not_for_sale_through_the_api() {
-    for (legality, for_sale) in [(Legality::Balatrobot, 0), (Legality::Vanilla, 1)] {
+fn a_ready_invisible_joker_is_not_for_sale_through_1_5_2() {
+    for (legality, for_sale) in [(Legality::Balatrobot152, 0), (Legality::Balatrobot, 1)] {
         let mut env = SingleEnv::new(0, 1, spec(legality, false), true);
         env.game.step(&Action::SelectBlind).unwrap();
         for key in ["j_invisible", "j_joker"] {
@@ -355,9 +360,10 @@ fn a_ready_invisible_joker_is_not_for_sale_through_the_api() {
     }
 }
 
-/// The real game's twin is restored after every move: what a snapshot leaves out must survive.
+/// In a game in Balatro, jackdaw's copy of the run is restored after every move: what a snapshot leaves
+/// out must survive.
 #[test]
-fn a_ready_joker_still_shakes_after_the_twin_is_restored() {
+fn a_ready_joker_still_shakes_after_the_run_is_restored() {
     let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), true);
     let op = serde_json::json!({"op": "add", "key": "j_dna"});
     env.game.step(&Action::SelectBlind).unwrap();
@@ -368,4 +374,60 @@ fn a_ready_joker_still_shakes_after_the_twin_is_restored() {
     assert!(env.game.gs.areas.jokers().at(0).juice);
     env.restore(&snapshot, None, false).unwrap();
     assert!(!env.game.gs.areas.jokers().at(0).juice);
+}
+
+/// Which moves this repository's BalatroBot adds to 1.5.2's, and the one it leaves out.
+#[test]
+fn our_api_takes_what_1_5_2_cannot() {
+    let mask_of = |env: &SingleEnv| {
+        let mut mask = [0u8; ACTION_DIM];
+        env.write_action_mask(&mut mask);
+        mask
+    };
+    let add = |env: &mut SingleEnv, key: &str| {
+        let op = serde_json::json!({"op": "add", "key": key});
+        env.game.apply_setup_op(&op).unwrap();
+    };
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), true);
+    for key in ["j_joker", "j_greedy_joker", "c_hermit"] {
+        add(&mut env, key);
+    }
+    let new = [
+        ACT_SELL_JOKER_START,
+        ACT_SELL_CONSUMABLE_START,
+        ACT_USE_CONSUMABLE_START,
+        ACT_SWAP_JOKER_RIGHT_START,
+    ];
+    for (legality, takes) in [(Legality::Balatrobot, 1), (Legality::Balatrobot152, 0)] {
+        env.spec.legality = legality;
+        assert_eq!(new.map(|id| mask_of(&env)[id]), [takes; 4], "{legality:?}");
+    }
+    env.spec.legality = Legality::Balatrobot;
+    assert_eq!(mask_of(&env)[ACT_REROLL_BOSS], 0, "it takes a voucher");
+    env.game
+        .gs
+        .sets
+        .used_vouchers
+        .insert(jackdaw_data::centers::V_RETCON);
+    env.game.gs.dollars = 10.0;
+    assert_eq!(mask_of(&env)[ACT_REROLL_BOSS], 1);
+    let request = env.bot_request(ACT_REROLL_BOSS).unwrap().unwrap();
+    assert_eq!(request, ("reroll".into(), "{}".into()));
+}
+
+/// After a round only the cash-out is offered, so that it stays a forced step.
+#[test]
+fn a_round_s_end_is_no_decision() {
+    let (mut ends, mut bought) = (0, 0);
+    walk(spec(Legality::Balatrobot, false), 3, 4000, |env, mask| {
+        if env.game.gs.phase == Phase::RoundEval {
+            assert_eq!(env.forced_move(), Some(ACT_CASH_OUT));
+            ends += 1;
+        }
+        bought += mask[ACT_BUY_AND_USE_START..ACT_REDEEM_VOUCHER_START]
+            .iter()
+            .filter(|&&m| m != 0)
+            .count();
+    });
+    assert!(ends > 3 && bought > 3, "{ends} {bought}");
 }

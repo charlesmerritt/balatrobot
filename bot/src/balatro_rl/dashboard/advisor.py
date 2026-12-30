@@ -42,11 +42,11 @@ Each ante has a small blind, a big blind and a boss blind with a special rule; t
 - Agent: one transformer over the cards, jokers and shop items makes every move of the game. Strategy (the \
 shop, packs, blind select) and tactics (plays, discards, joker order) share it, and have their own critics and \
 their own credit assignment. There are no hand-written heuristics: it reads facts and exact scores.
-- Learning: PPO from random weights, in a simulator ({decisions} decisions so far). The full experiment, every \
+- Learning: PPO from random weights, in jackdaw ({decisions} decisions so far). The full experiment, every \
 part of which can be changed by name:
 {experiment}
-- Evaluation: greedy games on fixed development seeds in the simulator during training. The headline win rate \
-is measured separately in the real game.
+- Evaluation: greedy games on fixed development seeds in jackdaw during training. The headline win rate \
+is measured separately in Balatro.
 - Control panel available to the team: watch a game; log procedure changes; start and stop training."""
 
 FORMAT = """Answer in Markdown, at most 900 words, exactly in this shape:

@@ -59,7 +59,7 @@ def main() -> None:
         "--baseline",
         type=float,
         default=None,
-        help="fixed baseline win rate (default: the old expert's, for runs in the real game)",
+        help="fixed baseline win rate (default: the old expert's, for runs in Balatro)",
     )
     ap.add_argument("--runs", default=str(ROOT / "runs"), help="runs root")
     args = ap.parse_args()

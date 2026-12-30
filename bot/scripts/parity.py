@@ -1,12 +1,16 @@
-"""Where balatrobot, the simulator and the real game differ, as a ranked list of things to improve.
+"""Where BalatroBot, jackdaw and Balatro differ, as a ranked list of things to improve.
 
-    uv run scripts/parity.py report                    # no game needed: API contract and missing moves
-    uv run scripts/parity.py lockstep --games 50       # the real game and the simulator, step by step
-    uv run scripts/parity.py snapshot <endpoints dir>  # save another version's API to compare with
+    uv run scripts/parity.py report                 # no game needed: API contract and missing moves
+    uv run scripts/parity.py lockstep               # Balatro and jackdaw, compared step by step
+    uv run scripts/parity.py lockstep --games 0     # only the scripted cases, a few minutes
+    uv run scripts/parity.py lockstep --engine jackdaw  # the same session without the game: a dry run
+    uv run scripts/parity.py replay <file>          # reproduce a new difference without the game
+    uv run scripts/parity.py snapshot <endpoints>   # save another version's API to compare with
 
-`lockstep` starts headless game instances. Every request goes to both engines and the answers are compared
-field by field; a new difference stops that game and leaves a file that `jackdaw lockstep replay <file>`
-reproduces without the game. Results go to runs/parity/.
+`lockstep` starts headless game instances. It first plays a short scripted case for every request this
+repository added to BalatroBot or fixed in it, then whole games. Every request goes to both engines and the
+answers are compared field by field; a new difference stops that game and leaves a file for `replay`.
+Results go to runs/parity/. Run it before trusting a long training run, and after every change to the mod.
 """
 
 from __future__ import annotations
@@ -15,6 +19,8 @@ import argparse
 import json
 import time
 from pathlib import Path
+
+from balatro_rl.templates import Engine
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "runs/parity"
@@ -36,13 +42,13 @@ def report(args: argparse.Namespace) -> None:
     from balatro_rl.parity import contract
     from balatro_rl.parity.coverage import probe
 
-    here, sim = contract.read_api(), contract.simulator_api()
-    differences = contract.compare(here, sim)
+    here, upstream = contract.read_api(), contract.upstream_api()
+    differences = contract.compare(here, contract.jackdaw_api())
     print("Requests a trained bot relies on:", "all there" if not differences else "")
     for d in differences:
         print(f"  {d}")
     print("Endpoints rewritten since 1.5.2 (checked by lockstep only):")
-    print(f"  {', '.join(contract.rewritten(here, sim)) or 'none'}")
+    print(f"  {', '.join(contract.rewritten(here, upstream)) or 'none'}")
     print("Endpoints that rpc.discover doesn't describe:")
     print(f"  {', '.join(contract.undocumented(here)) or 'none'}")
 
@@ -57,7 +63,7 @@ def report(args: argparse.Namespace) -> None:
     path = OUT / f"report_{time.strftime('%Y%m%d_%H%M%S')}.json"
     result = {
         "contract": [str(d) for d in differences],
-        "rewritten": contract.rewritten(here, sim),
+        "rewritten": contract.rewritten(here, upstream),
         "undocumented": contract.undocumented(here),
         "coverage": cov.to_json(),
     }
@@ -69,8 +75,9 @@ def report(args: argparse.Namespace) -> None:
 
 def lockstep(args: argparse.Namespace) -> None:
     from balatro_rl.client import Client
-    from balatro_rl.live import RealGame
-    from balatro_rl.parity import lockstep as run_parity
+    from balatro_rl.engines import Backend, Balatro, Jackdaw
+    from balatro_rl.parity.cases import CaseResult
+    from balatro_rl.parity.lockstep import run
     from balatro_rl.pool import NativeInstance, inst_name, set_port_range
     from balatro_rl.seeds import random_seed
     from jackdaw.bridge.lockstep import Job
@@ -83,38 +90,67 @@ def lockstep(args: argparse.Namespace) -> None:
         Job(random_seed(), *(x.value for x in combos[i % len(combos)]))
         for i in range(args.games)
     ]
-    set_port_range(args.port_base, args.port_base + 250 * args.instances)
-    instances = [
-        NativeInstance(name=inst_name("p", stamp, k), quiet_dt=True, idle_sleep=0.03)
-        for k in range(args.instances)
-    ]
+    instances = []
+    if args.engine is Engine.BALATRO:
+        set_port_range(args.port_base, args.port_base + 250 * args.instances)
+        instances = [
+            NativeInstance(
+                name=inst_name("p", stamp, k), quiet_dt=True, idle_sleep=0.03
+            )
+            for k in range(args.instances)
+        ]
 
     def show(result) -> None:
         with open(out / "games.jsonl", "a") as f:
             f.write(json.dumps(result.to_json()) + "\n")
-        print(result.line(), flush=True)
+        if isinstance(result, CaseResult):
+            print(f"{result.outcome:>10}  {result.case.name}", flush=True)
+        else:
+            print(result.line(), flush=True)
 
     try:
         for inst in instances:
             inst.start()
-        backends = [RealGame(Client(i.port, timeout=60.0)) for i in instances]
-        summary = run_parity.run(backends, jobs, out, on_result=show)
+        backends: list[Backend] = [
+            Balatro(Client(i.port, timeout=60.0)) for i in instances
+        ]
+        report = run(
+            backends or [Jackdaw() for _ in range(args.instances)],
+            jobs,
+            out,
+            on_result=show,
+        )
     finally:
         for inst in instances:
             inst.stop()
-    print("\n".join(["", *summary.lines()]))
-    new = run_parity.findings(summary)
+    print("\n".join(["", *report.summary.lines()]))
+    print("\nRequests both engines agreed on:")
+    for (kind, phase), n in sorted(report.agreed.items()):
+        print(f"  {n:6,}  {kind:<24} {phase}")
+    new, unplayed = report.new_differences(), report.unplayed()
     print(f"\nNew differences: {len(new)}")
     for f in new:
-        print(f"  {f['games']} games: {f['what']}\n    {f['bundle']}")
-    totals = {**summary.totals(), "new": new}
-    (out / "summary.json").write_text(json.dumps(totals, indent=1) + "\n")
+        print(f"  {f['games']} times: {f['what']}\n    {f['bundle']}")
+    if unplayed:
+        print(f"\nNot played to an answer: {len(unplayed)}")
+        for line in unplayed:
+            print(f"  {line[:200]}")
+    (out / "summary.json").write_text(
+        json.dumps({"engine": args.engine, **report.to_json()}, indent=1) + "\n"
+    )
     print(out)
-    played = sum(r.outcome != "error" for r in summary.results)
-    if played < len(jobs):
-        print(f"only {played} of {len(jobs)} games were played")
-    if new or played < len(jobs):
+    played = len(report.cases) + len(report.summary.results)
+    if new or unplayed or played < len(jobs):
         raise SystemExit(1)
+
+
+def replay(args: argparse.Namespace) -> None:
+    from balatro_rl.engines import KNOWN_DIFFERENCES
+    from jackdaw.bridge.live import replay_bundle
+
+    report = replay_bundle(args.bundle, KNOWN_DIFFERENCES)
+    print("\n".join(report.lines()))
+    raise SystemExit(report.exit_code())
 
 
 def snapshot(args: argparse.Namespace) -> None:
@@ -128,7 +164,7 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     sub = ap.add_subparsers(dest="command", required=True)
-    for name, run, games in (("report", report, 200), ("lockstep", lockstep, 20)):
+    for name, run, games in (("report", report, 200), ("lockstep", lockstep, 50)):
         p = sub.add_parser(name)
         p.set_defaults(run=run)
         p.add_argument("--games", type=int, default=games)
@@ -137,6 +173,12 @@ def main() -> None:
         if name == "lockstep":
             p.add_argument("--instances", type=int, default=2)
             p.add_argument("--port-base", type=int, default=18000)
+            p.add_argument(
+                "--engine", type=Engine, choices=Engine, default=Engine.BALATRO
+            )
+    p = sub.add_parser("replay")
+    p.set_defaults(run=replay)
+    p.add_argument("bundle", type=Path)
     p = sub.add_parser("snapshot")
     p.set_defaults(run=snapshot)
     p.add_argument("endpoints", type=Path)

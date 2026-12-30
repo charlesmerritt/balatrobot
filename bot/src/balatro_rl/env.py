@@ -1,4 +1,4 @@
-"""Many Balatro runs at once, in the simulator (`balatro_rl._core`, on jackdaw's engine).
+"""Many Balatro runs at once, in jackdaw (`balatro_rl._core`, on jackdaw's engine).
 
 The arrays are allocated once and filled in place: a view of a batch changes with the next step.
 """

@@ -50,8 +50,8 @@ STAGED = ("setup", "reward", "optimizer", "exploration")
 
 @dataclass(frozen=True)
 class EvaluationSpec:
-    """Greedy evaluations during training, in the simulator. Never the headline number: that comes
-    from the real game (`scripts/evaluate.py --engine real`)."""
+    """Greedy evaluations during training, in jackdaw. Never the headline number: that comes
+    from Balatro (`scripts/evaluate.py --engine balatro`)."""
 
     # updates between evaluations (0 = none)
     every: int = 20

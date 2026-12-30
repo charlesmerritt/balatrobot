@@ -10,7 +10,7 @@ decisions = 100_000_000
 template = "checkered_white"
 
 [rules]
-template = "real_game"       # only the moves BalatroBot can make
+template = "balatrobot"      # only the moves BalatroBot can make
 
 [reward]
 template = "milestone_fade"  # PRNT's reward, whose progress part is gone by half-way

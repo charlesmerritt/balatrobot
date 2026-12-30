@@ -2,7 +2,7 @@
 //!
 //! The move table, target choice, free-move budget and order guard come from PRNT (commit
 //! e10c2ec, MIT, see LICENSE-PRNT). Changed here: rewards are data (`reward.rs`), the moves can be
-//! limited to those BalatroBot can make in the real game, and steps with a single legal move are
+//! limited to those BalatroBot can make in Balatro, and steps with a single legal move are
 //! taken without asking the policy.
 
 use jackdaw_core::action::Action;
@@ -33,8 +33,11 @@ const MAX_FORCED_STEPS: usize = 8;
 pub enum Legality {
     /// Every move the game allows a player.
     Vanilla,
-    /// Only the moves BalatroBot can make in the real game.
+    /// Only the moves this repository's BalatroBot can make in Balatro.
     Balatrobot,
+    /// Only the moves BalatroBot 1.5.2 can make, the version jackdaw implements.
+    #[serde(rename = "balatrobot_1_5_2")]
+    Balatrobot152,
 }
 
 /// What an environment plays and pays, from the experiment's config.
@@ -264,7 +267,7 @@ impl SingleEnv {
 
     /// Take the run over from a snapshot. `resample` replaces everything hidden (deck order,
     /// future rolls) so that a saved state teaches a situation and not one seed. `same_run` keeps
-    /// the counters: the snapshot is this run, as the real game reports it.
+    /// the counters: the snapshot is this run, as Balatro reports it.
     pub fn restore(
         &mut self,
         json: &str,
@@ -386,14 +389,41 @@ impl SingleEnv {
         hand.iter().position(|c| c.ability.forced_selection)
     }
 
-    /// Whether the real game's API takes a move that the game itself allows.
-    ///
-    /// The rules of `jackdaw_bot::bot_accepts`, checked against it in the tests, without its
-    /// copy of the whole game for every question.
+    /// Whether the API takes a move that the game itself allows.
     fn bot_can(&self, m: &Action) -> bool {
-        if self.spec.legality == Legality::Vanilla {
-            return true;
+        match self.spec.legality {
+            Legality::Vanilla => true,
+            Legality::Balatrobot => self.our_bot_can(m),
+            Legality::Balatrobot152 => self.bot_1_5_2_can(m),
         }
+    }
+
+    /// This repository's BalatroBot takes every move but one: Ankh bought and used with full joker
+    /// slots, which the game charges for and then doesn't use. `balatro_rl.engines` adds the same
+    /// requests to jackdaw's API.
+    ///
+    /// Nothing but the cash-out is offered after a round: the shop, one step later, takes the same
+    /// sales, and every round would otherwise end with a decision that isn't one.
+    fn our_bot_can(&self, m: &Action) -> bool {
+        let gs = &self.game.gs;
+        match m {
+            Action::SellCard { .. } | Action::UseConsumable { .. } | Action::SwapJokersRight(_)
+                if gs.phase == Phase::RoundEval =>
+            {
+                false
+            }
+            Action::BuyAndUse { index, .. } => {
+                let card = gs.areas.shop_jokers().get(*index);
+                let full = gs.areas.jokers().len() as f64 >= gs.joker_slots;
+                !(full && card.is_some_and(|c| c.center().name == "Ankh"))
+            }
+            _ => true,
+        }
+    }
+
+    /// The rules of `jackdaw_bot::bot_accepts`, checked against it in the tests, without its copy
+    /// of the whole game for every question.
+    fn bot_1_5_2_can(&self, m: &Action) -> bool {
         let gs = &self.game.gs;
         let in_round_or_shop = matches!(gs.phase, Phase::SelectingHand | Phase::Shop);
         // The API compares the number of jokers with the slots and makes no exception for a
@@ -426,8 +456,8 @@ impl SingleEnv {
         }
     }
 
-    /// Selling an Invisible Joker that is ready copies another joker, and the API waits for good
-    /// for the number of jokers to go down (HANDOFF.md, gotcha 7).
+    /// BalatroBot 1.5.2 waits for good for the number of jokers to go down after a sale, and a
+    /// ready Invisible Joker leaves a copy of another joker in its place.
     fn sale_never_ends(&self, joker: usize) -> bool {
         let jokers = self.game.gs.areas.jokers();
         jokers.len() > 1
@@ -702,6 +732,15 @@ impl SingleEnv {
         match self.resolve(id) {
             Resolved::Refused => Err(format!("move {id} means nothing here")),
             Resolved::Engine { action, .. } => {
+                // the two moves BalatroBot 1.5.2 has no request for
+                match action {
+                    Action::RerollBoss => return Ok(Some(("reroll".into(), "{}".into()))),
+                    Action::BuyAndUse { index, .. } => {
+                        let params = format!(r#"{{"card":{index},"use":true}}"#);
+                        return Ok(Some(("buy".into(), params)));
+                    }
+                    _ => {}
+                }
                 let (method, params) = jackdaw_bot::translate(&self.game, &action)
                     .ok_or_else(|| format!("BalatroBot has no request for {action:?}"))?;
                 let json = jackdaw_bot::json::from_value(&jackdaw_bot::lua::Value::Table(params))
@@ -741,8 +780,7 @@ impl SingleEnv {
                 }
                 // BalatroBot sorts by rearranging the cards once: the game goes on dealing them in
                 // the order it had, so it must here too.
-                if self.spec.legality == Legality::Balatrobot
-                    && matches!(action, Action::SortHand(_))
+                if self.spec.legality != Legality::Vanilla && matches!(action, Action::SortHand(_))
                 {
                     self.game.gs.hand_sort = hand_sort;
                 }

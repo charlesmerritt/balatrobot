@@ -1,7 +1,7 @@
 [project]
 name = "balatro-rl"
 version = "0.2.0"
-description = "Reinforcement-learning Balatro bot: a Rust simulator core, PyTorch training and real-game evaluation"
+description = "Reinforcement-learning Balatro bot: a Rust core on jackdaw, PyTorch training, evaluation in Balatro"
 requires-python = ">=3.13"
 dependencies = [
     "jackdaw",
@@ -33,7 +33,7 @@ cache-keys = [
 ]
 
 [tool.uv.sources]
-# The simulator. The crate in rust/ is pinned to the same tag; move both together.
+# jackdaw. The crate in rust/ is pinned to the same tag; move both together.
 jackdaw = { git = "https://github.com/TylerFlar/jackdaw-balatro.git", tag = "v0.3.2" }
 
 [tool.pytest.ini_options]

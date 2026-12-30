@@ -279,7 +279,7 @@ class Trainer:
                 if every and (self.version % every == 0 or last):
                     ev = self.evaluate()
                     self.echo(
-                        f"  simulator, greedy: {ev['wins']}/{ev['games']} = "
+                        f"  jackdaw, greedy: {ev['wins']}/{ev['games']} = "
                         f"{ev['win_rate']:.1%} {ev['wilson95']}"
                     )
                     self.save()

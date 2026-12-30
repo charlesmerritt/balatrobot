@@ -908,7 +908,7 @@ function renderHeader(v) {
   if (c.kl_bc != null) parts.push(`KL-BC ${c.kl_bc}`);
   if (c.ent != null) parts.push(`ent ${c.ent}`);
   if (c.games_per_update != null) parts.push(`${c.games_per_update} games/update`);
-  if (d.engine === 'simulator') parts.push('in the simulator');
+  if (d.engine === 'jackdaw') parts.push('in jackdaw');
   $('#sub2').textContent = parts.join(' · ');
 }
 

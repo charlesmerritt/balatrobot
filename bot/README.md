@@ -1,19 +1,19 @@
 # Balatro RL bot
 
-A bot that learns to win Balatro runs. It trains in a Rust simulator, chooses every move with one PyTorch
-network, and is judged in the real game through BalatroBot.
+A bot that learns to win Balatro runs. It trains in jackdaw, a Rust port of the game, chooses every move
+with one PyTorch network, and is judged in Balatro itself through BalatroBot.
 
-The rules it plays by, the setup of the real game and its pitfalls are in [HANDOFF.md](HANDOFF.md). The words used
+The rules it plays by, the setup of Balatro and its pitfalls are in [HANDOFF.md](HANDOFF.md). The words used
 here are defined in [CONTEXT.md](CONTEXT.md), and the reasons for the design are in [docs/adr](docs/adr).
 
 ## Setup
 
-You need [uv](https://docs.astral.sh/uv/) and Rust 1.88 or newer. Everything but the real game works without
-Balatro.
+You need [uv](https://docs.astral.sh/uv/) and Rust 1.88 or newer. You need the game itself only for
+`--engine balatro`, `lockstep` and `watch.py`.
 
 ```bash
 cd bot
-uv sync                      # builds the simulator (about two minutes the first time)
+uv sync                      # builds jackdaw (about two minutes the first time)
 uv run pytest                # Python tests
 cargo test --release --manifest-path rust/Cargo.toml
 ```
@@ -49,44 +49,46 @@ setup = { template = "all_decks_white" }
 `scripts/train.py --templates` lists all of them with their values, `--check` prints a config filled in, and
 `--set reward.template=win_only` changes one value from the command line.
 
-| Family        | Decides                                         | Templates                                                        |
-| ------------- | ----------------------------------------------- | ---------------------------------------------------------------- |
-| `setup`       | Decks and stakes                                | `checkered_white` (default), `red_white`, `all_decks_white`, ... |
-| `rules`       | Moves on offer, facts shown, limits             | `real_game` (default), `vanilla`, `prnt`, `no_previews`          |
-| `reward`      | What each event pays, and when progress fades   | `milestone_fade` (default), `milestone`, `win_only`, ...         |
-| `credit`      | How a result reaches earlier decisions          | `two_timescale` (default), `two_timescale_blind`, `single_chain` |
-| `model`       | The network's size                              | `entity_base` (default), `entity_tiny` to `entity_large`, `prnt` |
-| `value`       | How the critics express an estimate             | `hl_gauss` (default), `scalar`                                   |
-| `optimizer`   | Learning rates                                  | `muon_adamw` (default), `adam`                                   |
-| `exploration` | The entropy bonus, for strategy and for tactics | `plain` (default), `late`, `normalised`                          |
-| `update`      | Batch sizes, clipping, weight averaging         | `large_batch` (default), `small_batch`, `smoke`                  |
+| Family        | Decides                                         | Templates                                                                    |
+| ------------- | ----------------------------------------------- | ---------------------------------------------------------------------------- |
+| `setup`       | Decks and stakes                                | `checkered_white` (default), `red_white`, `all_decks_white`, ...             |
+| `rules`       | Moves on offer, facts shown, limits             | `balatrobot` (default), `balatrobot_1_5_2`, `vanilla`, `prnt`, `no_previews` |
+| `reward`      | What each event pays, and when progress fades   | `milestone_fade` (default), `milestone`, `win_only`, ...                     |
+| `credit`      | How a result reaches earlier decisions          | `two_timescale` (default), `two_timescale_blind`, `single_chain`             |
+| `model`       | The network's size                              | `entity_base` (default), `entity_tiny` to `entity_large`, `prnt`             |
+| `value`       | How the critics express an estimate             | `hl_gauss` (default), `scalar`                                               |
+| `optimizer`   | Learning rates                                  | `muon_adamw` (default), `adam`                                               |
+| `exploration` | The entropy bonus, for strategy and for tactics | `plain` (default), `late`, `normalised`                                      |
+| `update`      | Batch sizes, clipping, weight averaging         | `large_batch` (default), `small_batch`, `smoke`                              |
 
 To add a template, add an enum member and its row in `src/balatro_rl/templates.py`. A test checks that it works.
 
 ## Evaluate
 
 ```bash
-uv run scripts/evaluate.py runs/rl/checkered/best.pt --games 2000                  # simulator
-uv run scripts/evaluate.py runs/rl/checkered/best.pt --engine real --games 500     # the real game
+uv run scripts/evaluate.py runs/rl/checkered/best.pt --games 2000                  # jackdaw
+uv run scripts/evaluate.py runs/rl/checkered/best.pt --engine balatro --games 500     # Balatro
 uv run scripts/evaluate.py A.pt --against B.pt --seeds dev --games 1000            # paired, same seeds
 uv run scripts/watch.py --run checkered                                            # one visible game
 ```
 
-Simulator results are for tuning. A headline win rate comes from at least 500 fresh seeds in the real game.
+Results in jackdaw are for tuning. A headline win rate comes from at least 500 fresh seeds in Balatro.
 
 ## Parity
 
 ```bash
 uv run scripts/parity.py report                 # no game needed
-uv run scripts/parity.py lockstep --games 50    # the real game and the simulator, compared step by step
+uv run scripts/parity.py lockstep               # Balatro and jackdaw, compared step by step
+uv run scripts/parity.py replay <file>          # reproduce a difference it found, without the game
 ```
 
-`report` checks that this repository's BalatroBot takes the requests the simulator takes, and ranks the moves that
-the game allows and the API can't make. `lockstep` compares both engines after every request, and saves a file
-that reproduces each new difference.
+`report` checks that this repository's BalatroBot takes the requests jackdaw takes, and ranks the moves that
+the game allows and the API can't make. `lockstep` plays a scripted case for every request that was added to
+BalatroBot here, then 50 whole games. It compares both engines after every request and saves a file for each new
+difference. Run it before a long training run and after every change to the mod.
 
 ## Credits
 
 The environment, the network, the reward and Muon are adapted from [PRNT](https://github.com/njiedev/PRNT) (MIT,
-see [rust/LICENSE-PRNT](rust/LICENSE-PRNT)). The simulator is
+see [rust/LICENSE-PRNT](rust/LICENSE-PRNT)). Training runs in
 [jackdaw](https://github.com/TylerFlar/jackdaw-balatro) (MIT).

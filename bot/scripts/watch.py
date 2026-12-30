@@ -1,7 +1,8 @@
-"""Watch a trained policy play one visible game.
+"""Watch a trained policy play one game, in a visible Balatro window or move by move in jackdaw.
 
     uv run scripts/watch.py --run checkered            # its newest checkpoint, on its deck and stake
     uv run scripts/watch.py --run checkered --seed 7K2M9QAB
+    uv run scripts/watch.py --run checkered --engine jackdaw        # no game needed: only the moves
 
 Every decision is printed and appended to <out>/plays.jsonl, which the dashboard's "Watch a game" panel
 reads. The game stays open at the result screen until its window is closed (or for --linger seconds).
@@ -20,10 +21,11 @@ from pathlib import Path
 
 from balatro_rl import checkpoint
 from balatro_rl.client import Client
-from balatro_rl.live import Decision, Player, RealGame
+from balatro_rl.engines import Backend, Balatro, Jackdaw
+from balatro_rl.player import Decision, Player
 from balatro_rl.pool import NativeInstance, set_port_range
 from balatro_rl.seeds import parse_seeds, random_seed
-from balatro_rl.templates import Deck, Stake
+from balatro_rl.templates import Deck, Engine, Stake
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -65,6 +67,8 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("--run", required=True, help="a run in runs/rl/")
+    ap.add_argument("--engine", type=Engine, choices=Engine, default=Engine.BALATRO)
+    ap.add_argument("--runs", type=Path, default=ROOT / "runs")
     ap.add_argument("--checkpoint", default="ckpt.pt", help="which of its files")
     ap.add_argument("--deck", help="default: the run's own")
     ap.add_argument("--stake", help="default: the run's own")
@@ -86,10 +90,10 @@ def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     name = f"watch_{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
-    out = Path(args.out) if args.out else ROOT / "runs/watch" / name
+    out = Path(args.out) if args.out else args.runs / "watch" / name
     out.mkdir(parents=True, exist_ok=True)
 
-    ck = checkpoint.load(ROOT / "runs/rl" / args.run / args.checkpoint)
+    ck = checkpoint.load(args.runs / "rl" / args.run / args.checkpoint)
     setup = ck.experiment.stages[-1].setup
     deck = Deck(args.deck.upper()) if args.deck else setup.decks[0]
     stake = Stake(args.stake.upper()) if args.stake else setup.stakes[0]
@@ -98,10 +102,7 @@ def main() -> None:
     os.environ["BALATROBOT_GAMESPEED"] = "2"
     os.environ["BALATROBOT_RENDER_ON_API"] = "0"
     set_port_range(24000, 24100)
-    inst = NativeInstance(
-        name=args.instance or name, headless=False, fast=False, quiet_dt=True
-    )
-    client = None
+    inst = client = None
     count = 0
 
     def show(d: Decision) -> None:
@@ -118,31 +119,37 @@ def main() -> None:
         stop.wait(args.delay)
 
     try:
-        print(f"Starting one visible {deck}/{stake} game with {args.run} v{ck.version}")
-        inst.start()
-        if stop.is_set():
-            return
-        assert inst.proc is not None  # start() launched the game
+        print(f"One {deck}/{stake} game in {args.engine} with {args.run} v{ck.version}")
+        backend: Backend = Jackdaw()
+        if args.engine is Engine.BALATRO:
+            inst = NativeInstance(
+                name=args.instance or name, headless=False, fast=False, quiet_dt=True
+            )
+            inst.start()
+            if stop.is_set():
+                return
+            client = Client(inst.port, timeout=60.0)
+            backend = Balatro(client)
         session = {
             "bot_pid": os.getpid(),
-            "game_pid": inst.proc.pid,
-            "port": inst.port,
+            "engine": args.engine.value,
+            "game_pid": inst.proc.pid if inst and inst.proc else None,
+            "port": inst.port if inst else None,
             "deck": deck.value,
             "stake": stake.value,
             "policy": "ppo",
             "run": args.run,
             "version": ck.version,
             "started": round(time.time(), 1),
-            "headless": False,
+            "headless": inst is None,
             "seed": seed if args.seed else None,
         }
         (out / "session.json").write_text(json.dumps(session, indent=2) + "\n")
         print(f"Session files: {out}", flush=True)
-        client = Client(inst.port, timeout=60.0)
         player = Player(
             ck.policy,
             ck.experiment.rules,
-            RealGame(client),
+            backend,
             bundles=out,
             on_decision=show,
         )
@@ -160,13 +167,14 @@ def main() -> None:
         print(
             f"Game {game.outcome}, ante {game.record.ante}. {game.detail}", flush=True
         )
-        while inst.alive() and not stop.wait(1.0):
+        while inst is not None and inst.alive() and not stop.wait(1.0):
             if 0 <= args.linger <= time.monotonic() - ended:
                 break
     finally:
         if client is not None:
             client.close()
-        inst.stop()
+        if inst is not None:
+            inst.stop()
 
 
 if __name__ == "__main__":

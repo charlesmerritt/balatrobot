@@ -7,8 +7,8 @@ Living document for whoever continues this work (human or agent). Update it at e
 RL bot that plays **unseeded** Balatro (fixed deck + stake allowed) and wins **> 60%** of games over many
 random runs. Must succeed in shop and play phases. **Don't cheat.**
 
-Since 2026-12-30 (user): PyTorch and Rust for every model and data pipeline, training in the jackdaw
-simulator, parity tests against balatrobot, configurable reward templates, strategy and tactics credited
+Since 2026-12-30 (user): PyTorch and Rust for every model and data pipeline, training in
+jackdaw, parity tests against balatrobot, configurable reward templates, strategy and tactics credited
 separately, and **no heuristics**. ADRs 0004 to 0007 say why and what was rejected.
 
 ### Fairness rules we hold ourselves to
@@ -38,16 +38,16 @@ separately, and **no heuristics**. ADRs 0004 to 0007 say why and what was reject
         the observation and the play facts stay the same;
     - training and final evaluation always use fresh random seeds
         (`evaluate.py --seeds random`, the default). Evaluations during training
-        use the dev set, in the simulator. The fixed, logged dev set
+        use the dev set, in jackdaw. The fixed, logged dev set
         `bot/dev_seeds.txt` (1000 CSPRNG seeds, generated once; `--seeds dev`)
         is only for paired A/B comparisons while tuning. **The headline win rate
-        must come from a fresh-seed run of ≥ 500 games in the real game**
-        (`evaluate.py --engine real`); simulator win rates are for tuning, and the
+        must come from a fresh-seed run of ≥ 500 games in Balatro**
+        (`evaluate.py --engine balatro`); win rates in jackdaw are for tuning, and the
         two are never pooled.
     - **Replay games (user, 2026-11-19/20, ADR 0001)**: a second training game
         on a seed, or one started from a saved state, is seeded experience: marked
-        as a replay, never pooled with unseeded games, never in an evaluation. The
-        simulator can restore a state and redraw everything hidden in it
+        as a replay, never pooled with unseeded games, never in an evaluation.
+        jackdaw can restore a state and redraw everything hidden in it
         (`VecEnv.restore(..., resample=...)`); no trainer uses that yet.
     - the seed is logged per game in `runs/eval/<name>.jsonl` (`seed`) so
         results are reproducible; not in decision logs.
@@ -57,8 +57,8 @@ separately, and **no heuristics**. ADRs 0004 to 0007 say why and what was reject
         restart keeps the seed); gameplay RNG (`pseudorandom` from the seed) is
         identical. So seeded runs play exactly like unseeded ones.
 - `scripts/check_seeds.py` (infra diagnostic) is the only bot code that reads
-    `gamestate.seed` besides the simulated twin in `live.py`, which needs it to
-    follow the real game. The policy sees only the twin's observation.
+    `gamestate.seed` besides jackdaw in `player.py`, which needs it to
+    follow Balatro. The policy sees only jackdaw's observation.
 - `gamestate.cards` is `G.deck` **in draw order**, and face-down cards still
     carry their rank and suit in the JSON. The observation counts the deck by
     rank and suit and hides face-down cards; `preview.rs` lists what else could
@@ -68,14 +68,17 @@ separately, and **no heuristics**. ADRs 0004 to 0007 say why and what was reject
 
 ## Status
 
-- [x] Simulator environment in Rust (`rust/`), adapted from PRNT, on jackdaw v0.3.2.
+- [x] Training environment in Rust (`rust/`), adapted from PRNT, on jackdaw v0.3.2.
 - [x] Experiments as named templates (`src/balatro_rl/templates.py`, `configs/`).
-- [x] PyTorch policy, PPO trainer, evaluation in the simulator and in the real game.
-- [x] Parity: API contract, missing-move report, lockstep with the real game.
-- [ ] **A lockstep session with the real game.** The code has only met jackdaw's stand-in for BalatroBot, never
-    the game itself: `scripts/parity.py lockstep --games 50`. Do this before trusting any training run,
-    because `buy`, `skip`, `pack`, `cash_out` and `start` were rewritten here since 1.5.2.
-- [ ] A full training run on a GPU, then ≥ 500 fresh-seed games in the real game. What exists is a
+- [x] PyTorch policy, PPO trainer, evaluation in jackdaw and in Balatro.
+- [x] Parity: API contract, missing-move report, scripted cases, lockstep with Balatro.
+- [x] BalatroBot takes every move a player can make (`engines.ADDED`), and its early `cash_out` and the
+    Invisible Joker sale are fixed. **None of this has run in Balatro yet.**
+- [ ] **A lockstep session with Balatro: `uv run scripts/parity.py lockstep`.** So far everything has run on
+    jackdaw alone. The session plays a scripted case for every request added or fixed here, then 50 whole
+    games, and compares both engines after every request. Do this before any long training run. If the added
+    moves turn out wrong, `rules.legality = "balatrobot_1_5_2"` trains without them.
+- [ ] A full training run on a GPU, then ≥ 500 fresh-seed games in Balatro. What exists is a
     learning check: 55,000 parameters on two CPU threads went from 0.02 to 8.3 blinds per game in
     200,000 decisions, starting from random play.
 - [ ] The reward ablation: `configs/checkered.toml` against `configs/checkered_win_only.toml`.
@@ -94,8 +97,9 @@ is in git before `feat/simulator-core`; their checkpoints need that code.
 | `src/balatro_rl/templates.py`, `config.py`        | Named templates; an experiment from a TOML file                                   |
 | `src/balatro_rl/model.py`, `value.py`, `optim.py` | The network, its critics, Muon and AdamW                                          |
 | `src/balatro_rl/learner.py`, `trainer.py`         | One PPO update; the training loop, stages, resume                                 |
-| `src/balatro_rl/evaluate.py`, `live.py`           | Playing in the simulator; playing in the real game with a simulated twin          |
-| `src/balatro_rl/parity/`                          | Contract, missing moves, lockstep                                                 |
+| `src/balatro_rl/engines.py`                       | jackdaw and Balatro behind one API; the requests added to BalatroBot; lockstep    |
+| `src/balatro_rl/evaluate.py`, `player.py`         | Playing in jackdaw; playing in Balatro with jackdaw following along               |
+| `src/balatro_rl/parity/`                          | Contract, missing moves, scripted cases, lockstep                                 |
 | `src/balatro_rl/client.py`, `pool.py`             | JSON-RPC client; headless game instances                                          |
 | `src/balatro_rl/dashboard/`                       | The training page (`scripts/dashboard.py`)                                        |
 
@@ -154,19 +158,17 @@ dir, smods + balatrobot symlink in the prefix Mods dir) — works for
 
 6. **Responses can predate queued game events.** E.g. Certificate adds a card
     to the hand and re-sorts it *after* `select` has returned, so indices taken
-    from the `select` response point at the wrong cards. The simulated
-    twin catches this: `LiveAdapter` reads `gamestate` again until both agree
-    (`recheck`). Without it, always re-fetch
-    `gamestate` before choosing hand indices — and even a re-fetch can be too
-    early: on the first hand of a round with Certificate, poll until the hand
-    holds more than `hand.limit` cards (the collector now does both; 1 race
-    still slipped into the v2 log before the poll was added).
+    from the `select` response point at the wrong cards. `engines.Lockstep`
+    catches this: it reads `gamestate` again until Balatro and jackdaw agree
+    (`recheck`, 2 s). Any other client has to fetch `gamestate` again before
+    choosing hand indices, and on the first hand of a round with Certificate
+    poll until the hand holds more than `hand.limit` cards.
 
-7. `sell` of a ready **Invisible Joker** hangs until the client timeout: the
-    endpoint waits for the joker count to drop, but Invisible duplicates a
-    joker. The mask doesn't offer that sale
-    (`sale_never_ends` in `rust/src/env.rs`) until `sell.lua` waits for the
-    card itself to be gone.
+7. `sell` of a ready **Invisible Joker** hung in BalatroBot 1.5.2 until the
+    client timed out: it waited for the joker count to drop, but Invisible
+    leaves a copy of another joker. `sell.lua` here waits for the card itself to
+    be gone. With `rules.legality = "balatrobot_1_5_2"` the sale isn't offered
+    (`sale_never_ends` in `rust/src/env.rs`).
 
 8. `round.chips` (= `G.GAME.chips`) is only reset by `cash_out`, so
     `post.round.chips - pre.round.chips` is the exact hand score also when the
@@ -194,7 +196,7 @@ dir, smods + balatrobot symlink in the prefix Mods dir) — works for
 13. Actions right after an animated action can be ignored by the game
     (controller locked): `buy pack` right after `use` (High Priestess) or a
     reroll hung until the 60 s client timeout (2 of ~100 Celestial packs).
-    `LiveAdapter` asks again for up to 2 s when a request is refused for its
+    `engines.Lockstep` asks again for up to 2 s when a request is refused for its
     state; the old runner slept 0.15–0.3 s after `use`/`reroll`/`sell` and retries
     `use` on "cannot be used at this time".
 
@@ -234,15 +236,21 @@ dir, smods + balatrobot symlink in the prefix Mods dir) — works for
     > the game busy. Backup of the pre-patch file: none needed (patch is a
     > self-contained block before the final "BalatroBot loaded" line).
 
-17. The buy/pack endpoints refuse a joker when slots are full even if it is
-    Negative. The Fool needs a last-used tarot/planet; Aura cannot be
-    used via `use` (no `max_highlighted`; it works from packs).
+17. BalatroBot 1.5.2 refuses a Negative joker with full slots (`buy`, `pack`)
+    and Aura through `use` (its config has no `max_highlighted`). Fixed here.
+    The Fool needs a last-used tarot/planet.
 
-18. **An immediate `cash_out` can pay the round before.** From a run's second
-    round on, `play` finds the last round's cash-out button and answers before
-    this round's total is set. `live.RealGame` leaves a second before
-    `cash_out`, and a game where it happens anyway counts as not won. The cure
-    belongs in `src/lua/endpoints/play.lua`: wait for the total.
+18. **An immediate `cash_out` could pay the round before.** `cash_out` leaves
+    its button behind, so from a run's second round on `play` found the old one
+    and answered before this round's total was set. `play.lua` now waits for a
+    button that wasn't there before the hand. If it ever happens again it is a
+    new difference (`engines.FIXED_HERE`), and the game counts as not won.
+
+19. **Requests that BalatroBot 1.5.2 doesn't take** are declared in
+    `engines.ADDED` and given to jackdaw by `engines.Session`. A test compares
+    them with the Lua source, so change both together. Ankh through `buy` with
+    `use: true` is refused with full joker slots: the game would take the money
+    and lose the card.
 
 ## JSON facts (verified on real payloads)
 

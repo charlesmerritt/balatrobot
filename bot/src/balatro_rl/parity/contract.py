@@ -1,8 +1,9 @@
-"""This repository's BalatroBot API against the one the simulator implements (upstream 1.5.2).
+"""This repository's BalatroBot API against the one jackdaw answers here.
 
-The simulator answers requests like BalatroBot 1.5.2. A bot trained in it relies on this repository's mod
-taking the same requests in the same states, so the requests an endpoint takes are read out of its Lua
-source and compared with a saved copy of 1.5.2's (`api_1_5_2.json`, made by `scripts/parity.py snapshot`).
+jackdaw implements BalatroBot 1.5.2, and `engines.Session` adds what this repository's mod takes beyond it
+(`engines.ADDED`). A bot trained there relies on the mod taking the same requests in the same states, so the
+requests an endpoint takes are read out of its Lua source and compared with a saved copy of 1.5.2's
+(`api_1_5_2.json`, made by `scripts/parity.py snapshot`) and those additions.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 from typing import Any
+
+from balatro_rl.engines import ADDED
 
 ENDPOINTS = Path(__file__).resolve().parents[4] / "src/lua/endpoints"
 OPENRPC = ENDPOINTS.parent / "utils/openrpc.json"
@@ -30,10 +33,10 @@ class Difference:
     endpoint: str
     what: str
     here: Any
-    simulator: Any
+    jackdaw: Any
 
     def __str__(self) -> str:
-        return f"{self.endpoint}: {self.what} is {self.here} here, {self.simulator} in the simulator"
+        return f"{self.endpoint}: {self.what} is {self.here} here, {self.jackdaw} in jackdaw"
 
 
 def read_endpoint(lua: str) -> dict[str, Any]:
@@ -62,18 +65,28 @@ def read_api(endpoints: Path = ENDPOINTS) -> dict[str, dict[str, Any]]:
     return {e["name"]: e for e in found}
 
 
-def simulator_api() -> dict[str, dict[str, Any]]:
+def upstream_api() -> dict[str, dict[str, Any]]:
+    """What BalatroBot 1.5.2 takes."""
     text = resources.files("balatro_rl.parity").joinpath("api_1_5_2.json").read_text()
     return json.loads(text)
 
 
+def jackdaw_api() -> dict[str, dict[str, Any]]:
+    """What jackdaw takes here: 1.5.2's requests and our additions."""
+    api = upstream_api()
+    for name, more in ADDED.items():
+        api[name]["params"] |= more.get("params", {})
+        api[name]["states"] = sorted({*api[name]["states"], *more.get("states", [])})
+    return api
+
+
 def compare(
-    here: dict[str, dict[str, Any]], simulator: dict[str, dict[str, Any]]
+    here: dict[str, dict[str, Any]], jackdaw: dict[str, dict[str, Any]]
 ) -> list[Difference]:
     """Requests one side takes and the other doesn't. Empty when a trained bot carries over."""
     out = []
-    for name in sorted({*here, *simulator}):
-        a, b = here.get(name), simulator.get(name)
+    for name in sorted({*here, *jackdaw}):
+        a, b = here.get(name), jackdaw.get(name)
         if a is None or b is None:
             out.append(Difference(name, "endpoint", a is not None, b is not None))
             continue
@@ -86,11 +99,11 @@ def compare(
 
 
 def rewritten(
-    here: dict[str, dict[str, Any]], simulator: dict[str, dict[str, Any]]
+    here: dict[str, dict[str, Any]], jackdaw: dict[str, dict[str, Any]]
 ) -> list[str]:
     """Endpoints whose code changed since 1.5.2: only a live run shows whether they still agree."""
-    both = sorted({*here, *simulator} & {*here} & {*simulator})
-    return [n for n in both if here[n]["code"] != simulator[n]["code"]]
+    both = sorted({*here, *jackdaw} & {*here} & {*jackdaw})
+    return [n for n in both if here[n]["code"] != jackdaw[n]["code"]]
 
 
 def undocumented(here: dict[str, dict[str, Any]], openrpc: Path = OPENRPC) -> list[str]:

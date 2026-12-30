@@ -31,9 +31,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from balatro_rl.templates import Engine
+
 from . import stats
 
-# hyperparameters of the old real-game trainer worth annotating when they change between runs / resumes
+# hyperparameters of the old Balatro trainer worth annotating when they change between runs / resumes
 HPARAMS = (
     "lr",
     "vlr",
@@ -56,8 +58,8 @@ HPARAMS = (
     "feat_version",
     "phases",
 )
-# what the simulator's trainer logs beside these (runlog.py, trainer.py)
-SIMULATOR_FIELDS = (
+# what jackdaw's trainer logs beside these (runlog.py, trainer.py)
+TRAINER_FIELDS = (
     "decisions",
     "decisions_per_s",
     "batch_mean_blinds",
@@ -218,7 +220,7 @@ def _slim_metrics(m: dict) -> dict:
             "v_mean",
             "ev",
             "pg",
-            *SIMULATOR_FIELDS,
+            *TRAINER_FIELDS,
         )
     }
     out["r200"] = r200.get("win_rate")
@@ -314,7 +316,7 @@ def _fmt_value(v) -> str:
 def hparam_changes(old: dict | None, new: dict) -> list[list[str]]:
     if not old:
         return []
-    # the simulator's trainer names every setting by its section: reward.win, optimizer.lr, ...
+    # jackdaw's trainer names every setting by its section: reward.win, optimizer.lr, ...
     named = sorted(k for k in new if "." in k)
     return [
         [k, _fmt_value(old.get(k)), _fmt_value(new.get(k))]
@@ -762,7 +764,7 @@ class RunStore:
                 notes.append({**n, "x": xs[-1] if xs else 0.0})
             failures = stats.failure_digest(self.outcomes(name)[-failures_n:])
             sl = games[-window:] if window > 0 else games
-            if cfg.get("engine") == "simulator" and games:
+            if cfg.get("engine") == Engine.JACKDAW and games:
                 # every evaluation plays the same seeds, so two of them are not twice the games
                 sl = [g for g in games if g.get("version") == games[-1].get("version")]
             n, k = len(sl), sum(1 for g in sl if g["won"])
@@ -794,9 +796,9 @@ class RunStore:
                     "source": "--baseline",
                 }
                 if baseline is not None
-                # recorded in the real game: no yardstick for wins in the simulator
+                # recorded in Balatro: no yardstick for wins in jackdaw
                 else None
-                if cfg.get("engine") == "simulator"
+                if cfg.get("engine") == Engine.JACKDAW
                 else self.baseline(cfg.get("deck"), cfg.get("stake"))
             )
             log = [
@@ -840,7 +842,7 @@ class RunStore:
                 "critic": stats.calibration(calib[-CALIB_UPDATES:]),
                 "failures": failures,
                 "probes": self.probes(name),
-                "engine": cfg.get("engine", "real"),
+                "engine": cfg.get("engine", Engine.BALATRO),
                 "ends": ends,
                 "death_blinds": blinds,
                 "recent_games": games[-RECENT_GAMES:],

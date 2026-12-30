@@ -1,13 +1,12 @@
-"""Moves the game allows and BalatroBot's API can't make, counted over simulated games.
+"""Moves the game allows and BalatroBot's API can't make, counted over games in jackdaw.
 
-A bot can only be as good as the moves it can send. This plays many runs in the simulator, looks at every
+A bot can only be as good as the moves it can send. This plays many runs in jackdaw, looks at every
 decision for moves that vanilla allows and the API refuses or has no request for, and ranks them by how
 many decisions they were missing from.
 """
 
 from __future__ import annotations
 
-import json
 import random
 import re
 from collections import Counter
@@ -15,10 +14,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from jackdaw import _core  # ty: ignore[unresolved-import]
 from jackdaw.bridge.lockstep import RandomPolicy
 from jackdaw.core import Game, IllegalActionError, Legality
 
+from balatro_rl.engines import legal_actions, refusal
 from balatro_rl.seeds import random_seed
 from balatro_rl.templates import Deck, Stake
 
@@ -72,28 +71,17 @@ def _kind(action: Any) -> str:
 
 
 def missing(game: Game) -> dict[Gap, dict[str, Any]]:
-    """The moves vanilla allows here that the API can't make, with an example of each kind."""
-    can = set(game.legal_actions(Legality.BALATROBOT))
-    session = None
+    """The moves the game allows here that the API can't make, with an example of each kind."""
     out: dict[Gap, dict[str, Any]] = {}
+    known = set(game.legal_actions(Legality.BALATROBOT))
     for action in game.legal_actions(Legality.VANILLA):
-        if action in can:
+        why = None if action in known else refusal(game, action)
+        if why is None:
             continue
-        request = game.bot_request(action)
-        if request is None:
-            reason, example = "no request for it", {"action": repr(action)}
-        else:
-            session = session or _core.BotSession.from_game(game._g)
-            ok, text = session.check(request[0], json.dumps(request[1]))
-            reason = (
-                "left out by the simulator's rules"
-                if ok
-                else json.loads(text)["message"]
-            )
-            # one reason, whatever the card or number in it
-            reason = re.sub(r"'[^']*'", "...", re.sub(r"-?\d+", "N", reason))
-            example = {"request": request[0], "params": request[1]}
-        out.setdefault(Gap(_kind(action), game.phase.name, reason), example)
+        # one reason, whatever the card or number in it
+        why = re.sub(r"'[^']*'", "...", re.sub(r"-?\d+", "N", why))
+        gap = Gap(_kind(action), game.phase.name, why)
+        out.setdefault(gap, {"action": repr(action)})
     return out
 
 
@@ -120,7 +108,7 @@ def probe(
             for gap, example in missing(game).items():
                 cov.gaps[gap] += 1
                 cov.examples.setdefault(gap, example)
-            legal = game.legal_actions(Legality.BALATROBOT)
+            legal = legal_actions(game)
             if not legal:
                 break
             try:

@@ -1,4 +1,4 @@
-"""Train a policy in the simulator.
+"""Train a policy in jackdaw.
 
     uv run scripts/train.py configs/checkered.toml
     uv run scripts/train.py configs/checkered.toml --set reward.template=win_only --set name=win_only
@@ -51,7 +51,7 @@ def parser() -> argparse.ArgumentParser:
     )
     ap.add_argument("--device", default="auto", help="auto, cpu, cuda, cuda:1, ...")
     ap.add_argument(
-        "--threads", type=int, default=0, help="simulator threads (0 = every core)"
+        "--threads", type=int, default=0, help="jackdaw threads (0 = every core)"
     )
     ap.add_argument("--runs", type=Path, default=ROOT / "runs")
     ap.add_argument(

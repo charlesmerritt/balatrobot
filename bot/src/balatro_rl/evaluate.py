@@ -1,7 +1,7 @@
-"""Playing a policy greedily on given seeds in the simulator, one run per seed.
+"""Playing a policy greedily on given seeds in jackdaw, one run per seed.
 
-A simulator win rate is for tuning. Results of the two engines are never pooled: every record says which
-engine it came from, and headline numbers come from the real game (`live.py`).
+A win rate in jackdaw is for tuning. Results of the two engines are never pooled: every record says which
+engine it came from, and headline numbers come from Balatro (`player.py`).
 """
 
 from __future__ import annotations
@@ -15,10 +15,7 @@ import torch
 from balatro_rl.env import VecEnv
 from balatro_rl.model import EntityPolicy
 from balatro_rl.stats import wilson
-from balatro_rl.templates import Deck, Stake
-
-SIMULATOR = "simulator"
-REAL = "real"
+from balatro_rl.templates import Deck, Engine, Stake
 
 
 @dataclass
@@ -28,7 +25,7 @@ class GameRecord:
     seed: str
     deck: str
     stake: str
-    engine: str
+    engine: Engine
     won: bool
     ante: int
     # behind the run when it ended, skipped ones included
@@ -81,7 +78,7 @@ def play_seeds(
                 seed=seeds[playing[i]],
                 deck=deck.value,
                 stake=stake.value,
-                engine=SIMULATOR,
+                engine=Engine.JACKDAW,
                 won=bool(res.ep_won[i]),
                 ante=int(res.ep_ante[i]),
                 blinds=int(res.ep_passed[i]),

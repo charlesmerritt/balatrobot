@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   rust:
-    name: Simulator core
+    name: Rust core
     runs-on: ubuntu-latest
     defaults:
       run:

@@ -24,21 +24,22 @@ Any hand-written opinion about a decision (as an input, a prior, a reward for go
 rule). There are none left: see ADR 0004.
 _Avoid_: rule
 
-**Simulator**:
-The Rust port of the game (jackdaw) that training runs in.
-_Avoid_: emulator, fake game
+**Engine**:
+What a run is played in. There are two, **jackdaw** and **Balatro**, behind one API (BalatroBot's). Every
+result names its engine.
+_Avoid_: backend (in documents), environment
 
-**Real game**:
-Balatro itself, played through BalatroBot. The only source of a headline win rate.
-_Avoid_: live game (in documents), production
+**jackdaw**:
+The Rust port of the game that training runs in, and that follows every game played in Balatro. Tests run on it
+too: nothing else ever plays the part of the game.
+_Avoid_: simulator, twin, shadow, stand-in, fake or mock game
 
-**Twin**:
-The simulated run that follows a game in the real game move by move, to give the policy its observation and to
-check that both agree.
-_Avoid_: shadow (jackdaw's word for it), mirror
+**Balatro**:
+The game itself, played through BalatroBot. The only source of a headline win rate.
+_Avoid_: real game, live game, production
 
 **Parity**:
-That the simulator and the real game answer every request the same way. A difference is **known** (jackdaw's
+That jackdaw and Balatro answer every request the same way. A difference is **known** (jackdaw's
 catalogue explains it) or **new** (a bug somewhere).
 _Avoid_: sync, accuracy
 

@@ -26,6 +26,16 @@ class ConfigError(ValueError):
     """An experiment config that cannot be used, and why."""
 
 
+# ---- Where a run is played ---------------------------------------------------------------------------
+
+
+class Engine(StrEnum):
+    """Where a game was played. Only Balatro gives a headline win rate."""
+
+    JACKDAW = "jackdaw"
+    BALATRO = "balatro"
+
+
 # ---- What a run is played on -------------------------------------------------------------------------
 
 
@@ -92,15 +102,19 @@ class SetupTemplate(StrEnum):
 
 
 class Legality(StrEnum):
+    # every move the game allows; the same as BALATROBOT but for the choices after a round
     VANILLA = "vanilla"
+    # the moves this repository's BalatroBot can make in Balatro
     BALATROBOT = "balatrobot"
+    # the moves BalatroBot 1.5.2 can make
+    BALATROBOT_1_5_2 = "balatrobot_1_5_2"
 
 
 @dataclass(frozen=True)
 class RulesSpec:
     """The moves on offer, and the exact facts computed for the policy. Never a rating of a move."""
 
-    # `balatrobot` offers only the moves the real game's API can make, so nothing learned is lost there
+    # `balatrobot` offers only the moves the API can make in Balatro, so nothing learned is lost there
     legality: Legality
     # take a step with one legal move without asking the policy (cashing out, the boss blind)
     skip_forced: bool
@@ -119,7 +133,8 @@ class RulesSpec:
 
 
 class RulesTemplate(StrEnum):
-    REAL_GAME = "real_game"
+    BALATROBOT = "balatrobot"
+    BALATROBOT_1_5_2 = "balatrobot_1_5_2"
     VANILLA = "vanilla"
     PRNT = "prnt"
     NO_PREVIEWS = "no_previews"
@@ -453,7 +468,7 @@ SETUPS = Family(
     SetupTemplate.CHECKERED_WHITE,
 )
 
-_REAL_GAME = RulesSpec(
+_BALATROBOT = RulesSpec(
     legality=Legality.BALATROBOT,
     skip_forced=True,
     previews=True,
@@ -465,18 +480,21 @@ RULES = Family(
     RulesTemplate,
     RulesSpec,
     {
-        RulesTemplate.REAL_GAME: _REAL_GAME,
-        # every move the game allows; some have no BalatroBot request
+        RulesTemplate.BALATROBOT: _BALATROBOT,
+        # for a BalatroBot other than this repository's
+        RulesTemplate.BALATROBOT_1_5_2: dataclasses.replace(
+            _BALATROBOT, legality=Legality.BALATROBOT_1_5_2
+        ),
         RulesTemplate.VANILLA: dataclasses.replace(
-            _REAL_GAME, legality=Legality.VANILLA
+            _BALATROBOT, legality=Legality.VANILLA
         ),
         RulesTemplate.PRNT: dataclasses.replace(
-            _REAL_GAME, legality=Legality.VANILLA, skip_forced=False
+            _BALATROBOT, legality=Legality.VANILLA, skip_forced=False
         ),
         # ablation: the policy works scores out for itself
-        RulesTemplate.NO_PREVIEWS: dataclasses.replace(_REAL_GAME, previews=False),
+        RulesTemplate.NO_PREVIEWS: dataclasses.replace(_BALATROBOT, previews=False),
     },
-    RulesTemplate.REAL_GAME,
+    RulesTemplate.BALATROBOT,
 )
 
 _MILESTONE = RewardSpec(
