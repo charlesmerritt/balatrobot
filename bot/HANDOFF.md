@@ -81,7 +81,8 @@ separately, and **no heuristics**. ADRs 0004 to 0007 say why and what was reject
 - [ ] A full training run on a GPU, then ≥ 500 fresh-seed games in Balatro. What exists is a
     learning check: 55,000 parameters on two CPU threads went from 0.02 to 8.3 blinds per game in
     200,000 decisions, starting from random play.
-- [ ] The reward ablation: `configs/checkered.toml` against `configs/checkered_win_only.toml`.
+- [ ] The studies at full size, on a GPU: `scripts/study.py rewards` first, then `previews`, `credit` and
+    `moves`.
 
 ppo1 to ppo4 and the hand-written expert are in `docs/history/heuristics-and-real-game-ppo.md`. Their code
 is in git before `feat/simulator-core`; their checkpoints need that code.
@@ -96,6 +97,7 @@ is in git before `feat/simulator-core`; their checkpoints need that code.
 | `rust/src/reward.rs`, `credit.rs`                 | What each event pays; how a result travels back to earlier decisions              |
 | `src/balatro_rl/templates.py`, `config.py`        | Named templates; an experiment from a TOML file                                   |
 | `src/balatro_rl/model.py`, `value.py`, `optim.py` | The network, its critics, Muon and AdamW                                          |
+| `src/balatro_rl/studies.py`                       | The same experiment trained in a few ways, and compared                           |
 | `src/balatro_rl/learner.py`, `trainer.py`         | One PPO update; the training loop, stages, resume                                 |
 | `src/balatro_rl/engines.py`                       | jackdaw and Balatro behind one API; the requests added to BalatroBot; lockstep    |
 | `src/balatro_rl/evaluate.py`, `player.py`         | Playing in jackdaw; playing in Balatro with jackdaw following along               |

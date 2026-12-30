@@ -63,6 +63,26 @@ setup = { template = "all_decks_white" }
 
 To add a template, add an enum member and its row in `src/balatro_rl/templates.py`. A test checks that it works.
 
+## Compare ways to train
+
+```bash
+uv run scripts/study.py --list
+uv run scripts/study.py rewards configs/checkered.toml --decisions 20_000_000
+uv run scripts/study.py previews configs/checkered.toml --hours 2
+```
+
+A study trains one experiment in a few ways, from the same training seeds, and plays every result on the same
+fresh seeds in jackdaw. It can be stopped and started again, and writes a table to `runs/studies/`.
+
+| Study      | Question                                                              | Every arm gets the same |
+| ---------- | --------------------------------------------------------------------- | ----------------------- |
+| `rewards`  | Does paying for progress lead to more wins than paying only for wins? | decisions               |
+| `previews` | Are the score previews worth the practice they cost?                  | hours                   |
+| `credit`   | How should a result travel back to the strategy decisions behind it?  | decisions               |
+| `moves`    | What are the moves added to BalatroBot worth?                         | decisions               |
+
+To add a study, add an enum member and its row in `src/balatro_rl/studies.py`.
+
 ## Evaluate
 
 ```bash
