@@ -1,0 +1,335 @@
+use super::*;
+use jackdaw_bot::bot_accepts;
+use jackdaw_core::card::Facing;
+
+const REWARD: RewardSpec = RewardSpec {
+    win: 4.0,
+    loss: 0.0,
+    blind: 0.1,
+    boss_bonus: 0.15,
+    loss_progress: 0.02,
+    free_move: -0.001,
+    potential: 0.0,
+};
+
+fn spec(legality: Legality, skip_forced: bool) -> EnvSpec {
+    EnvSpec {
+        decks: vec!["b_checkered".into(), "b_ghost".into(), "b_red".into()],
+        stakes: vec![1, 8],
+        max_steps: 400,
+        max_free_moves: 4,
+        legality,
+        previews: false,
+        skip_forced,
+        reward: REWARD,
+    }
+}
+
+struct Buffers {
+    global: Vec<f32>,
+    valid: Vec<u8>,
+    kind: Vec<i16>,
+    center: Vec<i16>,
+    slot: Vec<i16>,
+    feats: Vec<f32>,
+    previews: Vec<f32>,
+    mask: Vec<u8>,
+}
+
+impl Buffers {
+    fn new() -> Self {
+        Buffers {
+            global: vec![0.0; D_GLOBAL],
+            valid: vec![0; MAX_TOKENS],
+            kind: vec![0; MAX_TOKENS],
+            center: vec![0; MAX_TOKENS],
+            slot: vec![0; MAX_TOKENS],
+            feats: vec![0.0; MAX_TOKENS * D_TOKEN],
+            previews: vec![0.0; NUM_SUBSETS * D_PREVIEW],
+            mask: vec![0; ACTION_DIM],
+        }
+    }
+
+    fn write(&mut self, env: &mut SingleEnv) {
+        let mut obs = ObsOut {
+            global: &mut self.global,
+            tok_valid: &mut self.valid,
+            tok_kind: &mut self.kind,
+            tok_center: &mut self.center,
+            tok_slot: &mut self.slot,
+            tok_feats: &mut self.feats,
+        };
+        env.write_state(&mut obs, &mut self.previews, &mut self.mask);
+    }
+
+    fn all(&self) -> (Vec<f32>, Vec<i16>, Vec<u8>) {
+        (
+            [&self.global[..], &self.feats, &self.previews].concat(),
+            [&self.kind[..], &self.center, &self.slot].concat(),
+            [&self.valid[..], &self.mask].concat(),
+        )
+    }
+}
+
+/// A legal move that reaches shops: any strategy move, and the best-scoring play of a few.
+fn pick(env: &SingleEnv, mask: &[u8], rng: &mut u64) -> usize {
+    let legal: Vec<usize> = (0..ACTION_DIM).filter(|&i| mask[i] != 0).collect();
+    assert!(
+        !legal.is_empty(),
+        "no legal move in {:?}",
+        env.game.gs.phase
+    );
+    let plays: Vec<usize> = legal
+        .iter()
+        .copied()
+        .filter(|&i| i < ACT_DISCARD_START)
+        .collect();
+    if !plays.is_empty() && !splitmix64(rng).is_multiple_of(4) {
+        let score = |id: usize| {
+            let mut g = env.game.clone();
+            let Some(Move::Engine(a)) = decode(id) else {
+                unreachable!()
+            };
+            g.step(&a)
+                .map_or(-1.0, |_| g.gs.sim.last_score.map_or(0.0, |s| s.total))
+        };
+        return (0..40)
+            .map(|_| plays[(splitmix64(rng) as usize) % plays.len()])
+            .max_by(|&a, &b| score(a).total_cmp(&score(b)))
+            .unwrap();
+    }
+    legal[(splitmix64(rng) as usize) % legal.len()]
+}
+
+fn walk(spec: EnvSpec, seed: u64, steps: usize, mut visit: impl FnMut(&mut SingleEnv, &[u8])) {
+    let mut env = SingleEnv::new(0, seed, spec, true);
+    let mut rng = seed;
+    let mut mask = vec![0u8; ACTION_DIM];
+    for _ in 0..steps {
+        env.write_action_mask(&mut mask);
+        visit(&mut env, &mask);
+        let id = pick(&env, &mask, &mut rng);
+        assert!(!env.step(id).refused);
+    }
+}
+
+#[test]
+fn a_loss_to_the_last_boss_is_not_a_win() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Vanilla, false), false);
+    let gs = &mut env.game.gs;
+    (gs.won, gs.win_ante) = (true, 8.0);
+    for (phase, ante, won) in [
+        (Phase::GameOver, 8.0, false),
+        (Phase::RoundEval, 8.0, true),
+        (Phase::GameOver, 9.0, true), // lost later, in endless mode
+    ] {
+        gs.phase = phase;
+        gs.round_resets.ante = ante;
+        assert_eq!(is_run_won(gs), won, "{phase:?} at ante {ante}");
+    }
+}
+
+/// Play the ante 8 boss with one hand left, and win or lose it.
+fn last_boss(chips: f64) -> StepResult {
+    let mut env = SingleEnv::new(0, 7, spec(Legality::Vanilla, false), false);
+    let gs = &mut env.game.gs;
+    gs.round_resets.ante = 8.0;
+    gs.blind_on_deck = Some(BlindSlot::Boss);
+    assert!(!env.step(ACT_SELECT_BLIND).refused);
+    let gs = &mut env.game.gs;
+    gs.current_round.hands_left = 1.0;
+    let blind = gs.blind.as_mut().expect("a blind");
+    assert!(blind.boss);
+    blind.chips = chips;
+    let mut mask = vec![0u8; ACTION_DIM];
+    env.write_action_mask(&mut mask);
+    let play = (0..ACT_DISCARD_START).rfind(|&i| mask[i] != 0).unwrap();
+    env.step(play)
+}
+
+#[test]
+fn the_win_reward_needs_the_last_boss_beaten() {
+    let lost = last_boss(1e12);
+    assert!(lost.terminated && !lost.ep_won, "{lost:?}");
+    assert_eq!(lost.reward.outcome, 0.0);
+    assert!(lost.reward.progress < 0.03);
+    let won = last_boss(1.0);
+    assert!(won.terminated && won.ep_won, "{won:?}");
+    assert_eq!(won.reward.outcome, 4.0);
+    assert!((won.reward.progress - 0.25).abs() < 1e-6);
+}
+
+#[test]
+fn random_play_never_gets_stuck_and_rewards_add_up() {
+    let mut env = SingleEnv::new(0, 3, spec(Legality::Balatrobot, true), true);
+    let (mut rng, mut runs, mut sum) = (3u64, 0, Reward::default());
+    let mut mask = vec![0u8; ACTION_DIM];
+    for _ in 0..6000 {
+        env.write_action_mask(&mut mask);
+        let res = {
+            let id = pick(&env, &mask, &mut rng);
+            env.step(id)
+        };
+        assert!(!res.refused);
+        sum += res.reward;
+        if res.terminated || res.truncated {
+            let blinds = 0.1 * res.ep_blinds;
+            assert!(
+                sum.progress >= blinds - 1.0 && sum.progress <= blinds + 1.3,
+                "{sum:?}"
+            );
+            (runs, sum) = (runs + 1, Reward::default());
+        }
+    }
+    assert!(runs >= 10, "only {runs} runs ended");
+}
+
+#[test]
+fn balatrobot_moves_are_the_ones_the_real_api_takes() {
+    let (mut shop, mut dropped, mut packs) = (0, 0, 0);
+    for seed in 0..12 {
+        walk(spec(Legality::Balatrobot, false), seed, 700, |env, mask| {
+            if env.pending.is_some() {
+                return;
+            }
+            let mut vanilla = vec![0u8; ACTION_DIM];
+            env.spec.legality = Legality::Vanilla;
+            env.write_action_mask(&mut vanilla);
+            env.spec.legality = Legality::Balatrobot;
+            shop += usize::from(env.game.gs.phase == Phase::Shop);
+            packs += usize::from(env.game.gs.phase == Phase::PackOpening);
+            // plays and discards are many and always taken: check a few
+            for id in (0..ACTION_DIM).filter(|&i| i >= ACT_META_START || i % 97 == 0) {
+                if vanilla[id] == 0 {
+                    assert_eq!(mask[id], 0, "{}", crate::moves::label(id));
+                    continue;
+                }
+                let action = match env.resolve(id) {
+                    Resolved::Engine { action, .. } => action,
+                    Resolved::BeginTarget(pt) => match pt.kind {
+                        CardUse::UseConsumable(i) => env.probe_use(i, pt.card_sort_id).unwrap(),
+                        // any target will do: the API checks the pick itself
+                        CardUse::PickPackCard(_) => continue,
+                        kind => kind.action(None),
+                    },
+                    _ => unreachable!(),
+                };
+                let api = bot_accepts(&env.game, &action);
+                assert_eq!(mask[id] != 0, api, "{action:?} in {:?}", env.game.gs.phase);
+                dropped += usize::from(!api);
+            }
+        });
+    }
+    assert!(
+        shop > 50 && packs > 20 && dropped > 50,
+        "{shop} {packs} {dropped}"
+    );
+}
+
+#[test]
+fn nothing_hidden_reaches_the_observation() {
+    let mut s = spec(Legality::Balatrobot, true);
+    s.previews = true;
+    let (mut a, mut b) = (Buffers::new(), Buffers::new());
+    let mut hidden = 0;
+    for seed in 20..32 {
+        let mut k = 0;
+        walk(s.clone(), seed, 250, |env, _| {
+            k += 1;
+            if k % 5 != 0 {
+                return;
+            }
+            a.write(env);
+            let game = env.game.clone();
+            env.resample_hidden(seed * 1000 + k);
+            b.write(env);
+            env.game = game;
+            assert!(
+                a.all() == b.all(),
+                "hidden state shows in {:?}",
+                env.game.gs.phase
+            );
+            hidden += usize::from(
+                env.game
+                    .gs
+                    .areas
+                    .hand()
+                    .iter()
+                    .any(|c| c.facing == Facing::Back),
+            );
+        });
+    }
+    assert!(hidden > 0, "no state had a face-down card");
+}
+
+#[test]
+fn forced_steps_are_taken_for_the_policy() {
+    walk(spec(Legality::Balatrobot, true), 5, 1500, |env, mask| {
+        assert!(mask.iter().filter(|&&m| m != 0).count() > 1);
+        assert_ne!(env.game.gs.phase, Phase::RoundEval);
+    });
+}
+
+#[test]
+fn joker_and_card_orders_never_repeat_within_a_turn() {
+    walk(spec(Legality::Vanilla, false), 9, 1500, |env, mask| {
+        if env.free_moves_used >= env.spec.max_free_moves {
+            let swaps = &mask[ACT_SWAP_JOKER_RIGHT_START..ACT_SWAP_HAND_RIGHT_START];
+            assert!(swaps.iter().all(|&m| m == 0));
+        }
+    });
+}
+
+#[test]
+fn an_illegal_move_changes_nothing() {
+    let mut env = SingleEnv::new(0, 2, spec(Legality::Vanilla, true), true);
+    let before = env.snapshot_json();
+    for id in [ACT_CASH_OUT, 0, ACT_CONFIRM_TARGET, ACTION_DIM, usize::MAX] {
+        assert!(env.step(id).refused);
+        assert_eq!(env.snapshot_json(), before);
+    }
+}
+
+#[test]
+fn the_step_limit_is_a_loss() {
+    let mut s = spec(Legality::Vanilla, false);
+    s.max_steps = 1;
+    s.reward.loss = -1.0;
+    let mut env = SingleEnv::new(0, 2, s, false);
+    let res = env.step(ACT_SELECT_BLIND);
+    assert!(res.truncated && !res.terminated && !res.ep_won);
+    assert_eq!(res.reward.outcome, -1.0);
+}
+
+#[test]
+fn a_restored_run_plays_on_as_the_original() {
+    let mut env = SingleEnv::new(0, 11, spec(Legality::Vanilla, false), false);
+    env.step(ACT_SELECT_BLIND);
+    let json = env.snapshot_json();
+    let mut twin = SingleEnv::new(1, 99, spec(Legality::Vanilla, false), false);
+    twin.restore(&json, None, false).unwrap();
+    for id in [0, ACT_DISCARD_START + 3] {
+        env.step(id);
+        twin.step(id);
+        assert_eq!(env.snapshot_json(), twin.snapshot_json());
+    }
+    assert!(twin.restore("{}", None, false).is_err());
+}
+
+#[test]
+fn bad_specs_are_refused() {
+    let good = r#"{"decks":["b_red"],"stakes":[1],"max_steps":10,"max_free_moves":1,
+        "legality":"balatrobot","previews":true,"skip_forced":true,
+        "reward":{"win":1,"loss":0,"blind":0,"boss_bonus":0,"loss_progress":0,"free_move":0,"potential":0}}"#;
+    assert!(EnvSpec::from_json(good).is_ok());
+    for (from, to) in [
+        ("b_red", "j_joker"),
+        ("[1]", "[9]"),
+        ("[1]", "[]"),
+        ("\"balatrobot\"", "\"anything\""),
+        ("\"max_steps\":10", "\"max_steps\":0"),
+        ("\"previews\"", "\"preview\""),
+    ] {
+        assert!(EnvSpec::from_json(&good.replace(from, to)).is_err(), "{to}");
+    }
+}

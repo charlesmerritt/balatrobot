@@ -1,9 +1,10 @@
 [project]
 name = "balatro-rl"
-version = "0.1.0"
-description = "Reinforcement-learning Balatro bot driving the BalatroBot JSON-RPC API"
+version = "0.2.0"
+description = "Reinforcement-learning Balatro bot: a Rust simulator core, PyTorch training and real-game evaluation"
 requires-python = ">=3.13"
 dependencies = [
+    "jackdaw",
     "numpy>=2.1",
     "torch>=2.5",
 ]
@@ -12,16 +13,33 @@ dependencies = [
 dev = ["pytest>=8.3"]
 
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/balatro_rl"]
+[tool.maturin]
+manifest-path = "rust/Cargo.toml"
+python-source = "src"
+module-name = "balatro_rl._core"
+features = ["extension-module"]
+profile = "release"
+
+[tool.uv]
+# Rebuild the extension when the Rust code changes.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "rust/Cargo.toml" },
+    { file = "rust/Cargo.lock" },
+    { file = "rust/src/**/*.rs" },
+]
+
+[tool.uv.sources]
+# The simulator. The crate in rust/ is pinned to the same tag; move both together.
+jackdaw = { git = "https://github.com/TylerFlar/jackdaw-balatro.git", tag = "v0.3.2" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
 [tool.ty.environment]
 python = ".venv"
-# tests import the training scripts (e.g. `from train import ...`)
+# tests import the scripts (e.g. `from train import ...`)
 extra-paths = ["scripts"]
