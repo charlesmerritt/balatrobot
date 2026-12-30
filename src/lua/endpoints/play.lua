@@ -77,6 +77,7 @@ return {
 
     -- cash_out leaves the last round's button behind in G.I.UIBOX: only a new one says that this
     -- round's rewards are counted.
+    local was_won = G.GAME.won -- in endless play it stays set, and rounds go on as before
     local old_buttons = {}
     for _, b in ipairs(G.I.UIBOX) do
       if b:get_UIE_by_ID("cash_out_button") then
@@ -131,7 +132,7 @@ return {
           end
 
           -- Game is won
-          if G.GAME.won then
+          if G.GAME.won and not was_won then
             sendDebugMessage("Return play() - won", "BB.ENDPOINTS")
             local state_data = BB_GAMESTATE.get_gamestate()
             send_response(state_data)

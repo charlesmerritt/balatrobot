@@ -81,7 +81,9 @@ return {
       trigger = "condition",
       blocking = false,
       func = function()
-        if not tags_applied or tag_lock_held() then
+        -- skip_blind itself holds a lock for 2.5 s of game time, in which the game takes no
+        -- consumable: a `use` sent before it ends would be refused.
+        if not tags_applied or tag_lock_held() or G.CONTROLLER.locks.skip_blind then
           return false
         end
         local done

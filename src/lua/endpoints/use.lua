@@ -167,7 +167,7 @@ return {
 
     -- Log what we're using with target cards
     local cons_name = consumable_card.ability.name
-    if args.cards and #args.cards > 0 then
+    if requires_cards then
       local targets = BB_LOGGER.format_playing_cards(G.hand.cards, args.cards)
       sendDebugMessage(string.format("Using '%s' on: %s", cons_name, targets), "BB.ENDPOINTS")
     else
