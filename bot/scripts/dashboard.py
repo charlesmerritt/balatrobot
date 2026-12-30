@@ -6,8 +6,8 @@
 
 The page: a learning curve (pooled greedy win rate against training games, trend and verdict), numbered
 changes (hyperparameters, code, logged procedure changes), why runs are lost, PPO diagnostics, and a
-control panel: resume / stop training, change the number of actors live, play specific seeds (probe or
-training games), watch a game, log changes, and OpenRouter reasoning rounds over the failure cases
+control panel: resume / stop training, watch a game, log changes, and OpenRouter reasoning rounds over the
+failure cases
 (OPENROUTER_API_KEY in this process's environment or in bot/.env).
 
 Run it on its own and start training from its control panel: the trainer it starts outlives it, and the
@@ -59,7 +59,7 @@ def main() -> None:
         "--baseline",
         type=float,
         default=None,
-        help="fixed baseline win rate (default: the largest expert evaluation in runs/eval_log.jsonl)",
+        help="fixed baseline win rate (default: the old expert's, for runs in the real game)",
     )
     ap.add_argument("--runs", default=str(ROOT / "runs"), help="runs root")
     args = ap.parse_args()

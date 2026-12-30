@@ -411,30 +411,22 @@ textarea { width: 100%; resize: vertical; min-height: 60px; font-family: ui-mono
     <div id="live"></div>
     <div class="ctl-grid" id="ctl-grid" hidden>
       <div class="ctl-box">
-        <h3>Seeds</h3>
-        <p class="hint">Queue games on specific seeds, n times each, played with the current policy before the regular schedule. Train: the games join the PPO batches (hand-picked hard cases). Probe: greedy, never trained on and not in the curve. The queue survives a stop: the next trainer plays what is left. Eval windows always use fresh random seeds.</p>
-        <textarea id="seed-input" placeholder="e.g. ZWCPL4NX 7K2M9QAB" aria-label="Seeds" spellcheck="false"></textarea>
-        <div class="ctl-row">
-          <div class="seg" id="seed-mode" role="radiogroup" aria-label="What to do with the seeds"></div>
-          <label>Times each <input type="number" id="seed-n" min="1" max="1000" value="1"></label>
-        </div>
-        <div class="ctl-row">
-          <button class="btn" id="seed-queue" type="button">Queue games</button>
-          <button class="btn quiet" id="seed-watch" type="button">&#9654; Watch the first</button>
-        </div>
+        <h3>Watch a seed</h3>
+        <p class="hint">Plays one game on this seed with the newest checkpoint, in a window on this machine. No evaluation or training uses it.</p>
+        <input type="text" id="seed-input" maxlength="8" placeholder="e.g. 7K2M9QAB" aria-label="Seed" spellcheck="false">
+        <div class="ctl-row"><button class="btn quiet" id="seed-watch" type="button">&#9654; Watch</button></div>
         <div class="ctl-msg" id="seed-msg" aria-live="polite"></div>
-        <div id="seed-queued"></div>
         <div id="probes"></div>
       </div>
       <div class="ctl-box">
         <h3>Log a change</h3>
-        <p class="hint">Changes to the procedure (curriculum, rewards, features, code) get a numbered badge on the chart at the current training position, so their effect can be read off the curve.</p>
+        <p class="hint">Changes to the procedure (curriculum, rewards, model, code) get a numbered badge on the chart at the current training position, so their effect can be read off the curve.</p>
         <div class="ctl-row">
           <select id="note-kind" aria-label="Kind of change">
             <option value="procedure">procedure</option>
             <option value="curriculum">curriculum</option>
             <option value="reward">reward</option>
-            <option value="features">features</option>
+            <option value="model">model</option>
             <option value="code">code</option>
             <option value="hyperparameters">hyperparameters</option>
             <option value="evaluation">evaluation</option>
@@ -531,7 +523,7 @@ const LIVE = ['running', 'stalled', 'stopping'];
 const STATE_LABEL = { running: 'Training', stalled: 'Stalled', stopping: 'Stopping', lost: 'Lost', stopped: 'Stopped', unknown: 'Idle' };
 
 const S = { runs: [], run: null, window: 500, ancestors: true, data: null, error: null, controls: false,
-            fetchedAt: 0, timer: null, hoverFns: [], seedMode: 'probe', actorsDraft: null, actorsFor: null };
+            fetchedAt: 0, timer: null, hoverFns: [], };
 
 // ---- dom helpers (all text goes through textContent) ------------------------------------------
 function h(tag, attrs = {}, ...kids) {
@@ -757,17 +749,16 @@ function renderWatch() {
 
   $('#watch-jokers').replaceChildren(...(last && !W.err ? last.jokers || [] : []).map((j) => h('span', { class: 'joker', text: j })));
   $('#plays').replaceChildren(...(W.err ? [] : plays.slice().reverse()).map((p) => {
-    const pol = p.by === 'policy';
+    const pol = p.by !== 'expert';
     return h('li', { class: `play${pol ? ' policy' : ''}` },
       h('span', { class: 'ph', text: PHASE_LABEL[p.phase] || title(String(p.phase).replace(/_/g, ' ')) }),
-      h('span', { class: 'who', text: pol ? `PPO ${Math.round(p.p * 100)}%` : 'Expert',
-                  title: pol ? `the network gave this choice ${pct(p.p)} (of ${p.n} options)` : 'the expert / planner decided' }),
+      h('span', { class: 'who', text: pol ? `${Math.round(p.p * 100)}%` : 'Expert',
+                  title: pol ? `the network gave this choice ${pct(p.p)} (of ${p.n} options)` : 'the old expert decided' }),
       h('span', { class: 'st', text: `A${p.ante} $${p.money}` }),
-      h('span', { class: 'lbl', text: pretty(p.label) }, p.expert ? h('span', { class: 'alt', text: `expert: ${pretty(p.expert)}` }) : null));
+      h('span', { class: 'lbl', text: pretty(p.label) }));
   }));
   $('#watch-hint').textContent = `Plays in its own window on this machine (game speed 2, ${st.delay ?? 0.75} s per decision), ` +
-    'separate from training. Gold rows are the PPO policy (shop, packs, blind select) with its probability for the ' +
-    'choice, and the expert\'s pick where they disagree; the expert plays the hands.';
+    'separate from training. The policy makes every move; each row shows the probability it gave its choice.';
 }
 
 function syncURL() {
@@ -787,7 +778,7 @@ function buildRunSelect() {
 function buildFilters() {
   buildRunSelect();
   $('#run').onchange = (e) => {
-    S.run = e.target.value; S.data = null; S.actorsDraft = null; syncURL(); load();
+    S.run = e.target.value; S.data = null; syncURL(); load();
     if (S.controls) pollAdvisor();
   };
   segmented('#window-seg', 'Smoothing', WINDOWS, () => S.window, (v) => { S.window = v; syncURL(); load(); });
@@ -917,8 +908,7 @@ function renderHeader(v) {
   if (c.kl_bc != null) parts.push(`KL-BC ${c.kl_bc}`);
   if (c.ent != null) parts.push(`ent ${c.ent}`);
   if (c.games_per_update != null) parts.push(`${c.games_per_update} games/update`);
-  const actors = d.status.instances ?? c.instances;
-  if (actors != null) parts.push(`${actors} actors`);
+  if (d.engine === 'simulator') parts.push('in the simulator');
   $('#sub2').textContent = parts.join(' · ');
 }
 
@@ -1199,27 +1189,15 @@ function renderControl(v) {
   const d = v.d, st = d.status, ctl = d.controls, live = LIVE.includes(st.state);
   const kids = [h('span', { class: `pill ${st.state}`, text: STATE_LABEL[st.state] || st.state })];
   if (ctl) {
-    if (ctl.launching) kids.push(h('span', { class: 'watch-meta', text: 'Starting: loading the checkpoint and the game instances…' }));
+    if (ctl.launching) kids.push(h('span', { class: 'watch-meta', text: 'Starting: loading the checkpoint…' }));
     else if (live) {
-      const target = st.instances ?? d.control.instances ?? 1;
-      if (S.actorsDraft == null || S.actorsFor !== d.name) { S.actorsDraft = target; S.actorsFor = d.name; }
-      const max = st.max_instances || 16;
-      const inp = h('input', { type: 'number', min: '1', max: String(max), value: String(S.actorsDraft), 'aria-label': 'Number of actors' });
-      inp.oninput = () => { S.actorsDraft = Math.max(1, Math.min(max, parseInt(inp.value, 10) || 1)); };
-      const bump = (dn) => { S.actorsDraft = Math.max(1, Math.min(max, S.actorsDraft + dn)); inp.value = S.actorsDraft; };
       kids.push(
-        h('span', { class: 'ctl-row' }, 'Actors',
-          h('span', { class: 'stepper' }, btn('−', 'quiet', () => bump(-1)), inp, btn('+', 'quiet', () => bump(1))),
-          btn('Apply', '', () => act('/api/train/scale', { run: d.name, instances: S.actorsDraft }, '#ctl-msg',
-            (o) => `Asked for ${o.instances} actors; the trainer applies it within ~5 s (retired actors finish their game).`))),
-        h('span', { class: 'watch-meta', text: `${st.actors_alive ?? '—'} running${st.actors_retiring ? ` · ${st.actors_retiring} finishing their last game` : ''}` }),
         h('span', { class: 'grow' }),
-        btn('Stop training', 'quiet', () => act('/api/train/stop', { run: d.name }, '#ctl-msg', 'Stopping: checkpoint, then the game instances close (~2 min).')));
+        btn('Stop training', 'quiet', () => act('/api/train/stop', { run: d.name }, '#ctl-msg', 'Stopping: it finishes the update and saves.')));
     } else {
       const other = (ctl.busy || []).filter((n) => n !== d.name);
-      const target = d.control.instances ?? d.config.instances ?? 12;
-      kids.push(btn(`▶ Resume training (${target} actors)`, '',
-        () => act('/api/train/start', { run: d.name, instances: target }, '#ctl-msg', 'Started; it reports here once the checkpoint and the game instances are up (~30 s).'),
+      kids.push(btn('▶ Resume training', '',
+        () => act('/api/train/start', { run: d.name }, '#ctl-msg', 'Started; it reports here with its first update.'),
         other.length ? `${other[0]} is training: one trainer at a time` : null));
       if (other.length) kids.push(h('span', { class: 'watch-meta', text: `${other[0]} is training; stop it first (one trainer at a time).` }));
     }
@@ -1237,26 +1215,20 @@ function renderLive(v) {
   const tiles = h('div', { class: 'live' });
   if (LIVE.includes(st.state)) {
     tiles.append(
-      tile('Next PPO update', `${st.buffer_games ?? '—'}/${st.games_per_update ?? '—'}`, 'training games collected', (st.buffer_games ?? 0) / (st.games_per_update || 1)),
-      tile('Next eval window', `${st.eval_buffer ?? '—'}/${st.eval_window ?? '—'}`, 'greedy games collected', (st.eval_buffer ?? 0) / (st.eval_window || 1)),
-      tile('Actors', `${st.actors_alive ?? '—'}/${st.instances ?? '—'}`, 'headless game instances (no windows)'),
-      tile('Throughput', lastU && num(lastU.games_per_hour) ? `${Math.round(lastU.games_per_hour)}/h` : '—', 'training games per hour'),
-      tile('Policy', `v${st.version ?? d.version}`, num(st.last_update) ? `last update ${ago(d.now - st.last_update)} ago` : 'no update yet'),
-      tile('Games', (st.train_games ?? 0).toLocaleString(), `+ ${(st.eval_games ?? 0).toLocaleString()} greedy eval`),
-      tile('Infra failures', String(st.infra ?? 0), (st.train_games || st.eval_games) ? `${pct((st.infra ?? 0) / ((st.train_games ?? 0) + (st.eval_games ?? 0) + (st.infra ?? 0)))} of games` : ''),
+      tile('Decisions', lastU && num(lastU.decisions) ? lastU.decisions.toLocaleString() : '—', 'made in training'),
+      tile('Throughput', lastU && num(lastU.decisions_per_s) ? `${Math.round(lastU.decisions_per_s).toLocaleString()}/s` : '—', 'decisions, playing and learning'),
+      tile('Policy', `v${st.version ?? d.version}`, lastU ? `last update ${fmtWhen(lastU.t)}` : 'no update yet'),
+      tile('Games', ((lastU && lastU.train_games) ?? 0).toLocaleString(), 'played in training'),
       tile('Running for', num(st.started) ? ago(d.now - st.started) : '—', `heartbeat ${ago(d.now - (st.updated ?? d.now))} ago`),
     );
-    const left = (d.seed_queue || []).reduce((a, q) => a + q.left, 0);
-    if (left) tiles.append(tile('Queued seed games', left.toLocaleString(), 'played before regular games'));
     kids.push(tiles);
     if (st.state === 'stalled') kids.push(h('p', { class: 'note warn', text: `No heartbeat for ${ago(d.now - st.updated)}. The trainer process (PID ${st.pid}) is alive but its main loop is not advancing.` }));
   } else {
     if (lastU) {
       tiles.append(
         tile('Policy', `v${lastU.version}`, `last update ${fmtWhen(lastU.t)}`),
-        tile('Games', (lastU.train_games ?? 0).toLocaleString(), `+ ${(lastU.eval_games ?? 0).toLocaleString()} greedy eval`),
-        tile('Throughput', num(lastU.games_per_hour) ? `${Math.round(lastU.games_per_hour)}/h` : '—', 'at the last update'),
-        tile('Infra failures', String(lastU.infra ?? 0), ''),
+        tile('Games', (lastU.train_games ?? 0).toLocaleString(), num(lastU.eval_games) ? `+ ${lastU.eval_games.toLocaleString()} greedy eval` : 'played in training'),
+        tile('Throughput', num(lastU.decisions_per_s) ? `${Math.round(lastU.decisions_per_s).toLocaleString()}/s` : num(lastU.games_per_hour) ? `${Math.round(lastU.games_per_hour)} games/h` : '—', 'at the last update'),
       );
       kids.push(tiles);
     }
@@ -1276,16 +1248,8 @@ function renderLive(v) {
   box.replaceChildren(...kids);
 }
 
-const SEED_MODES = [['probe', 'Probe (greedy, not trained on)'], ['train', 'Train on them']];
-
 function setupControls() {
-  segmented('#seed-mode', '', SEED_MODES, () => S.seedMode, (val) => { S.seedMode = val; });
   const seeds = () => $('#seed-input').value;
-  $('#seed-queue').onclick = () => {
-    const n = parseInt($('#seed-n').value, 10) || 1;
-    act('/api/seeds', { run: S.run, seeds: seeds(), mode: S.seedMode, n }, '#seed-msg',
-      (o) => `Queued ${o.games.toLocaleString()} ${o.mode === 'probe' ? 'probe' : 'training'} game${o.games === 1 ? '' : 's'}${o.live ? '; actors start them within ~5 s' : '; they play when training resumes'}.`);
-  };
   $('#seed-watch').onclick = () => {
     const first = seeds().split(/[\s,;]+/).find((x) => x.trim());
     if (!first) { say('#seed-msg', 'Type a seed first.', true); return; }
@@ -1300,20 +1264,9 @@ function setupControls() {
   };
 }
 
+// games on chosen seeds that the old trainer played
 function renderSeeds(v) {
-  const d = v.d, live = LIVE.includes(d.status.state), q = d.seed_queue || [];
-  const left = q.reduce((a, r) => a + r.left, 0);
-  $('#seed-queued').replaceChildren(...(q.length ? [
-    h('div', { class: 'ctl-row' },
-      h('span', { class: 'watch-meta', text: `Queued: ${left.toLocaleString()} game${left === 1 ? '' : 's'} left${live ? '' : ' · they play when training resumes'}` }),
-      btn('Clear queue', 'quiet', () => act('/api/seeds/clear', { run: d.name }, '#seed-msg',
-        (o) => `Dropped ${o.cleared.toLocaleString()} queued game${o.cleared === 1 ? '' : 's'}; games already playing finish.`))),
-    h('table', { class: 'mini-table' },
-      h('thead', {}, h('tr', {}, ...['Queued seed', 'Mode', 'Played'].map((x) => h('th', { scope: 'col', text: x })))),
-      h('tbody', {}, ...q.slice(0, 30).map((r) => h('tr', {},
-        h('td', { text: r.seed }), h('td', { text: r.mode }), h('td', { text: `${r.done} / ${r.n}` }))))),
-    ...(q.length > 30 ? [h('p', { class: 'hint', text: `and ${q.length - 30} more seeds` })] : []),
-  ] : []));
+  const d = v.d;
   const rows = (d.probes || []).slice().reverse();
   $('#probes').replaceChildren(rows.length ? h('table', { class: 'mini-table' },
     h('thead', {}, h('tr', {}, ...['Seed', 'Mode', 'Policy', 'Result'].map((x) => h('th', { scope: 'col', text: x })))),
@@ -1322,7 +1275,7 @@ function renderSeeds(v) {
       h('td', { text: r.mode }),
       h('td', { text: r.version != null ? `v${r.version}` : '—' }),
       h('td', { text: r.won ? 'Won' : `A${r.ante ?? '?'} ${r.blind || ''}${num(r.frac) ? ` · ${pct(r.frac, 0)} of score` : ''}` }))))) :
-    h('p', { class: 'hint', text: 'No queued-seed games played yet.' }));
+    '');
 }
 
 // ---- why it loses -------------------------------------------------------------------------------------
@@ -1508,19 +1461,21 @@ function renderAdvisor() {
 // ---- learning signals -------------------------------------------------------------------------------------
 const SIGNALS = [
   { key: 'r200', title: 'Training win rate', note: 'sampled policy, last 200 games', fmt: (x) => pct(x) },
-  { key: 'ev', title: 'Explained variance', note: 'critic vs game outcome · dashed: 0 (no better than the mean)', fmt: (x) => sig(x), ref: 0 },
-  { key: 'kl_bc', title: 'KL to BC policy', note: 'drift from the behaviour-cloned start', fmt: (x) => sig(x) },
-  { key: 'approx_kl', title: 'Approx. KL per update', note: 'update size · dashed line: 0.01 target', fmt: (x) => sig(x), ref: 0.01 },
+  { key: 'batch_mean_blinds', title: 'Blinds beaten', note: 'per training game, sampled policy', fmt: (x) => sig(x) },
+  { key: 'explained_strategy', title: 'Explained variance, strategy', note: 'its critic · dashed: 0 (no better than the mean)', fmt: (x) => sig(x), ref: 0 },
+  { key: 'explained_tactics', title: 'Explained variance, tactics', note: 'its critic · dashed: 0 (no better than the mean)', fmt: (x) => sig(x), ref: 0 },
+  { key: 'entropy_strategy', title: 'Entropy, strategy', note: 'over the legal moves', fmt: (x) => sig(x) },
+  { key: 'entropy_tactics', title: 'Entropy, tactics', note: 'over the legal moves', fmt: (x) => sig(x) },
+  { key: 'approx_kl', title: 'Approx. KL per update', note: 'update size', fmt: (x) => sig(x) },
   { key: 'clipfrac', title: 'Clip fraction', note: 'samples outside the PPO clip range', fmt: (x) => pct(x) },
-  { key: 'ent', title: 'Policy entropy', note: 'over the legal candidates', fmt: (x) => sig(x) },
-  { key: 'vloss', title: 'Value loss', note: 'critic MSE on returns', fmt: (x) => sig(x) },
-  { key: 'dev_rate', title: 'Deviation from expert', note: 'choices other than the expert argmax', fmt: (x) => pct(x) },
-  { key: 'games_per_hour', title: 'Throughput', note: 'training games per hour', fmt: (x) => num(x) ? `${Math.round(x)}/h` : '—' },
+  { key: 'progress_share', title: 'Reward for progress', note: 'share of the reward not paid for winning or losing', fmt: (x) => pct(x) },
+  { key: 'ev', title: 'Explained variance', note: 'old trainer: critic vs game outcome', fmt: (x) => sig(x), ref: 0, old: true },
+  { key: 'ent', title: 'Policy entropy', note: 'over the legal moves', fmt: (x) => sig(x), old: true },
+  { key: 'games_per_hour', title: 'Throughput', note: 'training games per hour', fmt: (x) => num(x) ? `${Math.round(x)}/h` : '—', old: true },
 ];
 const PHASE_ORDER = ['SHOP', 'SMODS_BOOSTER_OPENED', 'BLIND_SELECT', 'SELECTING_HAND'];
 const PHASE_SIGNALS = [
   { key: 'ent', title: 'Policy entropy', note: 'collapse in one phase hides in the pooled number', fmt: (x) => sig(x) },
-  { key: 'dev_rate', title: 'Deviation from expert', note: 'how often the network overrules the expert', fmt: (x) => pct(x) },
   { key: 'kl_bc', title: 'KL to BC policy', note: 'drift from the behaviour-cloned start', fmt: (x) => sig(x) },
   { key: 'approx_kl', title: 'Approx. KL per update', note: 'dashed line: 0.01', fmt: (x) => sig(x), ref: 0.01 },
 ];
@@ -1574,7 +1529,8 @@ function sparkCard(sg, v, ups) {
 }
 
 function renderSignals(v) {
-  const cards = SIGNALS.map((sg) => sparkCard({ ...sg, get: (u) => u[sg.key] }, v, v.updates));
+  const shown = SIGNALS.filter((sg) => !sg.old || v.updates.some((u) => num(u[sg.key])));
+  const cards = shown.map((sg) => sparkCard({ ...sg, get: (u) => u[sg.key] }, v, v.updates));
   $('#signals').replaceChildren(...cards.map((c) => c.card));
   cards.forEach((c) => c.draw());  // after layout: the width comes from the card
 

@@ -39,19 +39,15 @@ rounds) unless the data says they deserve another look and you say why."""
 SETUP = """Setup:
 - Game: Balatro, {deck} deck, {stake} stake. A run (one game) is won by clearing ante 8 (its boss blind). \
 Each ante has a small blind, a big blind and a boss blind with a special rule; the score needed grows each ante.
-- Agent: a PPO policy network decides the shop (buy / sell / reroll / leave), booster pack picks and blind \
-select / skip (phases: {phases}). A heuristic expert generates the candidate actions it chooses from \
-(n_build={n_build} candidate builds, planning budget {budget}s) and a planner plays and discards the hands; \
-the network does not control hand play.
-- Learning: the network was initialized by behaviour cloning of the expert; PPO with clipped objective, GAE \
-(gamma=1, lambda={lam}), a KL penalty to the frozen BC policy (kl_bc={kl_bc}), entropy bonus {ent}, \
-lr {lr}, {epochs} epochs, {games_per_update} games per update, reward +1 for a win and 0 otherwise \
-(potential shaping coefficient {shaping}). {instances} parallel game instances.
-- Evaluation: every {eval_every}th game per actor is played greedily on a fresh random seed and never trained \
-on; 60-game windows are pooled for the learning curve. The heuristic expert alone wins {baseline}.
-- Control panel available to the team: change the number of actors; queue specific seeds, n games each, as \
-greedy probe games (never trained on) or as extra training games (hand-picked hard cases); watch a game; log \
-procedure changes."""
+- Agent: one transformer over the cards, jokers and shop items makes every move of the game. Strategy (the \
+shop, packs, blind select) and tactics (plays, discards, joker order) share it, and have their own critics and \
+their own credit assignment. There are no hand-written heuristics: it reads facts and exact scores.
+- Learning: PPO from random weights, in a simulator ({decisions} decisions so far). The full experiment, every \
+part of which can be changed by name:
+{experiment}
+- Evaluation: greedy games on fixed development seeds in the simulator during training. The headline win rate \
+is measured separately in the real game.
+- Control panel available to the team: watch a game; log procedure changes; start and stop training."""
 
 FORMAT = """Answer in Markdown, at most 900 words, exactly in this shape:
 
@@ -61,12 +57,12 @@ TL;DR: <one sentence>
 - 3-5 bullets; each names a failure bucket, its size, and the most likely cause in the agent's decisions.
 
 ## Proposals
-1. **<title>** [curriculum | reward | features | candidates | hyperparameters | evaluation] - what to \
+1. **<title>** [curriculum | reward | credit | model | hyperparameters | evaluation] - what to \
 change; which failure it targets; expected effect; how to measure it on the dashboard; effort S/M/L.
 (3-6 proposals, most promising first)
 
-## Probes to run next
-- 2-4 concrete experiments with the control panel (which seeds / how many games / what to compare)."""
+## Experiments to run next
+- 2-4 concrete experiments (which config values, how many decisions, what to compare)."""
 
 
 def load_key(bot_dir: Path) -> str | None:
@@ -101,26 +97,12 @@ def _pct(v) -> str:
 def build_prompt(snap: dict, rounds: list[dict]) -> str:
     """The user message of a round: setup, learning status, changes, failure digest, probes, earlier rounds."""
     c = snap.get("config") or {}
-    base = snap.get("baseline") or {}
-    phases = ", ".join(c.get("phases") or [])
+    updates = [u for u in snap.get("updates") or [] if u.get("run") == snap.get("name")]
     setup = SETUP.format(
         deck=snap.get("deck"),
         stake=snap.get("stake"),
-        phases=phases,
-        n_build=c.get("n_build", "?"),
-        budget=c.get("budget", "?"),
-        lam=c.get("lam"),
-        kl_bc=c.get("kl_bc"),
-        ent=c.get("ent"),
-        lr=c.get("lr"),
-        epochs=c.get("epochs"),
-        games_per_update=c.get("games_per_update"),
-        shaping=c.get("shaping", 0),
-        instances=c.get("instances"),
-        eval_every=c.get("eval_every", 4),
-        baseline=f"{_pct(base.get('win_rate'))} ({base.get('games')} games)"
-        if base
-        else "n/a",
+        decisions=(updates[-1].get("decisions") if updates else None) or 0,
+        experiment=json.dumps(c.get("experiment") or c),
     )
     L = snap.get("learning") or {}
     hl = snap.get("headline") or {}

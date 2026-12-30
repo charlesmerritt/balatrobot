@@ -308,30 +308,39 @@ def test_status_states(runs: Path):
     assert store.status("child")["state"] == "lost"
 
 
-def test_train_events_and_heartbeat_feed_the_dashboard(runs: Path):
-    from train import hparams_of, log_event, write_status
+def test_the_trainer_s_files_feed_the_dashboard(tmp_path: Path):
+    from balatro_rl.config import build
+    from balatro_rl.evaluate import SIMULATOR, GameRecord
+    from balatro_rl.runlog import RunLog
 
-    rd = runs / "rl" / "child"
-    log_event(
-        rd,
-        "resume",
-        version=3,
-        init="runs/rl/parent/ckpt_final.pt",
-        hparams=hparams_of(
-            {"name": "child", "resume": True, "dashboard": 8765, "lr": 5e-4}
-        ),
+    first = build({"name": "sim"})
+    log = RunLog(tmp_path, first)
+    log.create(first)
+    log.event("start", version=0, hparams={"reward.win": 4.0, "name": "sim"})
+    line = {"version": 1, "decisions": 128, "train_games": 9, "approx_kl": 0.01}
+    log.metrics(line | {"explained_tactics": 0.2, "recent200": {"win_rate": 0.1}})
+    lost = GameRecord("7K2M9QAB", "CHECKERED", "WHITE", SIMULATOR, False, 2, 5, 60)
+    won = GameRecord("7K2M9QAC", "CHECKERED", "WHITE", SIMULATOR, True, 8, 24, 400)
+    log.evaluation([lost, won, lost], version=1)
+    log.event("resume", version=1, hparams={"reward.win": 5.0, "name": "sim"})
+    log.event("stop", version=2)
+    log.status("stopped", version=2)
+
+    snap = RunStore(tmp_path).snapshot("sim")
+    assert (snap["deck"], snap["stake"], snap["engine"]) == (
+        "CHECKERED",
+        "WHITE",
+        SIMULATOR,
     )
-    log_event(rd, "stop", version=5)
-    write_status(rd, {"state": "stopped", "pid": os.getpid(), "updated": time.time()})
-    snap = RunStore(runs).snapshot("child")
+    assert (snap["headline"]["wins"], snap["headline"]["games"]) == (1, 3)
+    assert snap["baseline"] is None  # the old expert's games were real ones
+    assert dict(snap["death_blinds"]) == {"Boss Blind": 2}
+    assert snap["updates"][0]["explained_tactics"] == 0.2
     resume, stop = snap["events"][-2:]
-    assert (
-        resume["label"] == "child resumed at v3"
-        and ["lr", "0.0003", "0.0005"] in resume["changes"]
-    )
-    assert stop["kind"] == "stop" and stop["label"] == "child stopped at v5"
+    assert resume["changes"] == [["reward.win", "4", "5"]]
+    assert stop["label"] == "sim stopped at v2"
     assert snap["status"]["state"] == "stopped"
-    assert not (rd / "status.json.tmp").exists()
+    assert snap["config"]["experiment"]["name"] == "sim"
 
 
 def _post(
@@ -398,9 +407,7 @@ def test_watch_a_game_api(runs: Path):
         launched.append((run, out))
         return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
 
-    (runs / "rl" / "child" / "latest.json").write_text(
-        json.dumps({"version": 7, "path": "policy_v7.npz"})
-    )
+    (runs / "rl" / "child" / "ckpt.pt").write_bytes(b"x")
     srv = serve_in_thread(runs, port=0, spectator=Spectator(runs, launch=fake_launch))
     base = f"http://127.0.0.1:{srv.server_port}"
     try:
@@ -423,7 +430,7 @@ def test_watch_a_game_api(runs: Path):
         )
         assert _post(base, "/api/watch", {"run": "../child"})[0] == 404
         code, err = _post(base, "/api/watch", {"run": "parent"})
-        assert code == 409 and "no published policy" in err["error"]
+        assert code == 409 and "no checkpoint" in err["error"]
         assert launched == []
 
         code, st = _post(base, "/api/watch", {"run": "child"})

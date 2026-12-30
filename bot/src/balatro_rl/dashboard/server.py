@@ -8,11 +8,8 @@
     GET  /api/advisor/prompt?name=N&id=R the prompt round R sent
     POST /api/watch {"run", "seed"?}     play an example game with N's newest policy in a visible window
     POST /api/watch/stop
-    POST /api/train/start {"run", "instances"?}    resume run N's training (detached)
+    POST /api/train/start {"run"}                  resume run N's training (detached)
     POST /api/train/stop {"run"}                   graceful stop (checkpoint)
-    POST /api/train/scale {"run", "instances"}     change the number of actors while it trains
-    POST /api/seeds {"run", "seeds", "mode", "n"}        queue n games on each seed (probe: greedy, not trained on)
-    POST /api/seeds/clear {"run"}                        drop the queued games not started yet
     POST /api/notes {"title", "detail", "kind", "run"?}  log a change to the procedure (chart badge)
     POST /api/advisor/round {"run"}                      queue an OpenRouter reasoning round
     POST /api/advisor/settings {"run", "auto"?, "every"?, "model"?}
@@ -44,9 +41,6 @@ POST_PATHS = (
     "/api/watch/stop",
     "/api/train/start",
     "/api/train/stop",
-    "/api/train/scale",
-    "/api/seeds",
-    "/api/seeds/clear",
     "/api/notes",
     "/api/advisor/round",
     "/api/advisor/settings",
@@ -105,15 +99,8 @@ def _routes(spectator: Spectator, control: Control, advisor: Advisor) -> dict:
     return {
         "/api/watch": lambda b: spectator.start(b["run"], b.get("seed") or None),
         "/api/watch/stop": lambda b: spectator.stop(),
-        "/api/train/start": lambda b: control.start(b["run"], _int(b.get("instances"))),
+        "/api/train/start": lambda b: control.start(b["run"]),
         "/api/train/stop": lambda b: control.stop(b["run"]),
-        "/api/train/scale": lambda b: control.scale(
-            b["run"], _int(b.get("instances"), 0)
-        ),
-        "/api/seeds": lambda b: control.request_seeds(
-            b["run"], b.get("seeds"), b.get("mode", "probe"), _int(b.get("n"), 1)
-        ),
-        "/api/seeds/clear": lambda b: control.clear_seeds(b["run"]),
         "/api/notes": lambda b: control.add_note(
             b.get("title"),
             b.get("detail", ""),
@@ -177,7 +164,7 @@ class _Handler(BaseHTTPRequestHandler):
                         "busy": srv.control.busy(),
                     }
                 else:  # read-only page: show the command that resumes with the saved settings
-                    snap["resume_args"] = resume_args(name, srv.store.config(name))
+                    snap["resume_args"] = resume_args(name)
                 self._json(200, snap)
             elif url.path == "/api/watch":
                 self._json(
@@ -289,7 +276,7 @@ def make_server(
 ) -> DashboardServer:
     """Bind the dashboard (OSError if the port is taken). Call serve_forever(), or use serve_in_thread().
 
-    The control panel (example games, trainer start / stop / scale, seeds, notes, reasoning rounds) is on when
+    The control panel (example games, trainer start / stop, notes, reasoning rounds) is on when
     `host` is a loopback address, unless `controls` says otherwise; the other arguments replace its parts.
     """
     store = RunStore(runs_root)

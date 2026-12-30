@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from balatro_rl.seed_queue import parse_seeds
+from balatro_rl.seeds import parse_seeds
 
 from .data import JsonlTail, _read_json, _tail_lines
 
@@ -96,8 +96,8 @@ class Spectator:
         RuntimeError: one is playing)."""
         if seed:
             seed = parse_seeds([seed])[0]
-        if not (self.root / "rl" / run / "latest.json").exists():
-            raise ValueError(f"{run} has no published policy yet")
+        if not (self.root / "rl" / run / "ckpt.pt").exists():
+            raise ValueError(f"{run} has no checkpoint yet")
         with self.lock:
             if (
                 self._alive()

@@ -14,7 +14,7 @@ Inputs, all under the runs root (bot/runs):
     rl/<name>/status.json       heartbeat of a live trainer (newer runs)
     rl/<name>/train.log         trainer stdout (log tail; stop detection for older runs)
     eval/rl_<name>_eval.jsonl   per-game greedy eval records (headline win rate)
-    eval_log.jsonl              every evaluation summary (expert baseline)
+    eval_log.jsonl              every evaluation summary (the old expert's give the baseline)
 """
 
 from __future__ import annotations
@@ -31,12 +31,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from balatro_rl.seed_queue import SeedQueue
-
 from . import stats
 
-# hyperparameters worth annotating when they change between runs / resumes (not the actor count: the control
-# panel changes it live, like any other operational setting)
+# hyperparameters of the old real-game trainer worth annotating when they change between runs / resumes
 HPARAMS = (
     "lr",
     "vlr",
@@ -58,6 +55,20 @@ HPARAMS = (
     "shop_cfg",
     "feat_version",
     "phases",
+)
+# what the simulator's trainer logs beside these (runlog.py, trainer.py)
+SIMULATOR_FIELDS = (
+    "decisions",
+    "decisions_per_s",
+    "batch_mean_blinds",
+    "explained_strategy",
+    "explained_tactics",
+    "entropy_strategy",
+    "entropy_tactics",
+    "value_loss_strategy",
+    "value_loss_tactics",
+    "progress_scale",
+    "progress_share",
 )
 PHASE_FIELDS = ("steps", "dev_rate", "ent", "kl_bc", "approx_kl")
 CALIB_UPDATES = 25  # the critic's calibration pools this run's last n PPO updates
@@ -207,6 +218,7 @@ def _slim_metrics(m: dict) -> dict:
             "v_mean",
             "ev",
             "pg",
+            *SIMULATOR_FIELDS,
         )
     }
     out["r200"] = r200.get("win_rate")
@@ -302,9 +314,11 @@ def _fmt_value(v) -> str:
 def hparam_changes(old: dict | None, new: dict) -> list[list[str]]:
     if not old:
         return []
+    # the simulator's trainer names every setting by its section: reward.win, optimizer.lr, ...
+    named = sorted(k for k in new if "." in k)
     return [
         [k, _fmt_value(old.get(k)), _fmt_value(new.get(k))]
-        for k in HPARAMS
+        for k in (*HPARAMS, *named)
         if k in new and k in old and old.get(k) != new.get(k)
     ]
 
@@ -422,7 +436,7 @@ class RunStore:
                     and now - float(st.get("updated") or 0) > HEARTBEAT_STALE_S
                 ):
                     st["state"] = (
-                        "stalled"  # a stopping trainer joins its actors for minutes without beating
+                        "stalled"  # a stopping trainer finishes its update without beating
                     )
             return st
         last = _tail_lines(rd / "train.log", 1)
@@ -546,7 +560,7 @@ class RunStore:
         return out
 
     def baseline(self, deck: str | None, stake: str | None) -> dict | None:
-        """The largest default-config expert evaluation on this deck and stake."""
+        """The largest evaluation of the old hand-written expert on this deck and stake."""
         best = None
         for s in self._records(self.root / "eval_log.jsonl", _slim_summary):
             if (
@@ -747,7 +761,6 @@ class RunStore:
                 xs = [x for t, x in marks if t <= ts]
                 notes.append({**n, "x": xs[-1] if xs else 0.0})
             failures = stats.failure_digest(self.outcomes(name)[-failures_n:])
-            control = _read_json(self._run_dir(name) / "control.json") or {}
             sl = games[-window:] if window > 0 else games
             n, k = len(sl), sum(1 for g in sl if g["won"])
             lo, hi = wilson(k, n)
@@ -778,6 +791,9 @@ class RunStore:
                     "source": "--baseline",
                 }
                 if baseline is not None
+                # recorded in the real game: no yardstick for wins in the simulator
+                else None
+                if cfg.get("engine") == "simulator"
                 else self.baseline(cfg.get("deck"), cfg.get("stake"))
             )
             log = [
@@ -792,7 +808,14 @@ class RunStore:
                 "stake": cfg.get("stake"),
                 "config": {
                     k: cfg.get(k)
-                    for k in ("init", "ref", "instances", "phases", *HPARAMS)
+                    for k in (
+                        "init",
+                        "ref",
+                        "instances",
+                        "phases",
+                        "experiment",
+                        *HPARAMS,
+                    )
                     if k in cfg
                 },
                 "lineage": chain,
@@ -814,11 +837,7 @@ class RunStore:
                 "critic": stats.calibration(calib[-CALIB_UPDATES:]),
                 "failures": failures,
                 "probes": self.probes(name),
-                "seed_queue": SeedQueue(self._run_dir(name)).pending(),
-                "control": {
-                    "instances": control.get("instances"),
-                    "rev": control.get("rev", 0),
-                },
+                "engine": cfg.get("engine", "real"),
                 "ends": ends,
                 "death_blinds": blinds,
                 "recent_games": games[-RECENT_GAMES:],
