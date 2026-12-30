@@ -101,7 +101,7 @@ def compare(
 def rewritten(
     here: dict[str, dict[str, Any]], jackdaw: dict[str, dict[str, Any]]
 ) -> list[str]:
-    """Endpoints whose code changed since 1.5.2: only a live run shows whether they still agree."""
+    """Endpoints whose code changed since 1.5.2: only a lockstep session in Balatro shows whether they still agree."""
     both = sorted({*here, *jackdaw} & {*here} & {*jackdaw})
     return [n for n in both if here[n]["code"] != jackdaw[n]["code"]]
 

@@ -11,7 +11,7 @@ import torch
 from balatro_rl.config import ConfigError, Experiment, from_plain
 from balatro_rl.model import EntityPolicy
 
-FORMAT = 1
+FORMAT = 2  # 1 had no record of the time spent, and named fewer moves "balatrobot"
 
 
 @dataclass
@@ -57,8 +57,8 @@ def load(path: str | Path, device: torch.device | str = "cpu") -> Checkpoint:
     d = torch.load(path, map_location=device, weights_only=True)
     if not isinstance(d, dict) or d.get("format") != FORMAT:
         raise ConfigError(
-            f"{path} is not a checkpoint of this trainer (ppo1 to ppo4 need the code they were "
-            "trained with: see bot/docs/adr/0004)"
+            f"{path} is not a checkpoint of this version of the trainer: it needs the code it was "
+            "trained with (for ppo1 to ppo4, see bot/docs/adr/0004)"
         )
     exp = from_plain(d["experiment"])
     policy = new_policy(exp).to(device)

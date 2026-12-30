@@ -30,6 +30,7 @@ from jackdaw.engine.actions import (
     SwapJokersRight,
     UseConsumable,
 )
+from jackdaw.env.rust_env import consumable_target_info
 
 from balatro_rl.client import BalatroError, Client
 from balatro_rl.templates import Engine
@@ -53,7 +54,12 @@ class Balatro:
     START_TRIES = 40
 
     def __init__(self, client: Client, pause: float = 1.0) -> None:
-        self.client, self.pause = client, pause
+        self.pause = pause
+        self.connect(client)
+
+    def connect(self, client: Client) -> None:
+        """Talk to this instance from now on (one that was restarted has another port)."""
+        self.client = client
         self.url = f"http://{client.host}:{client.port}"
 
     def handle(self, method: str, params: dict[str, Any] | None) -> Any:
@@ -71,6 +77,8 @@ class Balatro:
 _ANYWHERE = ["BLIND_SELECT", "ROUND_EVAL", "SMODS_BOOSTER_OPENED"]
 
 # What the mod's endpoints declare beyond 1.5.2. `parity.contract` compares this with the Lua source.
+# Of these, jackdaw doesn't take `rearrange` with consumables outside a round, the shop and a pack: no rule
+# reads their order, and no move of ours changes it.
 ADDED: dict[str, dict[str, Any]] = {
     "buy": {"params": {"use": {"type": "boolean", "required": False}}},
     "rearrange": {"states": ["BLIND_SELECT", "ROUND_EVAL"]},
@@ -105,12 +113,22 @@ def _swaps(order: list[int]) -> list[Any]:
     return out
 
 
+class Refused(Exception):
+    """This repository's mod answers NOT_ALLOWED to a request that the engine would take."""
+
+
 def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] | None:
     """What a request that 1.5.2 doesn't take does here, or None: jackdaw's port answers it."""
     phase = game.phase.name
     elsewhere = phase in ("BLIND_SELECT", "ROUND_EVAL", "PACK_OPENING")
     match method, params:
         case "buy", {"card": int(i), "use": True}:
+            jokers = game.bot_view()["jokers"]
+            full = jokers["count"] >= jokers["limit"]
+            if phase == "SHOP" and full and _card(game, "shop", i)["key"] == "c_ankh":
+                raise Refused(
+                    "Ankh needs a free joker slot: it would be paid for and lost"
+                )
             return [BuyAndUse(i)]
         case "buy", {"card": int(i)} if phase == "SHOP" and _negative_at_full_slots(
             game, "shop", i
@@ -128,8 +146,11 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
             return [SellCard("consumables", i)]
         case "use", {"consumable": int(i)}:
             key = _card(game, "consumables", i).get("key")
-            if elsewhere or (key == "c_aura" and phase == "SELECTING_HAND"):
-                return [UseConsumable(i, tuple(params.get("cards") or ()) or None)]
+            if key and (elsewhere or (key == "c_aura" and phase == "SELECTING_HAND")):
+                # the mod ignores cards given to a consumable that takes none
+                _, _, targets = consumable_target_info(game, "consumables", i)
+                cards = params.get("cards") if targets or key == "c_aura" else None
+                return [UseConsumable(i, tuple(cards or ()) or None)]
         case "rearrange", {"jokers": [*order]} if phase in (
             "BLIND_SELECT",
             "ROUND_EVAL",
@@ -163,13 +184,13 @@ class Session:
         if run is None:
             return None
         game = Game(run)
-        actions = added_actions(game, method, json.loads(params) or {})
-        if actions is None:
-            return None
         try:
+            actions = added_actions(game, method, json.loads(params) or {})
+            if actions is None:
+                return None
             for a in actions:
                 game.step(a)
-        except IllegalActionError as e:
+        except (Refused, IllegalActionError) as e:
             error = {"code": NOT_ALLOWED, "name": "NOT_ALLOWED", "message": str(e)}
             return False, json.dumps(error)
         return True, _core.BotSession.from_game(game._g)

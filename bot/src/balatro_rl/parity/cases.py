@@ -7,7 +7,7 @@ Balatro, they check each request this repository added to BalatroBot, and each b
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -32,10 +32,13 @@ class Case:
 @dataclass
 class CaseResult:
     case: Case
-    # "agreed", "divergence", "refused" (by jackdaw: the script is wrong) or "error"
+    # "agreed", "divergence", "unanswered" (Balatro never replied), "refused" (by jackdaw: the script is
+    # wrong) or "error" (the connection)
     outcome: str
     detail: str = ""
     bundle: str | None = None
+    # requests answered before the game had settled, which were read again until both agreed
+    early: Counter[str] = field(default_factory=Counter)
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -43,6 +46,7 @@ class CaseResult:
             "outcome": self.outcome,
             "detail": self.detail,
             "bundle": self.bundle,
+            "early": dict(self.early),
         }
 
 
@@ -184,11 +188,11 @@ def play(
             game.request(method, params)
             done += 1
     except DivergenceError as e:
-        outcome = "error" if e.kind == "live-error" else "divergence"
+        outcome = "unanswered" if e.kind == "live-error" else "divergence"
         path = None if e.bundle_path is None else str(e.bundle_path)
-        return CaseResult(case, outcome, str(e), path)
+        return CaseResult(case, outcome, str(e), path, Counter(game.rechecked))
     except (RPCError, IllegalActionError) as e:
         return CaseResult(case, "refused", f"{case.requests[done]}: {e}")
     except (ConnectionError, RuntimeError, ValueError, OSError) as e:
         return CaseResult(case, "error", f"{type(e).__name__}: {e}")
-    return CaseResult(case, "agreed")
+    return CaseResult(case, "agreed", early=Counter(game.rechecked))

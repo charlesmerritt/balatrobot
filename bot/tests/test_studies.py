@@ -1,10 +1,11 @@
 """Studies: every arm is a real change, and a small one runs from end to end and goes on after a stop."""
 
 import json
+import shutil
 from typing import Any
 
 import pytest
-from balatro_rl.studies import STUDIES, Budget, Study, experiment, report, run, speed
+from balatro_rl.studies import STUDIES, Study, experiment, run
 from balatro_rl.templates import ConfigError
 from helpers import TINY
 
@@ -57,24 +58,41 @@ def test_a_study_trains_plays_and_goes_on_after_a_stop(tmp_path):
         run(Study.CREDIT, TINY, tmp_path, "s", **asked)
 
 
-def test_an_equal_time_budget_is_measured(tmp_path):
-    exp = experiment(TINY, STUDIES[Study.PREVIEWS].arms[1], "x", 0)
-    assert speed(exp, 2, device="cpu") > 10
-    results = run(
-        Study.PREVIEWS,
-        TINY,
-        tmp_path,
-        "p",
-        amount=0.5 / 3600,
-        training_seeds=1,
-        games=4,
-        echo=lambda _: None,
-        device="cpu",
-    )
-    assert len(results) == 2 and all(r.decisions >= 128 for r in results)
-    assert "0.000138889 hours" in report(
-        Study.PREVIEWS, results, Budget.HOURS, 0.5 / 3600
-    )
+def test_an_equal_time_budget_is_kept(tmp_path):
+    seconds = 3.0
+    asked: dict[str, Any] = {
+        "amount": seconds / 3600,
+        "training_seeds": 1,
+        "games": 4,
+        "echo": lambda _: None,
+        "device": "cpu",
+    }
+    # stopped in the first arm: the time already spent counts when it goes on
+    calls = iter([False] * 3)
+    run(Study.PREVIEWS, TINY, tmp_path, "p", stop=lambda: next(calls, True), **asked)
+    results = run(Study.PREVIEWS, TINY, tmp_path, "p", **asked)
+    assert len(results) == 2
+    for r in results:
+        # the update under way is finished, and no other is started
+        assert seconds <= r.hours * 3600 + 0.4 and r.hours * 3600 < seconds * 2
+        log = (tmp_path / f"rl/p-{r.arm}-s0/metrics.jsonl").read_text().splitlines()
+        spent = [json.loads(ln)["play_s"] + json.loads(ln)["update_s"] for ln in log]
+        assert sum(spent[:-1]) < seconds + 0.1
+    assert "hours" in (tmp_path / "studies/p/report.md").read_text()
+
+
+def test_a_study_never_takes_over_another_run(tmp_path):
+    """The run directories outlive the study's own: what they hold may have had another budget or config."""
+    asked: dict[str, Any] = {
+        "training_seeds": 1,
+        "games": 4,
+        "echo": lambda _: None,
+        "device": "cpu",
+    }
+    run(Study.CREDIT, TINY, tmp_path, "s", amount=256, **asked)
+    shutil.rmtree(tmp_path / "studies")
+    with pytest.raises(ConfigError, match="another run"):
+        run(Study.CREDIT, TINY, tmp_path, "s", amount=512, **asked)
 
 
 def test_a_study_refuses_a_config_whose_stages_undo_it():

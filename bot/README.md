@@ -72,7 +72,8 @@ uv run scripts/study.py previews configs/checkered.toml --hours 2
 ```
 
 A study trains one experiment in a few ways, from the same training seeds, and plays every result on the same
-fresh seeds in jackdaw. It can be stopped and started again, and writes a table to `runs/studies/`.
+fresh seeds in jackdaw. It can be stopped and started again, and writes a table to `runs/studies/`. With `--hours`,
+learning rates and stages follow the time spent, so run the arms on a machine that does nothing else.
 
 | Study      | Question                                                              | Every arm gets the same |
 | ---------- | --------------------------------------------------------------------- | ----------------------- |
@@ -105,7 +106,8 @@ uv run scripts/parity.py replay <file>          # reproduce a difference it foun
 `report` checks that this repository's BalatroBot takes the requests jackdaw takes, and ranks the moves that
 the game allows and the API can't make. `lockstep` plays a scripted case for every request that was added to
 BalatroBot here, then 50 whole games. It compares both engines after every request and saves a file for each new
-difference. Run it before a long training run and after every change to the mod.
+difference. It also lists requests that BalatroBot never answered, which cost an instance a restart, and answers
+that came before the game had settled. Run it before a long training run and after every change to the mod.
 
 ## Credits
 

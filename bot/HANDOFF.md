@@ -262,7 +262,7 @@ dir, smods + balatrobot symlink in the prefix Mods dir) — works for
     Enhancement strings: BONUS MULT WILD GLASS STEEL STONE GOLD LUCKY; editions
     FOIL HOLO POLYCHROME NEGATIVE; seals RED BLUE GOLD PURPLE. Debuffed playing
     cards' effect text is "Scores no chips and all abilities are disabled".
-- Joker `value.effect` is the live tooltip text **including current values**.
+- Joker `value.effect` is the tooltip text **including current values**.
     Formats that matter: most scaling jokers "(Currently +3 Mult)" /
     "(Currently X1.25 Mult)" / "(Currently +40 Chips)"; **Popcorn, Ramen, Ice
     Cream put the live value first** ("+12 Mult -4 Mult per round played",

@@ -43,9 +43,13 @@ class Trainer:
         threads: int = 0,
         resume: bool = False,
         init: Path | None = None,
+        hours: float | None = None,
         echo: Callable[[str], None] = print,
     ) -> None:
         self.exp, self.threads, self.echo = exp, threads, echo
+        # with `hours`, training lasts that long instead of `exp.decisions`, and stages, fades and
+        # learning rates follow the time
+        self.hours, self.seconds = hours, 0.0
         self.device = pick_device(str(device))
         self.log = RunLog(runs, exp)
         if resume and init is not None:
@@ -69,7 +73,7 @@ class Trainer:
         # A resumed run draws new random numbers, not the ones it began with.
         torch.manual_seed(exp.seed + self.version)
         self.rng = torch.Generator().manual_seed(exp.seed + self.version)
-        self.stage_index, self.stage = exp.stage_at(self.decisions)
+        self.stage_index, self.stage = exp.stage_at(self.position)
         self.env = self._make_env(self.stage)
         pin = self.device.type == "cuda"
         self.batch = Batch(exp.update.steps, exp.update.envs, pin)
@@ -115,6 +119,11 @@ class Trainer:
             self.average.updates = t["average_updates"]
         self.version, self.decisions = ck.version, ck.decisions
         self.episodes, self.best = t["episodes"], tuple(t["best"])
+        self.seconds = t["seconds"]
+        if t["hours"] != self.hours:
+            raise ConfigError(
+                f"the run being resumed lasts {t['hours']} hours, not {self.hours}"
+            )
 
     def _make_env(self, stage: Stage) -> VecEnv:
         env = VecEnv(
@@ -128,13 +137,21 @@ class Trainer:
         return env
 
     @property
+    def position(self) -> int:
+        """How far training is, in decisions of `exp.decisions`."""
+        if self.hours is None:
+            return self.decisions
+        done = min(1.0, self.seconds / 3600 / self.hours)
+        return round(done * self.exp.decisions)
+
+    @property
     def player(self) -> EntityPolicy:
         """The policy that evaluations and saved checkpoints use."""
         return self.average.model if self.average is not None else self.policy
 
     def _enter_stage(self) -> float:
         """Move to the stage the run is in. Returns how far through it is."""
-        i, stage = self.exp.stage_at(self.decisions)
+        i, stage = self.exp.stage_at(self.position)
         if i != self.stage_index:
             if stage.setup != self.stage.setup:
                 self.env = self._make_env(stage)
@@ -144,7 +161,7 @@ class Trainer:
             self.log.event("stage", version=self.version, stage=i + 1)
             self.echo(f"stage {i + 1} of {len(self.exp.stages)}")
         start = self.exp.stages[i - 1].until if i else 0
-        return (self.decisions - start) / (stage.until - start)
+        return (self.position - start) / (stage.until - start)
 
     def step(self) -> dict[str, Any]:
         """One update."""
@@ -154,7 +171,7 @@ class Trainer:
         self.optimizers.set_rates(stage.optimizer, share)
         explore = stage.exploration
         explore_scale = 1 + (explore.final_share - 1) * share
-        progress = stage.reward.progress_scale(self.decisions / exp.decisions)
+        progress = stage.reward.progress_scale(self.position / exp.decisions)
         self.env.set_progress_scale(progress)
 
         b = self.batch
@@ -186,6 +203,7 @@ class Trainer:
         t2 = time.monotonic()
         self.version += 1
         self.decisions += exp.update.decisions
+        self.seconds += t2 - t0
         self.episodes += len(eps.won)
         self.recent.extend(eps.won)
         nan = math.nan
@@ -258,6 +276,8 @@ class Trainer:
                 "average_updates": self.average.updates if self.average else 0,
                 "episodes": self.episodes,
                 "best": list(self.best),
+                "seconds": self.seconds,
+                "hours": self.hours,
             },
         )
 
@@ -266,16 +286,16 @@ class Trainer:
         exp = self.exp
         self.echo(
             f"[{exp.name}] {parameter_count(self.policy):,} parameters on {self.device}, "
-            f"{exp.update.decisions:,} decisions per update, {self.decisions:,} of "
-            f"{exp.decisions:,} made"
+            f"{exp.update.decisions:,} decisions per update, {self.decisions:,} made of "
+            + (f"{exp.decisions:,}" if self.hours is None else f"{self.hours:g} hours")
         )
         try:
-            while self.decisions < exp.decisions and not stop():
+            while self.position < exp.decisions and not stop():
                 self.log.status("running", version=self.version)
                 line = self.step()
                 self.echo(_one_line(line))
                 every = exp.evaluation.every
-                last = self.decisions >= exp.decisions
+                last = self.position >= exp.decisions
                 if every and (self.version % every == 0 or last):
                     ev = self.evaluate()
                     self.echo(

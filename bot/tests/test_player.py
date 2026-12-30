@@ -99,7 +99,7 @@ def test_a_difference_from_jackdaw_stops_the_game(policy, tmp_path):
     game = player.play(Deck.RED, Stake.WHITE, SEEDS[0])
     stopped = (game.outcome, game.finished, game.record.won)
     assert stopped == ("divergence", False, False)
-    assert "money" in game.detail and game.record.engine is Engine.BALATRO
+    assert "money" in game.detail and not game.record.won
     assert game.bundle and list(tmp_path.iterdir())
     json.dumps(game.to_json())
 

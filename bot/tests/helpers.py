@@ -13,8 +13,7 @@ from typing import Any
 from balatro_rl.client import Client
 from balatro_rl.config import Experiment, build
 from balatro_rl.engines import Backend, Jackdaw
-from balatro_rl.templates import Engine
-from jackdaw.bridge.backend import RPCError
+from jackdaw.bridge.backend import NOT_ALLOWED, RPCError
 
 TINY: dict[str, Any] = {
     "name": "tiny",
@@ -31,21 +30,35 @@ def tiny(**changes: Any) -> Experiment:
 
 
 class Faulty(Jackdaw):
-    """jackdaw going wrong after some requests, the way a run in Balatro can. Its records say Balatro."""
-
-    engine = Engine.BALATRO
+    """jackdaw going wrong after some requests, as a connection or a mod can."""
 
     def __init__(
-        self, *, dies_after: int | None = None, miscounts_after: int | None = None
+        self,
+        *,
+        dies_after: int | None = None,
+        dies_with: type[BaseException] = ConnectionError,
+        miscounts_after: int | None = None,
+        slow_after: dict[str, str] | None = None,
     ) -> None:
         super().__init__()
         self.dies_after, self.miscounts_after = dies_after, miscounts_after
+        self.dies_with = dies_with
+        # {request: the one that is refused three times right after it}
+        self.slow_after, self.refusals = slow_after or {}, (0, "")
         self.requests = 0
+        # jackdaw answers when the game has settled; with this off, its lockstep reads an answer again
+        self.simulator = not slow_after
 
     def handle(self, method: str, params: dict[str, Any] | None) -> dict[str, Any]:
         if self.dies_after is not None and self.requests >= self.dies_after:
-            raise ConnectionError("the game closed")
+            raise self.dies_with("the game closed")
+        left, slow = self.refusals
+        if left and method == slow:
+            self.refusals = (left - 1, slow)
+            raise RPCError(NOT_ALLOWED, "cannot be used now")
         out = super().handle(method, params)
+        if method in self.slow_after:
+            self.refusals = (3, self.slow_after[method])
         self.requests += method not in ("menu", "gamestate")
         wrong = self.miscounts_after
         if wrong is not None and self.requests > wrong and "money" in out:

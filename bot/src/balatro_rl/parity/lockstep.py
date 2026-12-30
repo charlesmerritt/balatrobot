@@ -77,6 +77,10 @@ class Report:
     cases: list[CaseResult] = field(default_factory=list)
     # requests both engines agreed on, by kind and phase
     agreed: Counter[tuple[str, str]] = field(default_factory=Counter)
+    # requests that Balatro never answered, with what reproduces the state before them
+    unanswered: list[dict[str, Any]] = field(default_factory=list)
+    # cases and games that say nothing about parity, and why
+    unplayed: list[str] = field(default_factory=list)
 
     def new_differences(self) -> list[dict[str, Any]]:
         """New differences, grouped by what went wrong, most frequent first."""
@@ -98,19 +102,17 @@ class Report:
             g["games"] += 1
         return sorted(groups.values(), key=lambda g: -g["games"])
 
-    def unplayed(self) -> list[str]:
-        """What says nothing about parity: the engine broke down, or a case's script is wrong."""
-        games = [
-            f"{r.job.seed}: {r.error}"
-            for r in self.summary.results
-            if r.outcome == "error"
-        ]
-        cases = [
-            f"{c.case.name}: {c.outcome}, {c.detail}"
-            for c in self.cases
-            if c.outcome not in ("agreed", "divergence")
-        ]
-        return games + cases
+    def early(self) -> Counter[str]:
+        """Requests answered before the game had settled. Harmless here, where the answer is read again
+        until both engines agree, but any other client would have gone on with the wrong state."""
+        out: Counter[str] = Counter()
+        for r in (*self.summary.results, *self.cases):
+            out += r.early if isinstance(r, CaseResult) else r.rechecked
+        return out
+
+    @property
+    def clean(self) -> bool:
+        return not (self.new_differences() or self.unanswered or self.unplayed)
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -118,8 +120,16 @@ class Report:
             "cases": [c.to_json() for c in self.cases],
             "agreed": {f"{k} in {p}": n for (k, p), n in self.agreed.most_common()},
             "new": self.new_differences(),
-            "unplayed": self.unplayed(),
+            "unanswered": self.unanswered,
+            "early": dict(self.early()),
+            "unplayed": self.unplayed,
         }
+
+
+def _name(item: Case | Job) -> str:
+    if isinstance(item, Case):
+        return f"case {item.name!r}"
+    return f"game {item.seed} {item.deck}/{item.stake}"
 
 
 def run(
@@ -130,8 +140,12 @@ def run(
     cases: Sequence[Case] = CASES,
     max_steps: int = 1000,
     on_result: Callable[[GameResult | CaseResult], None] = lambda _: None,
+    restart: Callable[[int], None] | None = None,
 ) -> Report:
-    """Play the scripted cases, then every job, one game at a time on each backend."""
+    """Play the scripted cases, then every job, one game at a time on each backend.
+
+    `restart(k)` brings back the instance behind backend k after it broke down or stopped answering;
+    without it, that backend is out."""
     todo: queue.SimpleQueue[Case | Job] = queue.SimpleQueue()
     for item in (*cases, *jobs):
         todo.put(item)
@@ -142,36 +156,61 @@ def run(
         with lock:
             report.cases.append(result)
             on_result(result)
-        return result.outcome != "error"
+            if result.outcome == "unanswered":
+                found = {"what": result.detail, "in": _name(case)}
+                report.unanswered.append({**found, "bundle": result.bundle})
+            elif result.outcome not in ("agreed", "divergence"):
+                why = f"{_name(case)}: {result.outcome}, {result.detail}"
+                report.unplayed.append(why)
+        return result.outcome not in ("unanswered", "error")
 
     def one_game(job: Job, game: Lockstep) -> bool:
         rng = random.Random(f"{job.seed}/{job.deck}/{job.stake}")
         policy = Explorer(report.agreed)
         result = play_game(game, policy, job, max_steps=max_steps, rng=rng)
         stopped = result.divergence or {}
-        if stopped.get("kind") == "live-error":
-            # no answer is no difference
-            result.outcome, result.error = "error", stopped["message"]
-            result.divergence = None
         with lock:
+            if stopped.get("kind") == "live-error":
+                # no answer is no difference between the engines, but it is a finding
+                found = {"what": stopped["message"], "in": _name(job)}
+                report.unanswered.append({**found, "bundle": stopped.get("bundle")})
+                result.outcome, result.error = "error", stopped["message"]
+                result.divergence = None
+            elif result.outcome not in ("won", "lost", "max-steps", "divergence"):
+                # "error", "stuck", "not-ported", or a known difference jackdaw couldn't take over
+                why = result.error or stopped.get("message", "")
+                report.unplayed.append(f"{_name(job)}: {result.outcome}, {why}")
             report.summary.add(result)
             on_result(result)
         return result.outcome != "error"
 
     def worker(k: int, backend: Backend) -> None:
-        game = Lockstep(backend, bundle_dir=bundles, label=f"parity{k}")
-        game.agreed = report.agreed
         while True:
             try:
                 item = todo.get_nowait()
             except queue.Empty:
                 return
-            if isinstance(item, Case):
-                alive = one_case(item, backend)
-            else:
-                alive = one_game(item, game)
-            if not alive:
-                return  # the instance is gone; the others go on with the queue
+            try:
+                if isinstance(item, Case):
+                    alive = one_case(item, backend)
+                else:
+                    game = Lockstep(backend, bundle_dir=bundles, label=f"parity{k}")
+                    game.agreed = report.agreed
+                    alive = one_game(item, game)
+            except BaseException as e:  # noqa: BLE001 - jackdaw's Rust panics are no Exception
+                alive = False
+                with lock:
+                    report.unplayed.append(f"{_name(item)}: {type(e).__name__}: {e}")
+            if alive:
+                continue
+            if restart is None:
+                return
+            try:
+                restart(k)
+            except Exception as e:  # noqa: BLE001 - this one is out; the others play on
+                with lock:
+                    report.unplayed.append(f"instance {k} did not come back: {e}")
+                return
 
     threads = [
         threading.Thread(target=worker, args=(k, b), daemon=True)
@@ -181,4 +220,6 @@ def run(
         t.start()
     for t in threads:
         t.join()
+    while not todo.empty():
+        report.unplayed.append(f"{_name(todo.get_nowait())}: never tried")
     return report

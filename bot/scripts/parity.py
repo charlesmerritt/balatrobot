@@ -108,18 +108,23 @@ def lockstep(args: argparse.Namespace) -> None:
         else:
             print(result.line(), flush=True)
 
+    backends: list[Backend] = [Jackdaw() for _ in range(args.instances)]
+
+    def restart(k: int) -> None:
+        if not instances:
+            return
+        instances[k].restart()  # on another port
+        old = backends[k]
+        assert isinstance(old, Balatro)
+        old.client.close()
+        old.connect(Client(instances[k].port, timeout=60.0))
+
     try:
         for inst in instances:
             inst.start()
-        backends: list[Backend] = [
-            Balatro(Client(i.port, timeout=60.0)) for i in instances
-        ]
-        report = run(
-            backends or [Jackdaw() for _ in range(args.instances)],
-            jobs,
-            out,
-            on_result=show,
-        )
+        if instances:
+            backends = [Balatro(Client(i.port, timeout=60.0)) for i in instances]
+        report = run(backends, jobs, out, on_result=show, restart=restart)
     finally:
         for inst in instances:
             inst.stop()
@@ -127,20 +132,26 @@ def lockstep(args: argparse.Namespace) -> None:
     print("\nRequests both engines agreed on:")
     for (kind, phase), n in sorted(report.agreed.items()):
         print(f"  {n:6,}  {kind:<24} {phase}")
-    new, unplayed = report.new_differences(), report.unplayed()
+    early = report.early()
+    print(f"\nAnswers that came before the game had settled: {early.total()}")
+    for method, n in early.most_common():
+        print(f"  {n:6,}  {method}")
+    new = report.new_differences()
     print(f"\nNew differences: {len(new)}")
     for f in new:
         print(f"  {f['games']} times: {f['what']}\n    {f['bundle']}")
-    if unplayed:
-        print(f"\nNot played to an answer: {len(unplayed)}")
-        for line in unplayed:
-            print(f"  {line[:200]}")
+    print(f"\nRequests never answered: {len(report.unanswered)}")
+    for f in report.unanswered:
+        print(f"  {f['in']}: {f['what'][:300]}\n    {f['bundle']}")
+    if report.unplayed:
+        print(f"\nCases and games that say nothing: {len(report.unplayed)}")
+        for line in report.unplayed:
+            print(f"  {line[:300]}")
     (out / "summary.json").write_text(
         json.dumps({"engine": args.engine, **report.to_json()}, indent=1) + "\n"
     )
     print(out)
-    played = len(report.cases) + len(report.summary.results)
-    if new or unplayed or played < len(jobs):
+    if not report.clean:
         raise SystemExit(1)
 
 

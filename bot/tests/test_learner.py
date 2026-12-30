@@ -322,5 +322,5 @@ def test_a_resumed_run_draws_new_random_numbers(tmp_path):
 def test_an_old_checkpoint_is_refused_with_a_reason(tmp_path):
     path = tmp_path / "net.pt"
     torch.save({"model": {}}, path)
-    with pytest.raises(ConfigError, match="not a checkpoint of this trainer"):
+    with pytest.raises(ConfigError, match="not a checkpoint of this version"):
         checkpoint.load(path)

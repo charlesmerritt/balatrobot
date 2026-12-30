@@ -20,6 +20,7 @@ from jackdaw.bridge.backend import RPCError, SimBackend
 from jackdaw.bridge.deviations import CATALOG
 from jackdaw.bridge.lockstep import Job
 from jackdaw.core import Game, Legality
+from jackdaw.engine.actions import BuyAndUse
 
 SEEDS = ["7K2M9QAB", "ZWCPL4NX", "AAAA1111", "Q8Q8Q8Q8"]
 
@@ -171,7 +172,7 @@ def test_lockstep_agrees_with_itself_and_reports_what_differs(tmp_path):
     jobs = [Job(s, "RED", "WHITE") for s in SEEDS]
     good = lockstep.run([Jackdaw(), Jackdaw()], jobs, tmp_path, max_steps=60)
     assert len(good.summary.results) == 4 and len(good.cases) == len(cases.CASES)
-    assert good.new_differences() == [] and good.unplayed() == []
+    assert good.clean and not good.early()
     assert good.agreed["sell joker", "PACK_OPENING"] >= 1
 
     wrong = Faulty(miscounts_after=3)
@@ -189,7 +190,53 @@ def test_a_case_that_differs_is_reported(tmp_path):
 def test_a_lost_connection_is_no_difference(tmp_path):
     jobs = [Job(s, "RED", "WHITE") for s in SEEDS[:2]]
     report = lockstep.run([Faulty(dies_after=4)], jobs, tmp_path, cases=[])
-    assert report.new_differences() == [] and len(report.unplayed()) == 1
+    # the first game stopped, and without a restart nobody plays the second
+    assert report.new_differences() == [] and not report.clean
+    assert len(report.unanswered) + len(report.unplayed) == 2
+
+
+@pytest.mark.parametrize("error", [ConnectionError, BaseException])
+def test_a_session_goes_on_after_an_instance_breaks_down(tmp_path, error):
+    """BaseException is what a panic in jackdaw's Rust raises."""
+    faulty, back = Faulty(dies_after=6, dies_with=error), []
+
+    def restart(k: int) -> None:
+        back.append(k)
+        faulty.dies_after = None
+
+    jobs = [Job(s, "RED", "WHITE") for s in SEEDS[:2]]
+    report = lockstep.run([faulty], jobs, tmp_path, max_steps=30, restart=restart)
+    assert back == [0] and not report.clean
+    assert len(report.unanswered) + len(report.unplayed) == 1
+    agreed = [c for c in report.cases if c.outcome == "agreed"]
+    assert len(agreed) == len(cases.CASES) - 1 and len(report.summary.results) == 2
+
+
+def test_an_answer_that_comes_too_early_is_reported(tmp_path):
+    slow = Faulty(slow_after={"next_round": "use"})
+    report = lockstep.run([slow], [], tmp_path)
+    assert report.clean and report.early() == {"use (refused)": 1}
+
+
+def test_ankh_is_not_bought_and_used_with_full_joker_slots():
+    """It would be paid for and lost: the mod refuses it, and so does jackdaw behind the same API."""
+    jackdaw = Jackdaw()
+    jackdaw.handle("start", {"deck": "GHOST", "stake": "WHITE", "seed": "FF86I74E"})
+    for method, params in (*cases._TO_SHOP, cases._RICH, *cases._add("j_joker")):
+        view = jackdaw.handle(method, params)
+    at = [c["key"] for c in view["shop"]["cards"]].index("c_ankh")
+
+    def offered() -> bool:
+        moves = legal_actions(Game(jackdaw._session.game()))
+        return any(isinstance(a, BuyAndUse) and a.shop_index == at for a in moves)
+
+    assert offered()
+    for method, params in cases._add(*["j_joker"] * 4):
+        view = jackdaw.handle(method, params)
+    assert not offered()
+    with pytest.raises(RPCError, match="free joker slot"):
+        jackdaw.handle("buy", {"card": at, "use": True})
+    assert jackdaw.handle("gamestate", {}) == view
 
 
 def test_what_is_fixed_here_is_no_known_difference():

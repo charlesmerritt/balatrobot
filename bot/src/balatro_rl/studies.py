@@ -10,8 +10,6 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import tempfile
-import time
 import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
@@ -20,11 +18,12 @@ from pathlib import Path
 from statistics import mean
 from typing import Any
 
+from balatro_rl import checkpoint
 from balatro_rl.config import Experiment, apply_override, build
 from balatro_rl.evaluate import play_seeds
 from balatro_rl.seeds import random_seed
 from balatro_rl.templates import ConfigError
-from balatro_rl.trainer import Trainer, resumed_experiment
+from balatro_rl.trainer import Trainer
 
 
 class Budget(StrEnum):
@@ -129,17 +128,6 @@ def experiment(raw: dict[str, Any], arm: Arm, name: str, seed: int) -> Experimen
     return build(raw)
 
 
-def speed(exp: Experiment, updates: int = 3, **options: Any) -> float:
-    """Decisions a second while training, measured on a few updates that are thrown away."""
-    with tempfile.TemporaryDirectory() as tmp:
-        trainer = Trainer(exp, Path(tmp), echo=lambda _: None, **options)
-        trainer.step()  # the first is slower
-        began, before = time.monotonic(), trainer.decisions
-        for _ in range(updates):
-            trainer.step()
-        return (trainer.decisions - before) / (time.monotonic() - began)
-
-
 def run(
     study: Study,
     raw: dict[str, Any],
@@ -186,23 +174,24 @@ def run(
             if stop():
                 return results
             run_name = f"{name}-{arm.name}-s{s}"
-            exp = experiment(raw, arm, run_name, s)
             home = runs / "rl" / run_name
-            resume = (home / "ckpt.pt").exists()
-            if resume:
-                exp = resumed_experiment(runs, run_name)
+            hours = None
+            if budget is Budget.HOURS:
+                hours = float(amount)
+                exp = experiment(raw, arm, run_name, s)
             else:
+                exp = experiment({**raw, "decisions": int(amount)}, arm, run_name, s)
+            resume = (home / "ckpt.pt").exists()
+            if resume and checkpoint.load(home / "ckpt.pt").experiment != exp:
+                raise ConfigError(f"{home} holds another run: choose another name")
+            if not resume:
                 shutil.rmtree(home, ignore_errors=True)
-                decisions = amount
-                if budget is Budget.HOURS:
-                    decisions = amount * 3600 * speed(exp, **options)
-                per_update = exp.update.decisions
-                decisions = max(1, round(decisions / per_update)) * per_update
-                exp = experiment({**raw, "decisions": decisions}, arm, run_name, s)
             echo(f"{study}: {arm.name}, training seed {s}")
-            trainer = Trainer(exp, runs, resume=resume, echo=echo, **options)
+            trainer = Trainer(
+                exp, runs, resume=resume, hours=hours, echo=echo, **options
+            )
             trainer.run(stop)
-            if trainer.decisions < exp.decisions:
+            if trainer.position < exp.decisions:
                 return results
             setup = exp.stages[-1].setup
             records = play_seeds(
@@ -219,7 +208,7 @@ def run(
                 arm=arm.name,
                 training_seed=s,
                 decisions=trainer.decisions,
-                hours=round(trained_hours(home), 3),
+                hours=round(trainer.seconds / 3600, 4),
                 games=len(records),
                 wins=sum(r.won for r in records),
                 mean_blinds=round(mean(r.blinds for r in records), 3),
@@ -231,12 +220,6 @@ def run(
     return results
 
 
-def trained_hours(home: Path) -> float:
-    """Time spent playing and learning, over every resume, without evaluations."""
-    lines = map(json.loads, (home / "metrics.jsonl").read_text().splitlines())
-    return sum(m["play_s"] + m["update_s"] for m in lines) / 3600
-
-
 def report(
     study: Study, results: Sequence[ArmResult], budget: Budget, amount: float
 ) -> str:
@@ -245,7 +228,7 @@ def report(
     lines = [
         f"# {spec.question}",
         "",
-        f"Every arm trained for {amount:g} {budget}, then played the same fresh seeds in jackdaw. In brackets: "
+        f"Every arm trained for {amount:,g} {budget}, and to the end of its last update, then played the same fresh seeds in jackdaw. In brackets: "
         "the lowest and highest result of its training seeds.",
         "",
         "| Arm | Training seeds | Win rate | Blinds a game | Decisions | Hours |",
