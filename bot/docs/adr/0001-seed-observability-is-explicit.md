@@ -18,10 +18,10 @@ formulations.
 
 - Records, checkpoints and dashboard curves carry their formulation; seeded and unseeded results are never pooled.
 - Every training game is marked unseeded or replay; replay games (a seed's second and later training games, and
-  games started from a saved state) are kept out of unseeded evaluations and learning curves, and a model's
-  records state how much replay it trained on.
+    games started from a saved state) are kept out of unseeded evaluations and learning curves, and a model's
+    records state how much replay it trained on.
 - `set` / `add` change the game itself, so games that use them belong to neither formulation.
-  An unseeded policy may still *train* on them as replay games (amended by ADR 0002: staged starts are made
-  with `set` / `add`), but they never count in an evaluation.
+    An unseeded policy may still *train* on them as replay games (amended by ADR 0002: staged starts are made
+    with `set` / `add`), but they never count in an evaluation.
 - A seeded policy is not evidence about the unseeded problem, but its replays can still teach an unseeded policy
-  through the trainer.
+    through the trainer.

@@ -1,5 +1,7 @@
 # Deep builds are reached by exploration levers, not by a hand-written synergy score
 
+> Superseded by [ADR 0004](0004-the-policy-gets-facts-and-no-ratings.md).
+
 The strongest Balatro lines take many coordinated moves across a run: thinning the deck to one suit with tarots,
 copying upgraded cards, finding the xMult jokers and ordering them correctly. Their first steps look useless, so a
 policy exploring at random almost never finds them. We first planned to shape exploration with a hand-written
@@ -16,7 +18,7 @@ build's projected strength against the blinds ahead pays the steps of a line tha
 
 - Hand-written synergy score (interaction term + synergy map): rejected for the reasons above.
 - Strength potential alone: rejected, because it pays only the steps of a line that raise strength gradually, and
-  the simulator can't see progress toward a synergy or what scaling jokers depend on.
+    the simulator can't see progress toward a synergy or what scaling jokers depend on.
 - Novelty bonus (random network distillation over builds): dropped; exploration is promoted by other means (entropy
-  and anchor schedules).
+    and anchor schedules).
 - Staged starts harvested automatically or sampled at random: not now; staged starts are made by hand.
