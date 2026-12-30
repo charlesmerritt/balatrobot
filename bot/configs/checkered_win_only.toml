@@ -1,0 +1,13 @@
+# The reward ablation: winning pays 1 and nothing else pays anything. Compare with checkered.toml.
+
+decisions = 100_000_000
+
+[setup]
+template = "checkered_white"
+
+[reward]
+template = "win_only"
+
+[optimizer]
+template = "muon_adamw"
+final_lr_share = 0.1

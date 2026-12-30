@@ -1,0 +1,26 @@
+# The working recipe: Checkered deck, White stake, every part on its default template.
+#
+#   uv run scripts/train.py configs/checkered.toml
+#
+# `scripts/train.py --templates` lists the templates, and `--check` prints this config filled in.
+
+decisions = 100_000_000
+
+[setup]
+template = "checkered_white"
+
+[rules]
+template = "real_game"       # only the moves BalatroBot can make
+
+[reward]
+template = "milestone_fade"  # PRNT's reward, whose progress part is gone by half-way
+
+[credit]
+template = "two_timescale"   # strategy and tactics credited separately
+
+[model]
+template = "entity_base"
+
+[optimizer]
+template = "muon_adamw"
+final_lr_share = 0.1

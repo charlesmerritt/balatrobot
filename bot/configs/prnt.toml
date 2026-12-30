@@ -1,0 +1,48 @@
+# PRNT's published recipe (https://github.com/njiedev/PRNT, commit e10c2ec): Red deck first, then every deck
+# and stake, then mostly the highest stakes. Its stages 4 and 5 are one here, since they are the same. It
+# took PRNT's author about 20 hours on a laptop's RTX 4060. PRNT also lowers its learning rates when the
+# win rate stops rising, which this doesn't.
+
+decisions = 311_000_000
+
+[rules]
+template = "prnt"
+
+[reward]
+template = "milestone"
+
+[credit]
+template = "two_timescale"
+
+[model]
+template = "prnt"
+
+[[stage]]
+until = 20_000_000
+setup = { template = "red_white" }
+
+[[stage]]
+until = 34_500_000
+setup = { template = "all_decks_all_stakes" }
+optimizer = { lr_muon = 5e-4, lr = 2.5e-4 }
+exploration = { strategy = 0.002, tactics = 0.002 }
+
+[[stage]]
+until = 64_500_000
+setup = { template = "all_decks_all_stakes", stakes = ["PURPLE", "ORANGE", "GOLD", "GOLD"] }
+optimizer = { lr_muon = 3e-4, lr = 1.5e-4 }
+exploration = { template = "late" }
+
+[[stage]]
+until = 250_000_000
+setup = { template = "all_decks_all_stakes", stakes = ["PURPLE", "ORANGE", "GOLD", "GOLD"] }
+optimizer = { lr_muon = 2.5e-4, lr = 1.25e-4 }
+exploration = { template = "late" }
+
+[[stage]]
+setup = { template = "all_decks_all_stakes", stakes = [
+    "WHITE", "WHITE", "RED", "GREEN", "BLACK", "BLUE", "PURPLE", "ORANGE",
+    "GOLD", "GOLD", "GOLD", "GOLD", "GOLD", "GOLD", "GOLD", "GOLD",
+] }
+optimizer = { lr_muon = 1.25e-4, lr = 6.25e-5 }
+exploration = { template = "late" }
