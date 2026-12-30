@@ -198,6 +198,12 @@ pub fn compute_play_previews(
     let hidden_order = jokers.iter().filter(|c| c.facing == Facing::Back).count() > 1;
     // Two samples of what may happen, not its bounds: they can't promise a win.
     let sampled = boss_takes_cards(game) || hidden_order;
+    // Nor can a score that a face-down card in hand could lower.
+    let held_matters = hand.iter().any(|c| c.facing == Facing::Back)
+        && jokers.iter().any(|j| {
+            !j.debuff && matches!(j.center, centers::J_BLACKBOARD | centers::J_RAISED_FIST)
+        });
+    let certain = !sampled && !held_matters;
     let check_high = has_stochastic_scoring(game) || sampled;
     let start_dollars = game.gs.dollars;
 
@@ -273,7 +279,6 @@ pub fn compute_play_previews(
         row[0] = (1.0 + score_lo).ln() as f32 / 15.0; // scaled log score_lo
         row[1] = (1.0 + score_hi).ln() as f32 / 15.0; // scaled log score_hi
         row[2] = ratio; // fraction of remaining blind cleared (capped at 4.0)
-        let certain = !(sampled && score_hi > score_lo + 0.5);
         row[3] = if certain && score_lo >= remaining {
             1.0
         } else {
@@ -432,6 +437,23 @@ mod tests {
         // the first card alone: no face-down card in it, and nothing held scores
         assert!(up[0] > 0.0);
         assert_eq!(up[..11], down[..11]);
+    }
+
+    /// Blackboard pays when every held card is black: a face-down one may not be.
+    #[test]
+    fn nothing_is_guaranteed_when_a_hidden_card_could_lower_it() {
+        let mut g = selecting_hand_game();
+        g.gs.blind.as_mut().unwrap().chips = 1.0;
+        let sure = |g: &Game| previews(g).chunks(D_PREVIEW).any(|r| r[3] != 0.0);
+        g.gs.areas.get_mut(AreaId::Hand).get_mut(7).unwrap().facing = Facing::Back;
+        assert!(sure(&g));
+        g.apply_setup_op(&serde_json::json!({"op": "add", "key": "j_blackboard"}))
+            .unwrap();
+        assert!(!sure(&g));
+        g.gs.areas.get_mut(AreaId::Hand).get_mut(7).unwrap().facing = Facing::Front;
+        assert!(sure(&g));
+        g.gs.blind.as_mut().unwrap().key = Some(blinds::BL_HOOK);
+        assert!(!sure(&g), "The Hook's discards are not known");
     }
 
     /// Jokers that Amber Acorn turned over: their order must not change any preview.

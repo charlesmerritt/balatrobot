@@ -164,7 +164,9 @@ dir, smods + balatrobot symlink in the prefix Mods dir) — works for
 
 7. `sell` of a ready **Invisible Joker** hangs until the client timeout: the
     endpoint waits for the joker count to drop, but Invisible duplicates a
-    joker. Don't sell it via the API (or expect a timeout + restart).
+    joker. The mask doesn't offer that sale
+    (`sale_never_ends` in `rust/src/env.rs`) until `sell.lua` waits for the
+    card itself to be gone.
 
 8. `round.chips` (= `G.GAME.chips`) is only reset by `cash_out`, so
     `post.round.chips - pre.round.chips` is the exact hand score also when the

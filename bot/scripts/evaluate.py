@@ -7,7 +7,8 @@
 Only the real game (`--engine real`) gives a headline number; the simulator is for tuning, and the two are
 never pooled. Seeds are fresh random ones unless `--seeds` says otherwise: `dev`, the fixed development
 set, or a file with one seed a line. `--against` plays both policies on the same seeds and tests the
-difference. In the real game a simulated twin checks every step; a game it stops counts as not won. A game\nwhose instance broke down is played again on the same seed.
+difference. In the real game a simulated twin checks every step; a game it stops counts as not won. A game
+whose instance broke down is played again on the same seed, up to three times.
 """
 
 from __future__ import annotations
@@ -83,7 +84,7 @@ def play_real(ck, deck, stake, seeds: list[str], args, out: Path) -> list:
         for seat in seats:
             seat.inst.stop()
     if broken:
-        print(f"{len(broken)} times a game broke down and was played again:")
+        print(f"{len(broken)} times a game broke down:")
         for line in broken[:5]:
             print(f"  {line[:200]}")
     stopped = [g for g in games if not g.finished]

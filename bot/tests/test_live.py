@@ -1,6 +1,7 @@
 """Playing through BalatroBot's API and the parity checks, against jackdaw's stand-in for the game."""
 
 import json
+import threading
 import time
 
 import numpy as np
@@ -195,7 +196,9 @@ class FakeSeat:
 
     def play(self, seed: str) -> LiveGame:
         outcome = self.outcomes[seed].pop(0)
-        r = GameRecord(seed, "RED", "WHITE", REAL, outcome == "won", 1, 0, 1)
+        steps = 0 if outcome == "dead" else 5
+        r = GameRecord(seed, "RED", "WHITE", REAL, outcome == "won", 1, 0, steps)
+        outcome = "error" if outcome == "dead" else outcome
         return LiveGame(r, outcome)
 
     def restart(self) -> None:
@@ -215,9 +218,40 @@ def test_a_broken_game_is_played_again_and_a_divergence_is_not():
     assert (len(broken), seat.restarted) == (1, 1)
 
 
-def test_a_seed_that_never_works_fails_the_evaluation():
+def test_a_game_that_always_breaks_at_the_policy_s_move_is_not_won():
+    seat = FakeSeat({"A": ["error"] * 9, "B": ["won"]})
+    games, broken = play_all(["A", "B"], [seat], tries=2)
+    assert [(g.outcome, g.finished) for g in games] == [("error", False), ("won", True)]
+    assert (len(broken), seat.restarted) == (2, 2)
+
+
+def test_leaving_an_evaluation_starts_no_new_instances():
+    seat = FakeSeat({"A": ["error"] * 9})
+    playing, left = threading.Event(), threading.Event()
+    real = seat.play
+
+    def play(seed: str) -> LiveGame:
+        playing.set()
+        left.wait(5)
+        return real(seed)
+
+    def interrupted(self, timeout=None):
+        playing.wait(5)
+        raise KeyboardInterrupt
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(seat, "play", play)
+        m.setattr(threading.Thread, "join", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            play_all(["A"], [seat])
+    left.set()
+    time.sleep(0.3)
+    assert seat.restarted == 0
+
+
+def test_a_game_that_never_starts_fails_the_evaluation():
     with pytest.raises(RuntimeError, match="only 0 of 1"):
-        play_all(["A"], [FakeSeat({"A": ["error"] * 9})], tries=2)
+        play_all(["A"], [FakeSeat({"A": ["dead"] * 9})], tries=2)
     with pytest.raises(RuntimeError, match="did not come back"):
         play_all(["A"], [FakeSeat({"A": ["error"] * 9}, restarts=False)])
 

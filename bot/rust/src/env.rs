@@ -273,7 +273,15 @@ impl SingleEnv {
     ) -> Result<(), String> {
         let val: serde_json::Value =
             serde_json::from_str(json).map_err(|e| format!("invalid snapshot: {e}"))?;
-        self.game = Game::from_snapshot(&val).map_err(|e| format!("invalid snapshot: {e}"))?;
+        let mut game = Game::from_snapshot(&val).map_err(|e| format!("invalid snapshot: {e}"))?;
+        if same_run {
+            // Snapshots leave out that a joker shakes because it is ready, which the player sees.
+            let before = &self.game.gs.areas;
+            game.gs.areas.jokers_mut().for_each(|c| {
+                c.juice = before.card(c.sort_id).is_some_and(|b| b.juice);
+            });
+        }
+        self.game = game;
         if let Some(seed) = resample {
             self.resample_hidden(seed);
         }
@@ -396,7 +404,9 @@ impl SingleEnv {
         };
         match m {
             Action::RerollBoss | Action::BuyAndUse { .. } => false,
-            Action::SellCard { .. } => in_round_or_shop,
+            Action::SellCard { area, index } => {
+                in_round_or_shop && !(*area == AreaId::Jokers && self.sale_never_ends(*index))
+            }
             Action::SwapJokersRight(_) => in_round_or_shop || gs.phase == Phase::PackOpening,
             Action::BuyCard(_) | Action::PickPackCard { .. } | Action::UseConsumable { .. } => {
                 let joker = match m {
@@ -414,6 +424,17 @@ impl SingleEnv {
             }
             _ => true,
         }
+    }
+
+    /// Selling an Invisible Joker that is ready copies another joker, and the API waits for good
+    /// for the number of jokers to go down (HANDOFF.md, gotcha 7).
+    fn sale_never_ends(&self, joker: usize) -> bool {
+        let jokers = self.game.gs.areas.jokers();
+        jokers.len() > 1
+            && jokers.get(joker).is_some_and(|c| {
+                c.center == jackdaw_data::centers::J_INVISIBLE
+                    && c.ability.invis_rounds.unwrap_or(0.0) >= 2.0
+            })
     }
 
     /// The first selection a consumable could be used with, for asking the API about it.

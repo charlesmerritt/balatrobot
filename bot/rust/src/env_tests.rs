@@ -333,3 +333,39 @@ fn bad_specs_are_refused() {
         assert!(EnvSpec::from_json(&good.replace(from, to)).is_err(), "{to}");
     }
 }
+
+/// The API never answers the sale of a ready Invisible Joker beside another joker.
+#[test]
+fn a_ready_invisible_joker_is_not_for_sale_through_the_api() {
+    for (legality, for_sale) in [(Legality::Balatrobot, 0), (Legality::Vanilla, 1)] {
+        let mut env = SingleEnv::new(0, 1, spec(legality, false), true);
+        env.game.step(&Action::SelectBlind).unwrap();
+        for key in ["j_invisible", "j_joker"] {
+            let op = serde_json::json!({"op": "add", "key": key});
+            env.game.apply_setup_op(&op).unwrap();
+        }
+        let mut mask = [0u8; ACTION_DIM];
+        env.write_action_mask(&mut mask);
+        assert_eq!(mask[ACT_SELL_JOKER_START], 1, "it isn't ready yet");
+        let jokers = &mut env.game.gs.areas.jokers_mut();
+        jokers.get_mut(0).unwrap().ability.invis_rounds = jackdaw_core::card::OptF64::some(2.0);
+        env.write_action_mask(&mut mask);
+        assert_eq!(mask[ACT_SELL_JOKER_START], for_sale);
+        assert_eq!(mask[ACT_SELL_JOKER_START + 1], 1);
+    }
+}
+
+/// The real game's twin is restored after every move: what a snapshot leaves out must survive.
+#[test]
+fn a_ready_joker_still_shakes_after_the_twin_is_restored() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), true);
+    let op = serde_json::json!({"op": "add", "key": "j_dna"});
+    env.game.step(&Action::SelectBlind).unwrap();
+    env.game.apply_setup_op(&op).unwrap();
+    env.game.gs.areas.jokers_mut().get_mut(0).unwrap().juice = true;
+    let snapshot = env.snapshot_json();
+    env.restore(&snapshot, None, true).unwrap();
+    assert!(env.game.gs.areas.jokers().at(0).juice);
+    env.restore(&snapshot, None, false).unwrap();
+    assert!(!env.game.gs.areas.jokers().at(0).juice);
+}

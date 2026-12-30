@@ -257,7 +257,8 @@ def play_all(
     """One game on each seed, in the order of `seeds`, and what went wrong on the way.
 
     A game whose connection broke says nothing about the policy: its instance is restarted and the seed
-    is played again. Every other game counts, however it ended. RuntimeError if a seed can't be played."""
+    is played again. A game that breaks at every try counts as it is, not won: a request that the API
+    never answers can be the policy's own choice. RuntimeError if a game can't even be started."""
     todo: queue.SimpleQueue[tuple[int, int]] = queue.SimpleQueue()
     for i in range(len(seeds)):
         todo.put((i, tries))
@@ -280,10 +281,14 @@ def play_all(
             if game is None or problem is not None:
                 with lock:
                     broken.append(f"{seeds[i]}: {problem}")
+                    if left == 1 and game is not None and game.record.decisions:
+                        games[i] = game
+                        on_game(game, len(games))
+                    elif left == 1:
+                        given_up.set()
                 if left > 1:
                     todo.put((i, left - 1))
-                else:
-                    given_up.set()
+                if given_up.is_set():  # no instance may start once the caller has left
                     return
                 try:
                     seat.restart()
@@ -299,8 +304,11 @@ def play_all(
     threads = [threading.Thread(target=work, args=(s,), daemon=True) for s in seats]
     for t in threads:
         t.start()
-    for t in threads:
-        t.join()
+    try:
+        for t in threads:
+            t.join()
+    finally:
+        given_up.set()
     if len(games) < len(seeds):
         why = "; ".join(broken[-3:]) or "a worker crashed"
         raise RuntimeError(
