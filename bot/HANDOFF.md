@@ -975,7 +975,7 @@ dir, smods + balatrobot symlink in the prefix Mods dir) — works for
     "X1.57 Mult, loses X0.01 ..."); Ancient/Castle use singular suit names
     ("Club suit", "per discarded Heart card"); Idol "Each played King of Clubs";
     Loyalty "N remaining" or "Active!"; Yorick "[N]" remaining; Misprint's text
-    is junk ("  + "). Tooltip numbers are rounded (see float rebuild).
+    is junk (" + "). Tooltip numbers are rounded (see float rebuild).
 - `blinds.{small,big,boss}` with `status` (`CURRENT` marks the active one in
     SELECTING_HAND), `score` (chips required), `effect` text, `tag_name/effect`.
 - `hands[name].{chips, mult, level, played, played_this_round}` — chips/mult
