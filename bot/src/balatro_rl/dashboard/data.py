@@ -435,8 +435,11 @@ class RunStore:
             if st.get("state") in ("running", "stopping"):
                 pid = st.get("pid")
                 # the number may have gone to another process since
-                known = isinstance(pid, int) and "born" in st
-                gone = known and st["born"] != process_born(pid)
+                gone = (
+                    isinstance(pid, int)
+                    and "born" in st
+                    and st["born"] != process_born(pid)
+                )
                 if gone or not pid_alive(pid):
                     st["state"] = "lost"
                 elif (
