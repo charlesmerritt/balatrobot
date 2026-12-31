@@ -101,6 +101,15 @@ return {
 
     local card = source_array[pos]
 
+    -- G.FUNCS.sell_card doesn't ask whether the card can be sold: the game's button does
+    if card.ability and card.ability.eternal then
+      send_response({
+        message = "Cannot sell an eternal " .. sell_type,
+        name = BB_ERROR_NAMES.NOT_ALLOWED,
+      })
+      return
+    end
+
     -- Track initial state for completion verification
     local area = sell_type == "joker" and G.jokers or G.consumeables
     local initial_state = G.STATE

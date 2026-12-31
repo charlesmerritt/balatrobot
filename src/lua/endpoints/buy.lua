@@ -155,13 +155,13 @@ return {
       end
     end
 
-    -- A Negative card brings its own slot
+    -- A Negative card brings its own slot, which is enough unless there are more cards than slots
     local shop_card = args.card and G.shop_jokers.cards[pos]
-    local needs_slot = not args.use and not (shop_card and shop_card.edition and shop_card.edition.negative)
+    local own_slot = shop_card and shop_card.edition and shop_card.edition.negative and 1 or 0
 
     -- Ensure there is space in joker area
-    if needs_slot and card.set == "JOKER" then
-      if gamestate.jokers.count >= gamestate.jokers.limit then
+    if not args.use and card.set == "JOKER" then
+      if gamestate.jokers.count >= gamestate.jokers.limit + own_slot then
         send_response({
           message = "Cannot purchase joker card, joker slots are full. Current: "
             .. gamestate.jokers.count
@@ -174,8 +174,8 @@ return {
     end
 
     -- Ensure there is space in consumable area
-    if needs_slot and (card.set == "PLANET" or card.set == "SPECTRAL" or card.set == "TAROT") then
-      if gamestate.consumables.count >= gamestate.consumables.limit then
+    if not args.use and (card.set == "PLANET" or card.set == "SPECTRAL" or card.set == "TAROT") then
+      if gamestate.consumables.count >= gamestate.consumables.limit + own_slot then
         send_response({
           message = "Cannot purchase consumable card, consumable slots are full. Current: "
             .. gamestate.consumables.count

@@ -179,8 +179,8 @@ endpoint = {
         local joker_count = G.jokers and G.jokers.config and G.jokers.config.card_count or 0
         local joker_limit = G.jokers and G.jokers.config and G.jokers.config.card_limit or 0
         -- a Negative joker brings its own slot
-        local negative = card.edition and card.edition.negative
-        if joker_count >= joker_limit and not negative then
+        local own_slot = card.edition and card.edition.negative and 1 or 0
+        if joker_count >= joker_limit + own_slot then
           send_response({
             message = "Cannot select joker, joker slots are full. Current: "
               .. joker_count
@@ -248,6 +248,13 @@ endpoint = {
               if not G.hand.cards[hand_pos] then
                 send_response({
                   message = "Target card index out of range. Index: " .. target_idx .. ", Hand size: " .. #G.hand.cards,
+                  name = BB_ERROR_NAMES.BAD_REQUEST,
+                })
+                return true
+              end
+              if G.hand.cards[hand_pos].highlighted then
+                send_response({
+                  message = "Target card index given twice: " .. target_idx,
                   name = BB_ERROR_NAMES.BAD_REQUEST,
                 })
                 return true

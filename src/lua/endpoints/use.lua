@@ -79,6 +79,7 @@ return {
     end
 
     -- Step 4: Cards Parameter Validation
+    local given = {}
     if requires_cards then
       if not args.cards or #args.cards == 0 then
         send_response({
@@ -88,12 +89,33 @@ return {
         return
       end
 
-      -- Validate each card index is in range
+      -- Validate each card index is in range and given once: the game would use the card twice
       for _, card_idx in ipairs(args.cards) do
+        if given[card_idx] then
+          send_response({
+            message = "Card index given twice: " .. card_idx,
+            name = BB_ERROR_NAMES.BAD_REQUEST,
+          })
+          return
+        end
+        given[card_idx] = true
         if card_idx < 0 or card_idx >= #G.hand.cards then
           send_response({
             message = "Card index out of range: " .. card_idx,
             name = BB_ERROR_NAMES.BAD_REQUEST,
+          })
+          return
+        end
+      end
+    end
+
+    -- Cerulean Bell's card can't be deselected
+    if requires_cards then
+      for i, hand_card in ipairs(G.hand.cards) do
+        if hand_card.ability.forced_selection and not given[i - 1] then
+          send_response({
+            message = "Card " .. (i - 1) .. " is always selected and must be among the cards",
+            name = BB_ERROR_NAMES.NOT_ALLOWED,
           })
           return
         end
