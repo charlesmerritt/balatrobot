@@ -365,17 +365,17 @@
     },
     {
       "name": "pack",
-      "summary": "Pick a card from an opened booster pack, or skip it",
-      "description": "Select a card from an opened booster pack, or skip the rest of the pack. Must provide exactly one of: card or skip.",
+      "summary": "Select or skip a card from an opened booster pack",
+      "description": "Select a card from the open booster pack, optionally targeting hand cards, or skip the pack.",
       "tags": [
         {
-          "$ref": "#/components/tags/shop"
+          "$ref": "#/components/tags/cards"
         }
       ],
       "params": [
         {
           "name": "card",
-          "description": "0-based index of card to select from pack",
+          "description": "0-based index of the card to select from the pack",
           "required": false,
           "schema": {
             "type": "integer",
@@ -384,7 +384,7 @@
         },
         {
           "name": "targets",
-          "description": "0-based indices of hand cards to target (for consumables requiring targets)",
+          "description": "0-based indices of hand cards targeted by a consumable",
           "required": false,
           "schema": {
             "type": "array",
@@ -396,7 +396,7 @@
         },
         {
           "name": "skip",
-          "description": "Skip pack selection",
+          "description": "Skip the open booster pack",
           "required": false,
           "schema": {
             "type": "boolean"
@@ -405,7 +405,7 @@
       ],
       "result": {
         "name": "gamestate",
-        "description": "Complete game state after the pick or skip",
+        "description": "Complete game state after selecting or skipping a pack card",
         "schema": {
           "$ref": "#/components/schemas/GameState"
         }
