@@ -18,7 +18,7 @@ from typing import Any, Protocol, cast
 
 from jackdaw import _core  # ty: ignore[unresolved-import]
 from jackdaw.bridge import live
-from jackdaw.bridge.backend import NOT_ALLOWED, RPCError, SimBackend
+from jackdaw.bridge.backend import BAD_REQUEST, NOT_ALLOWED, RPCError, SimBackend
 from jackdaw.bridge.deviations import CATALOG
 from jackdaw.core import Game, IllegalActionError, Legality
 from jackdaw.engine.actions import (
@@ -91,14 +91,25 @@ def _card(game: Game, area: str, index: Any) -> dict[str, Any]:
     return cards[index] if 0 <= index < len(cards) else {}
 
 
-def _negative_at_full_slots(game: Game, area: str, index: Any) -> bool:
+def _negative_over(game: Game, area: str, index: Any) -> int | None:
+    """For a Negative joker: how many jokers there are beyond the slots, before it brings its own."""
     card, jokers = _card(game, area, index), game.bot_view()["jokers"]
     edition = (card.get("modifier") or {}).get("edition")
-    return (
-        card.get("set") == "JOKER"
-        and edition == "NEGATIVE"
-        and jokers["count"] >= jokers["limit"]
-    )
+    if card.get("set") != "JOKER" or edition != "NEGATIVE":
+        return None
+    return jokers["count"] - jokers["limit"]
+
+
+def _check_cards(game: Game, cards: Any) -> None:
+    """What the mod asks of the hand cards given to a consumable that takes some."""
+    if not isinstance(cards, list) or not cards:
+        raise Refused("the consumable requires card selection", BAD_REQUEST)
+    if len(set(cards)) < len(cards):
+        raise Refused("a card index is given twice", BAD_REQUEST)
+    hand = game.to_dict()["areas"]["hand"]
+    forced = [i for i, c in enumerate(hand) if c["ability"]["forced_selection"]]
+    if forced and forced[0] not in cards:
+        raise Refused(f"card {forced[0]} is always selected")
 
 
 def _swaps(order: list[int]) -> list[Any]:
@@ -112,7 +123,11 @@ def _swaps(order: list[int]) -> list[Any]:
 
 
 class Refused(Exception):
-    """This repository's mod answers NOT_ALLOWED to a request that the engine would take."""
+    """This repository's mod refuses a request that the engine would take."""
+
+    def __init__(self, why: str, code: int = NOT_ALLOWED) -> None:
+        super().__init__(why)
+        self.code = code
 
 
 _TAKES = {
@@ -129,16 +144,18 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
     """What a request that 1.5.2 doesn't take does here, or None: jackdaw's port answers it."""
     phase = game.phase.name
     elsewhere = phase in ("BLIND_SELECT", "ROUND_EVAL", "PACK_OPENING")
-    # the mod ignores parameters it doesn't know
+    # the mod ignores parameters it doesn't know, and false is as good as nothing
     params = {k: v for k, v in params.items() if k in _TAKES.get(method, ())}
-    if method == "buy" and "use" in params:
-        if type(params["use"]) is not bool:
-            raise Refused("use must be true or false")
-        if not params["use"]:
-            del params["use"]
+    for flag in ("use", "skip"):
+        if type(params.get(flag, False)) is not bool:
+            raise Refused(f"{flag} must be true or false", BAD_REQUEST)
+        if params.get(flag) is False:
+            del params[flag]
     given = set(params)
+    if method == "buy" and "use" in given and given != {"card", "use"}:
+        raise Refused("only a card can be used as it is bought", BAD_REQUEST)
     match method, params:
-        case "buy", {"card": int(i), "use": True} if given == {"card", "use"}:
+        case "buy", {"card": int(i), "use": True}:
             jokers = game.bot_view()["jokers"]
             full = jokers["count"] >= jokers["limit"]
             key = _card(game, "shop", i).get("key") if phase == "SHOP" else None
@@ -150,27 +167,35 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
         case "buy", {"card": int(i)} if (
             given == {"card"}
             and phase == "SHOP"
-            and _negative_at_full_slots(game, "shop", i)
+            and _negative_over(game, "shop", i) == 0
         ):
             return [BuyCard(i)]
-        case "pack", {"card": int(i)} if (
-            given == {"card"}
-            and phase == "PACK_OPENING"
-            and _negative_at_full_slots(game, "pack", i)
-        ):
-            return [PickPackCard(i)]
-        case "reroll", _ if not given and phase == "BLIND_SELECT":
+        case "pack", {"card": int(i), **rest} if phase == "PACK_OPENING":
+            over = _negative_over(game, "pack", i)
+            if over is not None and over > 0:  # Steamodded gives it no button
+                raise Refused("joker slots are full")
+            if over == 0 and not rest:
+                return [PickPackCard(i)]
+            targets = rest.get("targets")
+            if isinstance(targets, list) and len(set(targets)) < len(targets):
+                raise Refused("a target card index is given twice", BAD_REQUEST)
+        case "reroll", _ if phase == "BLIND_SELECT":
             return [RerollBoss()]
         case "sell", {"joker": int(i), **rest} if elsewhere and not rest:
             return [SellCard("jokers", i)]
         case "sell", {"consumable": int(i), **rest} if elsewhere and not rest:
             return [SellCard("consumables", i)]
-        case "use", {"consumable": int(i)} if given <= {"consumable", "cards"}:
+        case "use", {"consumable": int(i)}:
             key = _card(game, "consumables", i).get("key")
-            if key and (elsewhere or (key == "c_aura" and phase == "SELECTING_HAND")):
-                # the mod ignores cards given to a consumable that takes none
-                _, _, targets = consumable_target_info(game, "consumables", i)
-                cards = params.get("cards") if targets or key == "c_aura" else None
+            if not key:
+                return None
+            # the mod ignores cards given to a consumable that takes none
+            cards = None
+            if key == "c_aura" or consumable_target_info(game, "consumables", i)[2]:
+                cards = params.get("cards")
+                if phase in ("SELECTING_HAND", "PACK_OPENING"):
+                    _check_cards(game, cards)
+            if elsewhere or (key == "c_aura" and phase == "SELECTING_HAND"):
                 return [UseConsumable(i, tuple(cards or ()) or None)]
         case "rearrange", {"jokers": [*order]} if given == {"jokers"} and phase in (
             "BLIND_SELECT",
@@ -182,10 +207,14 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
 
 
 def _reorder_consumables(game: Game, order: Any) -> bool:
-    """Put the consumables in this order. No move of the engine's does, as no rule reads it."""
+    """Put the consumables in this order. No move of the engine's does, as no rule reads it.
+
+    The snapshot leaves out that a joker shakes because it is ready, which no answer shows either."""
     snapshot = game.to_dict()
     held = snapshot["areas"]["consumables"]
-    if not isinstance(order, list) or sorted(order) != list(range(len(held))):
+    if not isinstance(order, list) or any(type(i) is not int for i in order):
+        return False
+    if sorted(order) != list(range(len(held))):
         return False
     snapshot["areas"]["consumables"] = [held[i] for i in order]
     game.replace_state(snapshot)
@@ -220,7 +249,7 @@ class Session:
         try:
             if (
                 method == "rearrange"
-                and set(asked) == {"consumables"}
+                and set(asked) & set(_TAKES["rearrange"]) == {"consumables"}
                 and game.phase.name in ("BLIND_SELECT", "ROUND_EVAL")
                 and _reorder_consumables(game, asked["consumables"])
             ):
@@ -231,7 +260,11 @@ class Session:
             for a in actions:
                 game.step(a)
         except (Refused, IllegalActionError, TypeError, ValueError) as e:
-            error = {"code": NOT_ALLOWED, "name": "NOT_ALLOWED", "message": str(e)}
+            bad = isinstance(e, Refused) and e.code == BAD_REQUEST
+            code, name = (
+                (BAD_REQUEST, "BAD_REQUEST") if bad else (NOT_ALLOWED, "NOT_ALLOWED")
+            )
+            error = {"code": code, "name": name, "message": str(e)}
             return False, json.dumps(error)
         return True, _core.BotSession.from_game(game._g, *self._options)
 

@@ -25,7 +25,7 @@ _NAME = re.compile(r'^  name = "(\w+)"', re.M)
 _STATES = re.compile(r"^  requires_state = (nil|\{.*?\})", re.M | re.S)
 _SCHEMA = re.compile(r"^  schema = \{(.*?)^  \},", re.M | re.S)
 _PARAM = re.compile(r"^    (\w+) = \{(.*?)^    \},", re.M | re.S)
-_WRITTEN = re.compile(r"^    (\w+) = ", re.M)
+_WRITTEN = re.compile(r"^ {4}(\w+)\s*=", re.M)
 _FIELD = re.compile(r"^      (type|items) = \"(\w+)\"", re.M)
 
 

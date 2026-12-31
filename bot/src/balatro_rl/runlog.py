@@ -21,6 +21,7 @@ from typing import Any
 
 from balatro_rl.config import Experiment
 from balatro_rl.evaluate import GameRecord, summary
+from balatro_rl.process import process_born
 from balatro_rl.templates import Engine
 
 BLINDS = ("Small Blind", "Big Blind", "Boss Blind")
@@ -54,12 +55,30 @@ def code_version(root: Path) -> dict[str, Any] | None:
     }
 
 
+def study_of(run: Path) -> str | None:
+    """The mark of the study that began a run, if one did."""
+    try:
+        return json.loads((run / "config.json").read_text()).get("study")
+    except (OSError, ValueError):
+        return None
+
+
+def is_training(run: Path) -> bool:
+    try:
+        last = json.loads((run / "status.json").read_text())
+    except (OSError, ValueError):
+        return False
+    born = process_born(last["pid"])
+    return last["state"] == "running" and born is not None and born == last.get("born")
+
+
 class RunLog:
-    def __init__(self, runs: Path, exp: Experiment) -> None:
+    def __init__(self, runs: Path, exp: Experiment, study: str | None = None) -> None:
         self.name = exp.name
         self.dir = runs / "rl" / exp.name
         self.games = runs / "eval" / f"rl_{exp.name}_eval.jsonl"
-        self.started = time.time()
+        self.study = study
+        self.started, self.born = time.time(), process_born(os.getpid())
 
     def create(self, exp: Experiment) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -67,6 +86,8 @@ class RunLog:
         last = exp.stages[-1].setup
         config = {
             "name": exp.name,
+            # the study that began this run, if one did (`studies.py`)
+            "study": self.study,
             "deck": "+".join(last.decks) if len(last.decks) < 4 else "MANY",
             "stake": "+".join(last.stakes) if len(last.stakes) < 4 else "MANY",
             "engine": Engine.JACKDAW,
@@ -109,6 +130,7 @@ class RunLog:
         line = {
             "state": state,
             "pid": os.getpid(),
+            "born": self.born,
             "started": self.started,
             "updated": time.time(),
             **fields,

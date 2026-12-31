@@ -237,6 +237,26 @@ endpoint = {
 
           -- Highlight the target cards in hand
           if args.targets and #args.targets > 0 then
+            -- Before the highlights change: a refused request leaves the hand as it was
+            local given = {}
+            for _, target_idx in ipairs(args.targets) do
+              if not G.hand.cards[target_idx + 1] then
+                send_response({
+                  message = "Target card index out of range. Index: " .. target_idx .. ", Hand size: " .. #G.hand.cards,
+                  name = BB_ERROR_NAMES.BAD_REQUEST,
+                })
+                return true
+              end
+              if given[target_idx] then
+                send_response({
+                  message = "Target card index given twice: " .. target_idx,
+                  name = BB_ERROR_NAMES.BAD_REQUEST,
+                })
+                return true
+              end
+              given[target_idx] = true
+            end
+
             -- Clear existing highlights using proper CardArea method
             for i = #G.hand.highlighted, 1, -1 do
               G.hand:remove_from_highlighted(G.hand.highlighted[i], true)
@@ -244,22 +264,7 @@ endpoint = {
 
             -- Highlight target cards using proper CardArea method
             for _, target_idx in ipairs(args.targets) do
-              local hand_pos = target_idx + 1 -- Convert 0-based to 1-based
-              if not G.hand.cards[hand_pos] then
-                send_response({
-                  message = "Target card index out of range. Index: " .. target_idx .. ", Hand size: " .. #G.hand.cards,
-                  name = BB_ERROR_NAMES.BAD_REQUEST,
-                })
-                return true
-              end
-              if G.hand.cards[hand_pos].highlighted then
-                send_response({
-                  message = "Target card index given twice: " .. target_idx,
-                  name = BB_ERROR_NAMES.BAD_REQUEST,
-                })
-                return true
-              end
-              G.hand:add_to_highlighted(G.hand.cards[hand_pos], true)
+              G.hand:add_to_highlighted(G.hand.cards[target_idx + 1], true)
             end
           end
         end

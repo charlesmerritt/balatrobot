@@ -189,13 +189,16 @@ class RewardSpec:
     def return_bounds(self) -> tuple[float, float]:
         """The range the return from any state falls in, for a value head with fixed support."""
         # Hieroglyph and Petroglyph each repeat an ante: 10 antes at most
-        blinds = 30 * self.blind + 10 * self.boss_bonus
+        # each of the three blinds of an ante adds its part to one end of the range
+        small, boss = self.blind, self.blind + self.boss_bonus
+        most = 20 * max(small, 0.0) + 10 * max(boss, 0.0)
+        least = 20 * min(small, 0.0) + 10 * min(boss, 0.0)
         swing = abs(self.potential)
         # about as many reorderings as a long run makes
         fidget = 300 * self.free_move
         lost = [self.loss, self.loss + self.loss_progress]
-        lo = min(0.0, *lost) + min(blinds, 0.0) + min(fidget, 0.0) - swing
-        hi = max(self.win, 0.0, *lost) + max(blinds, 0.0) + max(fidget, 0.0) + swing
+        lo = min(0.0, *lost) + least + min(fidget, 0.0) - swing
+        hi = max(self.win, 0.0, *lost) + most + max(fidget, 0.0) + swing
         pad = 0.05 * (hi - lo)
         return lo - pad, hi + pad
 

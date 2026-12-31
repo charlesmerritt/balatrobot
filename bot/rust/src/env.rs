@@ -12,7 +12,7 @@ use jackdaw_core::game::Game;
 use jackdaw_core::rng::Rng;
 use jackdaw_core::run::RunSpec;
 use jackdaw_core::state::{BlindSlot, GameState, HandSort, Phase};
-use jackdaw_data::{CardId, CenterId, blinds, center_by_key};
+use jackdaw_data::{CardId, CenterId, CenterSet, blinds, center_by_key};
 use serde::Deserialize;
 
 use crate::constants::*;
@@ -174,6 +174,25 @@ fn order_hash(joker_ids: &[u32], hand_ids: &[u32]) -> u64 {
     mix(0xffff_ffff);
     hand_ids.iter().for_each(|&id| mix(u64::from(id)));
     h
+}
+
+/// A hand card's part in `order_hash`. Face-down cards count as one and the same, and so do Stone
+/// Cards that look alike: a sort puts them in the order of what they are or were, so a guard that
+/// knew them apart would tell. Cerulean Bell's card is always known.
+fn told_apart(c: &Card) -> u32 {
+    const HIDDEN: u32 = 1 << 31;
+    if c.ability.forced_selection {
+        c.sort_id
+    } else if c.facing == Facing::Back {
+        HIDDEN
+    } else if c.is_stone() {
+        let edition = c.edition.map_or(0, |e| 1 + e.kind as u32);
+        let seal = c.seal.map_or(0, |s| 1 + s as u32);
+        let bonus = c.ability.perma_bonus as u32 & 0xffff;
+        HIDDEN | 1 << 30 | u32::from(c.debuff) << 29 | edition << 20 | seal << 16 | bonus
+    } else {
+        c.sort_id
+    }
 }
 
 /// Whether the run counts as won.
@@ -395,11 +414,12 @@ impl SingleEnv {
 
     // ---- Free moves -------------------------------------------------------------------------
 
+    /// The order of the jokers and of the hand, as far as the player can tell the cards apart.
     fn order_ids(&self) -> (Vec<u32>, Vec<u32>) {
         let areas = &self.game.gs.areas;
         (
             areas.ids(AreaId::Jokers).to_vec(),
-            areas.ids(AreaId::Hand).to_vec(),
+            areas.hand().iter().map(told_apart).collect(),
         )
     }
 
@@ -449,9 +469,6 @@ impl SingleEnv {
     /// Whether sorting is worth offering: once for each order. Whether it would move a face-down
     /// card, or two Stone Cards, which sort by what they were before, is not for the player to
     /// know. With such cards in hand each sort is offered once.
-    ///
-    /// Where the cards went is for the player to know: they glide to their places, face down or not
-    /// (`jackdaw_core::player_view` keeps their ids too). So the order guard may go by it.
     fn can_sort(&self, mode: HandSort) -> bool {
         let hand = self.game.gs.areas.hand();
         let stones = hand.iter().filter(|c| c.is_stone()).count();
@@ -460,7 +477,7 @@ impl SingleEnv {
         }
         let mut keyed: Vec<(f64, u32)> = hand
             .iter()
-            .map(|c| (c.get_nominal(mode == HandSort::SuitDesc), c.sort_id))
+            .map(|c| (c.get_nominal(mode == HandSort::SuitDesc), told_apart(c)))
             .collect();
         keyed.sort_by(|a, b| b.0.total_cmp(&a.0));
         let sorted: Vec<u32> = keyed.into_iter().map(|(_, id)| id).collect();
@@ -484,30 +501,36 @@ impl SingleEnv {
         }
     }
 
-    /// This repository's BalatroBot takes every move but one: Ankh bought and used with full joker
-    /// slots, which the game charges for and then doesn't use. `balatro_rl.engines` adds the same
-    /// requests to jackdaw's API.
+    /// This repository's BalatroBot takes every move but two: Ankh bought and used with full joker
+    /// slots, which the game charges for and then doesn't use, and a Negative joker from a pack
+    /// with more jokers than slots, which Steamodded gives no button. `balatro_rl.engines` adds the
+    /// same requests to jackdaw's API.
     ///
     /// After a round only the cash-out is offered, and Wraith, which takes all money and so costs
-    /// less before it. Anything else can wait for the shop, one step later, and every round would
-    /// otherwise end with a decision that isn't one.
+    /// less before it, with a sale where it needs a free slot. Anything else can wait for the shop,
+    /// one step later, and every round would otherwise end with a decision that isn't one.
     fn our_bot_can(&self, m: &Action) -> bool {
         let gs = &self.game.gs;
+        let jokers = gs.areas.jokers().len() as f64;
+        let is_wraith = |c: &Card| c.center().name == "Wraith";
         match m {
-            Action::SellCard { .. } | Action::SwapJokersRight(_)
-                if gs.phase == Phase::RoundEval =>
-            {
-                false
+            Action::SwapJokersRight(_) if gs.phase == Phase::RoundEval => false,
+            Action::SellCard { area, .. } if gs.phase == Phase::RoundEval => {
+                *area == AreaId::Jokers
+                    && jokers >= gs.joker_slots
+                    && gs.areas.consumables().iter().any(is_wraith)
             }
-            Action::UseConsumable { index, .. } if gs.phase == Phase::RoundEval => gs
-                .areas
-                .consumables()
-                .get(*index)
-                .is_some_and(|c| c.center().name == "Wraith"),
+            Action::UseConsumable { index, .. } if gs.phase == Phase::RoundEval => {
+                gs.areas.consumables().get(*index).is_some_and(is_wraith)
+            }
             Action::BuyAndUse { index, .. } => {
                 let card = gs.areas.shop_jokers().get(*index);
-                let full = gs.areas.jokers().len() as f64 >= gs.joker_slots;
-                !(full && card.is_some_and(|c| c.center().name == "Ankh"))
+                !(jokers >= gs.joker_slots && card.is_some_and(|c| c.center().name == "Ankh"))
+            }
+            Action::PickPackCard { index, .. } => {
+                let card = gs.areas.get(AreaId::PackCards).get(*index);
+                let is_joker = card.is_some_and(|c| c.center().set == CenterSet::Joker);
+                !(is_joker && jokers > gs.joker_slots)
             }
             _ => true,
         }

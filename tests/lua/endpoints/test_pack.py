@@ -215,6 +215,15 @@ class TestPackEndpointTargets:
             client, "pack", "state-SMODS_BOOSTER_OPENED--pack.cards[0].key-c_heirophant"
         )
         print("Loaded fixture for tarot card with targets")
+        before = assert_gamestate_response(api(client, "gamestate", {}))
+        assert_error_response(
+            api(client, "pack", {"card": 0, "targets": [1, 1]}),
+            "BAD_REQUEST",
+            "given twice",
+        )
+        # and the hand is as it was, with nothing highlighted
+        after = assert_gamestate_response(api(client, "gamestate", {}))
+        assert after["hand"] == before["hand"]
         result = api(client, "pack", {"card": 0, "targets": [0, 1]})
         assert_gamestate_response(result, state="SHOP")
 

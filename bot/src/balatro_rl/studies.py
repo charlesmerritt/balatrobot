@@ -25,6 +25,7 @@ from typing import Any
 from balatro_rl import checkpoint
 from balatro_rl.config import Experiment, apply_override, build
 from balatro_rl.evaluate import play_seeds
+from balatro_rl.runlog import is_training, study_of
 from balatro_rl.seeds import random_seed
 from balatro_rl.templates import ConfigError
 from balatro_rl.trainer import Trainer
@@ -231,12 +232,12 @@ def _run(
     seeds, training = held.pop("game_seeds"), held.pop("training_games", None)
     if training is None:
         raise ConfigError(f"{out} is from an older version: choose another name")
+    if held != json.loads(json.dumps(plan)):
+        raise ConfigError(f"{out} holds another study: choose another name")
     while len(training) < training_seeds:  # asked for more of them since
         training.append(secrets.randbits(63))
         drawn = {"game_seeds": seeds, "training_games": training}
         saved.write_text(json.dumps({**plan, **drawn}, indent=1))
-    if held != json.loads(json.dumps(plan)):
-        raise ConfigError(f"{out} holds another study: choose another name")
 
     results = []
     # every arm of one training seed before the next: a study cut short still compares like with like
@@ -252,18 +253,17 @@ def _run(
             run_name = exp.name
             home = runs / "rl" / run_name
             hours = float(amount) if budget is Budget.HOURS else None
-            # says that what is in the run's directory is this study's: the games drawn for it
-            begun, mark = home / "study", str(training[s])
-            resume = (home / "ckpt.pt").exists()
-            ours = begun.exists() and begun.read_text() == mark
-            if home.exists() and any(home.iterdir()) and not ours:
+            # The run's config says which study began it, by the games drawn for it. `train.py` writes
+            # a config of its own when it starts a run there.
+            mark, resume = str(training[s]), (home / "ckpt.pt").exists()
+            if home.exists() and any(home.iterdir()) and study_of(home) != mark:
                 raise ConfigError(f"{home} holds another run: choose another name")
+            if is_training(home):
+                raise ConfigError(f"{home} is training already")
             if resume and checkpoint.load(home / "ckpt.pt").experiment != exp:
                 raise ConfigError(f"{home} holds another run: choose another name")
             if not resume:  # stopped before its first checkpoint: nothing to go on from
                 shutil.rmtree(home, ignore_errors=True)
-                home.mkdir(parents=True)
-                begun.write_text(mark)
             echo(f"{study}: {arm.name}, training seed {s}")
             trainer = Trainer(
                 exp,
@@ -271,6 +271,7 @@ def _run(
                 resume=resume,
                 hours=hours,
                 games=training[s],
+                study=mark,
                 echo=echo,
                 **options,
             )

@@ -210,3 +210,7 @@ def test_every_return_is_in_the_critics_range():
     assert lossy.value_range()[0] <= -2.0
     long = build({"reward": {"template": "milestone"}}).value_range()
     assert long[1] >= 4.0 + 30 * 0.10 + 10 * 0.15
+    # two blinds and then a loss at the boss, which would have cost more than they gave
+    sour = {"template": "win_only", "blind": 1.0, "boss_bonus": -3.0}
+    lo, hi = build({"reward": sour}).value_range()
+    assert lo <= -20.0 and hi >= 20.0

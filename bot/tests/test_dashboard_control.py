@@ -16,6 +16,7 @@ import pytest
 from balatro_rl.dashboard import RunStore, serve_in_thread, stats
 from balatro_rl.dashboard.advisor import DEFAULT_MODEL, Advisor, load_key
 from balatro_rl.dashboard.control import Control, resume_args
+from balatro_rl.process import process_born
 from test_dashboard import _post, runs  # noqa: F401 - `runs` is a fixture
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -175,14 +176,18 @@ def test_control_panel(runs):  # noqa: F811
     with pytest.raises(RuntimeError, match="one trainer at a time"):
         ctl.start("parent")
 
-    (rd / "status.json").write_text(
-        json.dumps({"state": "running", "pid": os.getpid(), "updated": time.time()})
-    )
-    assert not ctl.launching("child")
+    live: dict[str, Any] = {
+        "state": "running",
+        "pid": os.getpid(),
+        "updated": time.time(),
+    }
+    live["born"] = process_born(os.getpid())
+    (rd / "status.json").write_text(json.dumps(live))
+    assert live["born"] and not ctl.launching("child")
     ctl.stop("child")
     assert killed == [(os.getpid(), signal.SIGTERM)]
-    # the number went to a trainer that began after the run's last sign of life
-    ctl.born = lambda pid: time.time() + 60
+    # the number went to another trainer
+    ctl.born = lambda pid: live["born"] + 1
     with pytest.raises(RuntimeError, match="is not child's trainer"):
         ctl.stop("child")
     ctl.born = lambda pid: None

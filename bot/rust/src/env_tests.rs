@@ -1,5 +1,6 @@
 use super::*;
 use jackdaw_bot::bot_accepts;
+use jackdaw_core::card::Suit;
 
 const REWARD: RewardSpec = RewardSpec {
     win: 4.0,
@@ -597,4 +598,99 @@ fn a_round_s_end_is_no_decision() {
             .count();
     });
     assert!(ends > 3 && bought > 3, "{ends} {bought}");
+}
+
+/// Two hands that look the same, sorted by suit: which of two face-down cards went first is not to be
+/// read off the moves that are offered next.
+#[test]
+fn a_sort_does_not_tell_what_lies_face_down() {
+    let seen = |first: (i64, Suit), stones: bool| {
+        let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+        env.step(ACT_SELECT_BLIND);
+        let front = |id: i64, suit: Suit| {
+            (0..52)
+                .map(|k| set_base(None, CardId(k), true))
+                .find(|b| i64::from(b.value.id()) == id && b.suit == suit)
+                .unwrap()
+        };
+        let hand = env.game.gs.areas.hand().len();
+        for i in 0..hand {
+            let card = env.game.gs.areas.hand_mut().into_at(i);
+            // stones are sorted to the end
+            let secret = if stones { hand - 2 } else { 0 };
+            let (id, suit) = match i {
+                _ if i == secret => first,
+                _ if i == secret + 1 => (13, Suit::Hearts),
+                _ => (11 - i as i64, Suit::Diamonds),
+            };
+            card.base = Some(front(id, suit));
+            if (secret..secret + 2).contains(&i) && stones {
+                card.set_ability(jackdaw_data::centers::M_STONE, 0.0);
+            } else if i < 2 && !stones {
+                card.facing = Facing::Back;
+            }
+        }
+        // the other black ace is in the draw pile, so what is still unseen is the same
+        let other = [Suit::Spades, Suit::Clubs]
+            .into_iter()
+            .find(|&s| s != first.1);
+        if !stones {
+            env.game.gs.areas.deck_mut().into_at(0).base = Some(front(14, other.unwrap()));
+        }
+        env.clear_free_moves();
+        assert!(!env.step(ACT_SORT_HAND_SUIT).refused);
+        let mut b = Buffers::new();
+        b.write(&mut env);
+        assert!(b.mask[ACT_SWAP_HAND_RIGHT_START + 2] != 0);
+        b.all()
+    };
+    for stones in [false, true] {
+        assert!(seen((14, Suit::Spades), stones) == seen((14, Suit::Clubs), stones));
+    }
+}
+
+/// Steamodded gives a Negative joker in a pack no button when there are more jokers than slots.
+#[test]
+fn a_negative_joker_brings_one_slot() {
+    let mut env = SingleEnv::new(0, 7, spec(Legality::Balatrobot, false), false);
+    for _ in 0..5 {
+        let op = serde_json::json!({"op": "add", "key": "j_joker"});
+        env.game.apply_setup_op(&op).unwrap();
+    }
+    let gs = &mut env.game.gs;
+    let mut card = *gs.areas.jokers().at(0);
+    card.sort_id = 9999;
+    card.edition = Some(jackdaw_core::card::Edition::new(EditionKind::Negative));
+    gs.areas.push(AreaId::PackCards, card);
+    let pick = Action::PickPackCard {
+        index: 0,
+        targets: None,
+    };
+    env.game.gs.joker_slots = 5.0;
+    assert!(env.bot_can(&pick));
+    env.game.gs.joker_slots = 4.0;
+    assert!(!env.bot_can(&pick));
+}
+
+/// With full slots Wraith needs a sale first, and after the cash-out it costs the round's pay.
+#[test]
+fn a_joker_can_be_sold_for_wraith_before_the_cash_out() {
+    let mut env = SingleEnv::new(0, 7, spec(Legality::Balatrobot, true), false);
+    env.step(ACT_SELECT_BLIND);
+    env.game.gs.joker_slots = 2.0;
+    for key in ["c_wraith", "j_joker", "j_joker"] {
+        let op = serde_json::json!({"op": "add", "key": key});
+        env.game.apply_setup_op(&op).unwrap();
+    }
+    env.game.gs.blind.as_mut().unwrap().chips = 1.0;
+    env.step(0);
+    assert_eq!(env.game.gs.phase, Phase::RoundEval);
+    let mut mask = vec![0u8; ACTION_DIM];
+    env.write_action_mask(&mut mask);
+    assert_eq!(mask[ACT_SELL_JOKER_START], 1);
+    assert_eq!(mask[ACT_USE_CONSUMABLE_START], 0);
+    env.step(ACT_SELL_JOKER_START);
+    env.write_action_mask(&mut mask);
+    assert_eq!(mask[ACT_SELL_JOKER_START], 0);
+    assert_eq!(mask[ACT_USE_CONSUMABLE_START], 1);
 }

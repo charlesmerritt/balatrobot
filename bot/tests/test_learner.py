@@ -1,6 +1,7 @@
 """Credit, the PPO update, and whole training runs."""
 
 import json
+from typing import Any
 
 import numpy as np
 import pytest
@@ -194,8 +195,22 @@ def test_two_runs_never_play_the_same_games(tmp_path):
     assert a.games != b.games
     for x, y in zip(a.policy.parameters(), b.policy.parameters(), strict=True):
         assert torch.equal(x, y)
-    a.step(), b.step()
-    assert not np.array_equal(a.env.obs.tok_feats, b.env.obs.tok_feats)
+    assert a.env.snapshot(0) != b.env.snapshot(0)
+
+
+def test_the_games_played_are_the_streams(tmp_path):
+    """A study gives its arms the same games; a run that goes on after a stop keeps to its own."""
+    exp = tiny(seed=1)
+    a, b = (
+        Trainer(tiny(name=n, seed=s), tmp_path, device="cpu", games=7, echo=print)
+        for n, s in (("a", 1), ("b", 2))
+    )
+    assert a.env.snapshot(0) == b.env.snapshot(0)
+    first = Trainer(exp, tmp_path, device="cpu", echo=print)
+    first.save()
+    again = Trainer(exp, tmp_path, device="cpu", resume=True, echo=print)
+    assert again.games == first.games
+    assert again.env.snapshot(0) == first.env.snapshot(0)
 
 
 def test_an_update_stops_before_a_step_that_goes_too_far():
@@ -378,3 +393,42 @@ def test_no_stage_is_passed_over_when_time_runs_faster_than_updates(tmp_path):
         t.seconds = spent * 3600
         seen.append(t.step()["stage"])
     assert seen == [1, 2, 3]
+
+
+def test_every_stage_trains_before_the_time_is_over(tmp_path, monkeypatch):
+    """Also when an update takes more than its share, and when the run stops in between."""
+    exp = tiny(
+        decisions=3 * 128,
+        stage=[{"until": 128}, {"until": 256}, {}],
+        evaluation={"every": 0, "games": 4, "envs": 4},
+    )
+    options: dict[str, Any] = {"device": "cpu", "echo": print, "hours": 1.0}
+    seen, step = [], Trainer.step
+
+    def slow(self) -> dict[str, Any]:
+        line = step(self)
+        self.seconds += 0.9 * 3600
+        seen.append(line["stage"])
+        return line
+
+    monkeypatch.setattr(Trainer, "step", slow)
+    calls = iter([False])
+    Trainer(exp, tmp_path, **options).run(lambda: next(calls, True))
+    again = Trainer(exp, tmp_path, resume=True, **options)
+    again.run()
+    assert seen == [1, 2, 3] and again.finished
+
+
+def test_a_new_potential_starts_new_games(tmp_path):
+    """A game under way would keep an advance that the new reward never takes back."""
+    stages = [
+        {"until": 128, "reward": {"template": "blind_potential"}},
+        {"until": 256, "reward": {"template": "win_only"}},
+        {"reward": {"template": "win_loss"}},
+    ]
+    t = Trainer(tiny(stage=stages), tmp_path, device="cpu", echo=print)
+    envs = []
+    for _ in range(3):
+        t.step()
+        envs.append(t.env)
+    assert envs[0] is not envs[1] and envs[1] is envs[2]

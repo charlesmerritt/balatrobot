@@ -31,12 +31,18 @@ def wilson(k: int, n: int, z: float = Z) -> tuple[float, float]:
     return max(0.0, c - h), min(1.0, c + h)
 
 
-def rolling_curve(games: list[dict], k: int) -> list[dict]:
-    """Pooled win rate of the last `k` games at regular steps along `games` (sorted by training progress `x`).
+def evaluations(games: list[dict]) -> list[list[dict]]:
+    """The games of each evaluation, in order."""
+    found: dict[tuple, list[dict]] = {}
+    for g in games:
+        found.setdefault((g.get("run"), g.get("version")), []).append(g)
+    return list(found.values())
 
-    Each point sits at the mean `x` of its pool (a trailing mean drawn at its end would lag the policy).
-    Early points pool fewer games, and their wider interval shows it.
-    """
+
+def _pools(games: list[dict], k: int | None) -> list[list[dict]]:
+    """The last `k` games at regular steps along `games`, or (None) one pool for each evaluation."""
+    if k is None:
+        return evaluations(games)
     n = len(games)
     if not n:
         return []
@@ -45,9 +51,29 @@ def rolling_curve(games: list[dict], k: int) -> list[dict]:
     ends = list(range(first, n + 1, step))
     if ends[-1] != n:
         ends.append(n)
+    return [games[max(0, i - k) : i] for i in ends]
+
+
+def _ends(games: list[dict], k: int | None) -> tuple[list[dict], list[dict]] | None:
+    """The first and the last `k` games (at most half of them), or the first and the last evaluation."""
+    if k is None:
+        evals = evaluations(games)
+        a, b = (evals[0], evals[-1]) if len(evals) > 1 else ([], [])
+    else:
+        k = min(k, len(games) // 2)
+        a, b = games[:k], games[len(games) - k :]
+    return (a, b) if min(len(a), len(b)) >= 30 else None
+
+
+def rolling_curve(games: list[dict], k: int | None) -> list[dict]:
+    """Pooled win rate of the last `k` games at regular steps along `games` (sorted by training progress `x`).
+
+    Each point sits at the mean `x` of its pool (a trailing mean drawn at its end would lag the policy).
+    Early points pool fewer games, and their wider interval shows it. In jackdaw every evaluation plays
+    the same seeds: without `k`, each one is a point of its own.
+    """
     out = []
-    for i in ends:
-        pool = games[max(0, i - k) : i]
+    for pool in _pools(games, k):
         w = sum(1 for g in pool if g["won"])
         lo, hi = wilson(w, len(pool))
         vs = [g["version"] for g in pool if isinstance(g.get("version"), int)]
@@ -96,17 +122,16 @@ def trend(games: list[dict]) -> dict | None:
     }
 
 
-def compare(games: list[dict], k: int) -> dict | None:
-    """The first `k` vs the last `k` games (k at most half of them), with a 95% interval on the difference."""
-    k = min(k, len(games) // 2)
-    if k < 30:
+def compare(games: list[dict], k: int | None) -> dict | None:
+    """The first `k` vs the last `k` games (k at most half of them), with a 95% interval on the difference.
+    Without `k`, the first evaluation against the last."""
+    ends = _ends(games, k)
+    if ends is None:
         return None
-    a, b = games[:k], games[-k:]
-    pa = sum(1 for g in a if g["won"]) / k
-    pb = sum(1 for g in b if g["won"]) / k
-    half = Z * math.sqrt(pa * (1 - pa) / k + pb * (1 - pb) / k)
+    (pa, na), (pb, nb) = ((mean(bool(g["won"]) for g in e), len(e)) for e in ends)
+    half = Z * math.sqrt(pa * (1 - pa) / na + pb * (1 - pb) / nb)
     return {
-        "k": k,
+        "k": nb,
         "first": pa,
         "last": pb,
         "diff": pb - pa,
@@ -177,29 +202,23 @@ def survival(games: list[dict]) -> list[dict]:
     return out
 
 
-def compare_survival(games: list[dict], k: int) -> dict | None:
-    """Survival curves of the first `k` and the last `k` games (k at most half of them)."""
-    k = min(k, len(games) // 2)
-    if k < 30:
+def compare_survival(games: list[dict], k: int | None) -> dict | None:
+    """Survival curves of the first `k` and the last `k` games, as `compare` takes them."""
+    ends = _ends(games, k)
+    if ends is None:
+        last = evaluations(games)[-1:] if k is None else [games]
         return (
-            {"k": len(games), "first": None, "last": survival(games)} if games else None
+            {"k": len(last[0]), "first": None, "last": survival(last[0])}
+            if games
+            else None
         )
-    return {"k": k, "first": survival(games[:k]), "last": survival(games[-k:])}
+    return {"k": len(ends[1]), "first": survival(ends[0]), "last": survival(ends[1])}
 
 
-def depth_curve(games: list[dict], k: int) -> list[dict]:
+def depth_curve(games: list[dict], k: int | None) -> list[dict]:
     """Mean blinds cleared by the last `k` games at the same points as `rolling_curve`, with a 95% interval."""
-    n = len(games)
-    if not n:
-        return []
-    first = min(n, k, 120)
-    step = max(10, k // 25)
-    ends = list(range(first, n + 1, step))
-    if ends[-1] != n:
-        ends.append(n)
     out = []
-    for i in ends:
-        pool = games[max(0, i - k) : i]
+    for pool in _pools(games, k):
         b = [blinds_cleared(g) for g in pool]
         m = mean(b)
         sd = (

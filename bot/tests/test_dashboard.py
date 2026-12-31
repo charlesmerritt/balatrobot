@@ -380,6 +380,15 @@ def test_what_a_record_leaves_out_is_unknown(tmp_path: Path):
     assert snap["failures"]["blinds"][0]["mean_jokers"] == 1.0
     # an evaluation plays the same seeds every time: the window is one evaluation
     assert snap["headline"]["games"] == 150
+    learning = snap["learning"]
+    for curve in ("curve", "curve_run", "depth"):
+        assert [p["n"] for p in learning[curve]] == [150, 150]
+    assert (learning["compare"]["k"], learning["compare"]["diff"]) == (150, 0.0)
+    # and one evaluation says nothing about learning
+    write_jsonl(tmp_path / "eval/rl_old_eval.jsonl", games[:150])
+    snap = RunStore(tmp_path).snapshot("old")
+    assert snap["learning"]["compare"] is None
+    assert snap["learning"]["survival"]["first"] is None
 
 
 def test_watch_a_game_api(runs: Path):

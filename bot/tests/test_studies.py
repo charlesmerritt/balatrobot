@@ -7,7 +7,8 @@ from typing import Any
 import pytest
 from balatro_rl.studies import STUDIES, Study, experiment, run
 from balatro_rl.templates import ConfigError
-from helpers import TINY
+from balatro_rl.trainer import Trainer, resumed_experiment
+from helpers import TINY, tiny
 
 
 @pytest.mark.parametrize("study", Study)
@@ -124,6 +125,44 @@ def test_a_study_that_can_t_run_writes_nothing(tmp_path, wrong):
     with pytest.raises(ConfigError):
         run(Study.CREDIT, raw, tmp_path, "s", **asked)
     assert not list(tmp_path.iterdir())
+
+
+def test_a_study_leaves_a_run_that_train_py_began_there(tmp_path):
+    """Its own run had stopped before the first checkpoint, and the name was used again since."""
+    asked: dict[str, Any] = {"amount": 256, "games": 4, "device": "cpu"}
+    calls = iter([False])
+    run(Study.CREDIT, TINY, tmp_path, "s", stop=lambda: next(calls, True), **asked)
+    (home,) = (tmp_path / "rl").iterdir()
+    (home / "ckpt.pt").unlink()
+    Trainer(tiny(name=home.name), tmp_path, device="cpu", echo=print)
+    with pytest.raises(ConfigError, match="another run"):
+        run(Study.CREDIT, TINY, tmp_path, "s", **asked)
+    assert (home / "config.json").exists()
+
+
+def test_a_study_leaves_its_run_alone_while_it_trains(tmp_path):
+    """The dashboard can go on with it too."""
+    asked: dict[str, Any] = {"amount": 256, "games": 4, "device": "cpu"}
+    calls = iter([False])
+    run(Study.CREDIT, TINY, tmp_path, "s", stop=lambda: next(calls, True), **asked)
+    (home,) = (tmp_path / "rl").iterdir()
+    exp = resumed_experiment(tmp_path, home.name)
+    other = Trainer(exp, tmp_path, device="cpu", resume=True, echo=print)
+    other.log.status("running")
+    with pytest.raises(ConfigError, match="training already"):
+        run(Study.CREDIT, TINY, tmp_path, "s", **asked)
+    other.log.status("stopped")
+    assert len(run(Study.CREDIT, TINY, tmp_path, "s", training_seeds=1, **asked)) == 3
+
+
+def test_asking_for_another_study_changes_nothing(tmp_path):
+    asked: dict[str, Any] = {"games": 4, "device": "cpu", "stop": lambda: True}
+    run(Study.CREDIT, TINY, tmp_path, "s", amount=256, training_seeds=1, **asked)
+    plan = (tmp_path / "studies/s/plan.json").read_text()
+    for _ in range(2):  # it used to pass the second time
+        with pytest.raises(ConfigError, match="another study"):
+            run(Study.CREDIT, TINY, tmp_path, "s", amount=512, **asked)
+    assert (tmp_path / "studies/s/plan.json").read_text() == plan
 
 
 def test_a_study_is_run_once_at_a_time(tmp_path):

@@ -94,6 +94,8 @@ Known and left, because each is rare and the fix would cost more than it gives:
     jackdaw's catalogue knows it: in Balatro the bot is kept from such a play, while in training it can make it.
 - A score preview leaves out what cards held face down would add, so it can be too low. The policy sees that the
     cards are face down.
+- No Lua test covers `play` and `cash_out` in endless play, after the run is won. The bot stops at the win.
+- Checkpoints saved before `checkpoint.FORMAT` last changed can be neither resumed nor played.
 - If Steamodded refills a hand after a hand-size joker is sold inside an Arcana or Spectral pack, Balatro and
     jackdaw differ there. The lockstep session would report it.
 

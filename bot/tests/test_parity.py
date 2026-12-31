@@ -8,6 +8,7 @@ from balatro_rl.engines import (
     FIXED_HERE,
     Jackdaw,
     Lockstep,
+    Session,
     legal_actions,
     request_for,
 )
@@ -15,7 +16,7 @@ from balatro_rl.parity import cases, contract, lockstep
 from balatro_rl.parity.coverage import probe
 from balatro_rl.templates import Deck, Stake
 from helpers import Faulty, some_seeds
-from jackdaw.bridge.backend import RPCError, SimBackend
+from jackdaw.bridge.backend import BAD_REQUEST, RPCError, SimBackend
 from jackdaw.bridge.deviations import CATALOG
 from jackdaw.bridge.lockstep import Job
 from jackdaw.core import Game, Legality
@@ -275,6 +276,73 @@ def test_requests_that_the_mod_refuses_are_refused():
     assert used["consumables"]["count"] == 0
 
 
+def test_refusals_are_the_mod_s():
+    """In order, in one run: 0 passes, a code is what the mod answers, None is any refusal."""
+    jackdaw = Jackdaw()
+    jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": "TEST123"})
+    for method, params in (*cases._TO_SHOP, cases._RICH):
+        jackdaw.handle(method, params)
+    for method, params in cases._add("c_aura", "c_strength"):
+        jackdaw.handle(method, params)
+    for method, params, code in (
+        ("buy", {"pack": 0, "use": True}, BAD_REQUEST),
+        ("buy", {"voucher": 0, "use": True}, BAD_REQUEST),
+        ("buy", {"card": 0, "use": 1}, BAD_REQUEST),
+        ("next_round", {}, 0),
+        ("rearrange", {"consumables": [True, False]}, None),
+        ("rearrange", {"consumables": [1, 0], "note": 1}, 0),
+        ("select", {}, 0),
+        ("use", {"consumable": 0, "cards": [1, 1]}, BAD_REQUEST),  # Strength
+        ("use", {"consumable": 1, "cards": [2, 2]}, BAD_REQUEST),  # Aura
+        ("use", {"consumable": 1}, BAD_REQUEST),
+        ("use", {"consumable": 0, "cards": [1, 2]}, 0),
+        ("use", {"consumable": 0, "cards": [2]}, 0),
+    ):
+        if code == 0:
+            jackdaw.handle(method, params)
+            continue
+        before = jackdaw.view()
+        with pytest.raises(RPCError) as e:
+            jackdaw.handle(method, params)
+        assert code in (None, e.value.code), (method, params, e.value)
+        assert jackdaw.view() == before
+
+
+def test_a_negative_joker_in_a_pack_brings_one_slot():
+    jackdaw = Jackdaw()
+    case = next(c for c in cases.CASES if c.name.startswith("pick a Negative"))
+    jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": case.seed})
+    for method, params in case.requests[:-1]:
+        jackdaw.handle(method, params)
+    snapshot = jackdaw.game.to_dict()
+    for slots, picked in ((4, False), (5, True)):
+        game = jackdaw.game
+        snapshot["game"]["joker_slots"] = slots
+        game.replace_state(snapshot)
+        session = Session.from_game(game._g)
+        ok, _ = session.check("pack", json.dumps({"card": 0, "skip": False}))
+        assert ok is picked
+
+
+def test_cerulean_bell_s_card_must_be_among_those_given():
+    jackdaw = Jackdaw()
+    jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": "TEST123"})
+    jackdaw.handle("select", {})
+    for method, params in cases._add("c_aura", "c_strength"):
+        jackdaw.handle(method, params)
+    game = jackdaw.game
+    snapshot = game.to_dict()
+    # as after Cryptid: the copy is marked too, and the game selects only the first
+    for i in (3, 5):
+        snapshot["areas"]["hand"][i]["ability"]["forced_selection"] = True
+    game.replace_state(snapshot)
+    session = Session.from_game(game._g)
+    for consumable in (0, 1):
+        for cards, ok in (([2], False), ([5], False), ([3], True)):
+            asked = json.dumps({"consumable": consumable, "cards": cards})
+            assert session.check("use", asked)[0] is ok, (consumable, cards)
+
+
 def test_an_added_request_keeps_the_session(tmp_path):
     """Where it may save, and the moves it offers."""
     jackdaw = Jackdaw(fs_root=tmp_path)
@@ -301,6 +369,7 @@ _JOKER = """
         '{ target = { type = "integer", required = true } }',
         '{\n    target = { type = "integer" },' + _JOKER + "\n  }",
         "{" + _JOKER + '\n    target = { type = "integer" },\n  }',
+        "{" + _JOKER + '\n    target={type="integer",required=true},\n  }',
     ],
 )
 def test_a_schema_that_can_t_be_read_is_an_error(schema):

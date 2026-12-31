@@ -22,7 +22,7 @@ from balatro_rl.evaluate import play_seeds
 from balatro_rl.learner import Batch, advantages, play, update
 from balatro_rl.model import EntityPolicy, parameter_count
 from balatro_rl.optim import Average, Optimizers
-from balatro_rl.runlog import RunLog, code_version
+from balatro_rl.runlog import RunLog, code_version, study_of
 from balatro_rl.seeds import dev_seeds
 
 # How often a playable checkpoint is kept, in updates.
@@ -54,6 +54,7 @@ class Trainer:
         init: Path | None = None,
         hours: float | None = None,
         games: int | None = None,
+        study: str | None = None,
         echo: Callable[[str], None] = print,
     ) -> None:
         self.exp, self.threads, self.echo = exp, threads, echo
@@ -64,14 +65,16 @@ class Trainer:
         # business, which picks the first weights and what is sampled. Kept over a resume.
         self.games = secrets.randbits(63) if games is None else games
         self.device = pick_device(str(device))
-        self.log = RunLog(runs, exp)
+        if resume and study is None:
+            study = study_of(runs / "rl" / exp.name)
+        self.log = RunLog(runs, exp, study)
         if resume and init is not None:
             raise ConfigError("resume a run or start one from a checkpoint, not both")
         if not resume and (self.log.dir / "ckpt.pt").exists():
             raise ConfigError(
                 f"{self.log.dir} already holds a run: resume it, or rename this one"
             )
-        self.version = self.decisions = self.episodes = 0
+        self.version = self.decisions = self.episodes = self.stage_index = 0
         torch.manual_seed(exp.seed)
         self.policy = checkpoint.new_policy(exp).to(self.device)
         self.optimizers = Optimizers(self.policy, exp.stages[0].optimizer)
@@ -86,7 +89,9 @@ class Trainer:
         # A resumed run draws new random numbers, not the ones it began with.
         torch.manual_seed(exp.seed + self.version)
         self.rng = torch.Generator().manual_seed(exp.seed + self.version)
-        self.stage_index, self.stage = exp.stage_at(self.position)
+        if self.hours is None:
+            self.stage_index = exp.stage_at(self.position)[0]
+        self.stage = exp.stages[self.stage_index]
         self.env = self._make_env(self.stage)
         pin = self.device.type == "cuda"
         self.batch = Batch(exp.update.steps, exp.update.envs, pin)
@@ -134,6 +139,7 @@ class Trainer:
         self.version, self.decisions = ck.version, ck.decisions
         self.episodes, self.best = t["episodes"], tuple(t["best"])
         self.seconds, self.games = t["seconds"], t["games"]
+        self.stage_index = t["stage"]
         if t["hours"] != self.hours:
             raise ConfigError(
                 f"the run being resumed lasts {t['hours']} hours, not {self.hours}"
@@ -161,7 +167,9 @@ class Trainer:
     def finished(self) -> bool:
         if self.hours is None:
             return self.decisions >= self.exp.decisions
-        return self.seconds >= self.hours * 3600
+        # each stage gets one update at least, though the time may be over
+        last = self.stage_index == len(self.exp.stages) - 1
+        return last and self.seconds >= self.hours * 3600
 
     @property
     def player(self) -> EntityPolicy:
@@ -176,7 +184,12 @@ class Trainer:
             i = self.stage_index + 1
             stage = self.exp.stages[i]
         if i != self.stage_index:
-            if stage.setup != self.stage.setup:
+            before = self.stage
+            # a game under way would keep a potential's advance that a new reward never takes back
+            if (stage.setup, stage.reward.potential) != (
+                before.setup,
+                before.reward.potential,
+            ):
                 self.env = self._make_env(stage)
             else:
                 self.env.set_reward(stage.reward.engine())
@@ -303,6 +316,7 @@ class Trainer:
                 "seconds": self.seconds,
                 "hours": self.hours,
                 "games": self.games,
+                "stage": self.stage_index,
             },
         )
 

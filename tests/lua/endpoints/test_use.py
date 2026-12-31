@@ -85,6 +85,11 @@ class TestUseEndpoint:
             "state-SELECTING_HAND--consumables.cards[0].key-c_pluto--consumables.cards[1].key-c_magician",
         )
         assert gamestate["state"] == "SELECTING_HAND"
+        assert_error_response(
+            api(client, "use", {"consumable": 1, "cards": [7, 7]}),
+            "BAD_REQUEST",
+            "given twice",
+        )
         response = api(client, "use", {"consumable": 1, "cards": [7, 5]})
         after = assert_gamestate_response(response)
         assert after["hand"]["cards"][5]["modifier"]["enhancement"] == "LUCKY"
@@ -334,10 +339,6 @@ class TestUseEndpointStateRequirements:
             api(client, "use", {"consumable": 1}),
             "BAD_REQUEST",
             "Consumable 'Aura' requires card selection",
-        )
-        # the game would use the card twice
-        assert_error_response(
-            api(client, "use", {"consumable": 1, "cards": [2, 2]}), "BAD_REQUEST"
         )
         after = assert_gamestate_response(
             api(client, "use", {"consumable": 1, "cards": [2]})

@@ -11,7 +11,9 @@ import torch
 from balatro_rl.config import ConfigError, Experiment, from_plain
 from balatro_rl.model import EntityPolicy
 
-FORMAT = 3  # 1 and 2 have no record of which games they were trained on
+FORMAT = (
+    4  # earlier ones have no record of the games they were trained on, or of the stage
+)
 
 
 @dataclass

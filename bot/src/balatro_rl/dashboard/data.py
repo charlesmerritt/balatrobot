@@ -720,26 +720,28 @@ class RunStore:
             k = min(2000, max(100, window if window > 0 else 1000))
             # "simulator" is what the first runs in jackdaw were called
             in_jackdaw = cfg.get("engine") in (Engine.JACKDAW, "simulator")
-            if in_jackdaw and games:
-                # every evaluation plays the same seeds: a window holds each of them once
+            pool = k
+            if in_jackdaw:
+                # every evaluation plays the same seeds, so none is pooled with another
+                pool = None
                 k = sum(g.get("version") == games[-1].get("version") for g in games)
             own = [g for g in lineage_games if g["run"] == name]
             tr_all, tr_own = stats.trend(lineage_games), stats.trend(own)
             calib = self._records(self._run_dir(name) / "metrics.jsonl", _slim_calib)
             learning = {
                 "k": k,
-                "curve": stats.rolling_curve(lineage_games, k),
-                "curve_run": stats.rolling_curve(own, k),
+                "curve": stats.rolling_curve(lineage_games, pool),
+                "curve_run": stats.rolling_curve(own, pool),
                 "trend": tr_all,
                 "trend_run": tr_own,
                 "verdict": stats.verdict(tr_all, len(lineage_games)),
                 "verdict_run": stats.verdict(tr_own, len(own)),
-                "compare": stats.compare(lineage_games, k),
-                "compare_run": stats.compare(own, k),
-                "survival": stats.compare_survival(lineage_games, k),
-                "survival_run": stats.compare_survival(own, k),
-                "depth": stats.depth_curve(lineage_games, k),
-                "depth_run": stats.depth_curve(own, k),
+                "compare": stats.compare(lineage_games, pool),
+                "compare_run": stats.compare(own, pool),
+                "survival": stats.compare_survival(lineage_games, pool),
+                "survival_run": stats.compare_survival(own, pool),
+                "depth": stats.depth_curve(lineage_games, pool),
+                "depth_run": stats.depth_curve(own, pool),
                 "games": len(lineage_games),
                 "x_now": x_of(name, 10**9),
             }
