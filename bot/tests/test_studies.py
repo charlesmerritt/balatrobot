@@ -83,7 +83,8 @@ def test_an_equal_time_budget_is_kept(tmp_path):
         assert seconds <= r.hours * 3600 + 0.4 and r.hours * 3600 < seconds * 2
         log = (tmp_path / f"rl/p-{r.arm}-s0/metrics.jsonl").read_text().splitlines()
         spent = [json.loads(ln)["play_s"] + json.loads(ln)["update_s"] for ln in log]
-        assert sum(spent[:-1]) < seconds + 0.1
+        # the log rounds both times to 0.01 s: each update can add 0.01 s that was never spent
+        assert sum(spent[:-1]) < seconds + 0.01 * len(spent)
     assert "hours" in (tmp_path / "studies/p/report.md").read_text()
 
 
