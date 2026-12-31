@@ -527,11 +527,12 @@ REWARDS = Family(
         RewardTemplate.WIN_LOSS: RewardSpec(win=1.0, loss=-1.0),
         # PRNT's: 3.6 of 7.6 points can be earned without winning
         RewardTemplate.MILESTONE: _MILESTONE,
-        # the same head start, gone by half-way
+        # the same, gone by half-way. Only for a policy that wins by then: one that doesn't is paid
+        # nothing any more, and forgets how to beat blinds
         RewardTemplate.MILESTONE_FADE: dataclasses.replace(_MILESTONE, fade_end=0.5),
         RewardTemplate.BLIND_POTENTIAL: RewardSpec(win=1.0, potential=0.5),
     },
-    RewardTemplate.MILESTONE_FADE,
+    RewardTemplate.MILESTONE,
 )
 
 CREDITS = Family(

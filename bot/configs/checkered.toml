@@ -13,7 +13,7 @@ template = "checkered_white"
 template = "balatrobot"      # only the moves BalatroBot can make
 
 [reward]
-template = "milestone_fade"  # PRNT's reward, whose progress part is gone by half-way
+template = "milestone"       # PRNT's reward: wins, and a little for each blind
 
 [credit]
 template = "two_timescale"   # strategy and tactics credited separately

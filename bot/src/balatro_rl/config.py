@@ -6,7 +6,7 @@ A config is a TOML file (`configs/`). Every section is optional:
     decisions = 50_000_000        # training length
 
     [reward]
-    template = "milestone_fade"   # a member of templates.RewardTemplate
+    template = "milestone"        # a member of templates.RewardTemplate
     win = 5.0                     # and what to change in it
 
     [[stage]]                     # later stages of training, each until `until` decisions

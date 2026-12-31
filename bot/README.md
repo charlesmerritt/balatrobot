@@ -53,7 +53,7 @@ setup = { template = "all_decks_white" }
 | ------------- | ----------------------------------------------- | ---------------------------------------------------------------------------- |
 | `setup`       | Decks and stakes                                | `checkered_white` (default), `red_white`, `all_decks_white`, ...             |
 | `rules`       | Moves on offer, facts shown, limits             | `balatrobot` (default), `balatrobot_1_5_2`, `vanilla`, `prnt`, `no_previews` |
-| `reward`      | What each event pays, and when progress fades   | `milestone_fade` (default), `milestone`, `win_only`, ...                     |
+| `reward`      | What each event pays, and when progress fades   | `milestone` (default), `milestone_fade`, `win_only`, ...                     |
 | `credit`      | How a result reaches earlier decisions          | `two_timescale` (default), `two_timescale_blind`, `single_chain`             |
 | `model`       | The network's size                              | `entity_base` (default), `entity_tiny` to `entity_large`, `prnt`             |
 | `value`       | How the critics express an estimate             | `hl_gauss` (default), `scalar`                                               |

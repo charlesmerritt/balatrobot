@@ -83,6 +83,10 @@ separately, and **no heuristics**. ADRs 0004 to 0007 say why and what was reject
 - [ ] A full training run on a GPU, then ≥ 500 fresh-seed games in Balatro. What exists is a
     learning check: 55,000 parameters on two CPU threads went from 0.02 to 8.3 blinds per game in
     200,000 decisions, starting from random play.
+- [x] The default reward is `milestone`, PRNT's own. `milestone_fade`, the default before, stops paying for blinds
+    half-way. In a learning check of 400,000 decisions the policy had not won by then and forgot what it knew:
+    8 blinds a game at 240,000 decisions, 1 at the end. With `milestone` it reached 12. That is one run of each,
+    with 55,000 parameters. Fade only once a policy wins.
 - [ ] The studies at full size, on a GPU: `scripts/study.py rewards` first, then `previews`, `credit` and
     `moves`.
 
