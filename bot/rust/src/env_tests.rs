@@ -804,9 +804,9 @@ fn a_forced_card_can_always_come_back() {
     assert!(mask[..2 * NUM_SUBSETS].iter().any(|&m| m != 0));
 }
 
-/// The mod wants Cerulean Bell's card named among those that a consumable takes.
+/// Cerulean Bell's card is one of those that a consumable takes, so it has to be within reach.
 #[test]
-fn a_request_names_the_forced_card() {
+fn a_forced_card_is_always_among_the_targets() {
     let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
     env.step(ACT_SELECT_BLIND);
     let op = serde_json::json!({"op": "add", "key": "c_strength"});
@@ -824,12 +824,93 @@ fn a_request_names_the_forced_card() {
         .forced_selection = true;
     env.clear_free_moves();
     let used = env.game.gs.areas.consumables().len() - 1;
-    env.step(ACT_USE_CONSUMABLE_START + used);
-    env.step(ACT_TARGET_CARD_START);
+    let mut mask = [0u8; ACTION_DIM];
+    env.write_action_mask(&mut mask);
+    assert_eq!(mask[ACT_USE_CONSUMABLE_START + used], 0);
+    assert!(!env.step(ACT_SWAP_HAND_RIGHT_START + 14).refused);
+    assert!(!env.step(ACT_USE_CONSUMABLE_START + used).refused);
+    assert!(!env.step(ACT_TARGET_CARD_START).refused);
     let (method, params) = env.bot_request(ACT_CONFIRM_TARGET).unwrap().unwrap();
     assert_eq!(method, "use");
     let params: serde_json::Value = serde_json::from_str(&params).unwrap();
-    assert_eq!(params["cards"], serde_json::json!([0, 16]));
+    assert_eq!(params["cards"], serde_json::json!([0, 15]));
+}
+
+/// Aura takes no card with an edition: with such a card forced, choosing would never get anywhere.
+#[test]
+fn aura_is_not_offered_for_a_forced_card_it_refuses() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+    env.step(ACT_SELECT_BLIND);
+    let op = serde_json::json!({"op": "add", "key": "c_aura"});
+    env.game.apply_setup_op(&op).unwrap();
+    let aura = ACT_USE_CONSUMABLE_START + env.game.gs.areas.consumables().len() - 1;
+    let mut mask = [0u8; ACTION_DIM];
+    let foil = Some(jackdaw_core::card::Edition::new(EditionKind::Foil));
+    for (edition, facing, offered) in [
+        (None, Facing::Front, 1),
+        (foil, Facing::Front, 0),
+        (None, Facing::Back, 0),
+    ] {
+        let card = env.game.gs.areas.hand_mut().into_at(2);
+        card.ability.forced_selection = true;
+        (card.edition, card.facing) = (edition, facing);
+        env.clear_free_moves();
+        env.write_action_mask(&mut mask);
+        assert_eq!(mask[aura], offered);
+    }
+}
+
+/// A run can make more free moves than the critic's range has room for.
+#[test]
+fn only_so_many_free_moves_are_charged() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+    env.step(ACT_SELECT_BLIND);
+    env.free_moves_charged = CHARGED_FREE_MOVES - 1;
+    let paid = |r: StepResult| r.reward.progress;
+    assert_eq!(paid(env.step(ACT_SWAP_HAND_RIGHT_START)), -0.001);
+    assert_eq!(paid(env.step(ACT_SWAP_HAND_RIGHT_START + 1)), 0.0);
+    env.reset(None, None, None);
+    env.step(ACT_SELECT_BLIND);
+    assert_eq!(paid(env.step(ACT_SWAP_HAND_RIGHT_START)), -0.001);
+}
+
+/// A copy sorts by the suit it had before, which the player can't see on it.
+#[test]
+fn a_sort_does_not_tell_copies_apart() {
+    let seen = |before: Suit, mode: usize| {
+        let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+        env.step(ACT_SELECT_BLIND);
+        env.step(ACT_SORT_HAND_SUIT);
+        let hand = env.game.gs.areas.hand_mut();
+        let mut base = hand.into_at(0).base.unwrap();
+        let of = |suit: Suit| {
+            (0..52)
+                .map(|k| set_base(None, CardId(k), true))
+                .find(|b| b.suit == suit)
+                .unwrap()
+                .suit_nominal_original
+        };
+        for (i, suit) in [(0, Suit::Hearts), (1, before)] {
+            let card = env.game.gs.areas.hand_mut().into_at(i);
+            base.suit_nominal_original = of(suit);
+            card.base = Some(base);
+        }
+        env.clear_free_moves();
+        let ids = env.game.gs.areas.ids(AreaId::Hand).to_vec();
+        let (mut a, mut b) = (Buffers::new(), Buffers::new());
+        a.write(&mut env);
+        assert!(!env.step(mode).refused);
+        b.write(&mut env);
+        let now = env.game.gs.areas.ids(AreaId::Hand);
+        let at = |id: u32| now.iter().position(|&i| i == id);
+        let turned = at(ids[0]) > at(ids[1]);
+        (a.all(), b.all(), turned)
+    };
+    for mode in [ACT_SORT_HAND_SUIT, ACT_SORT_HAND_RANK] {
+        let (clubs, spades) = (seen(Suit::Clubs, mode), seen(Suit::Spades, mode));
+        assert!(clubs.2 != spades.2, "the sort did the same to both");
+        assert!(clubs.0 == spades.0 && clubs.1 == spades.1);
+    }
 }
 
 /// Steamodded gives a Negative joker in a pack no button when there are more jokers than slots.

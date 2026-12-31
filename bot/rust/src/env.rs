@@ -19,7 +19,7 @@ use crate::constants::*;
 use crate::moves::{CardUse, Move, decode};
 use crate::obs::{ObsOut, TargetSelectView, encode_obs};
 use crate::preview::{Scratch, compute_play_previews};
-use crate::reward::{Outcome, Reward, RewardSpec, StepEvents, reward};
+use crate::reward::{CHARGED_FREE_MOVES, Outcome, Reward, RewardSpec, StepEvents, reward};
 
 /// Vanilla's seed alphabet: digits 1-9 and A-Z without O.
 const SEED_ALPHABET: &[u8] = b"123456789ABCDEFGHIJKLMNPQRSTUVWXYZ";
@@ -176,20 +176,29 @@ fn order_hash(joker_ids: &[u32], hand_names: &[u64]) -> u64 {
     h
 }
 
-/// What the player sees of a card that it can't tell from others like it, or None if it can: every
-/// face-down card looks the same, and a Stone Card doesn't show what it was before.
-fn disguise(c: &Card) -> Option<u64> {
+/// What the player sees of a playing card. Two cards with the same look can't be told apart: any two
+/// face-down cards, Stone Cards whatever they were before, or a card and its copy.
+fn look(c: &Card) -> u64 {
     let forced = u64::from(c.ability.forced_selection);
     if c.facing == Facing::Back {
-        Some(forced)
-    } else if c.is_stone() {
-        let edition = c.edition.map_or(0, |e| 1 + e.kind as u64);
-        let seal = c.seal.map_or(0, |s| 1 + s as u64);
-        let bonus = u64::from(c.ability.perma_bonus as u32);
-        Some(2 | forced | u64::from(c.debuff) << 2 | edition << 3 | seal << 8 | bonus << 16)
-    } else {
-        None
+        return forced;
     }
+    let front = face(c).map_or(0, |f| 1 + u64::from(f.0));
+    let edition = c.edition.map_or(0, |e| 1 + e.kind as u64);
+    let seal = c.seal.map_or(0, |s| 1 + s as u64);
+    let bonus = u64::from(c.ability.perma_bonus as u16);
+    2 | forced
+        | u64::from(c.debuff) << 2
+        | edition << 3
+        | seal << 6
+        | front << 9
+        | u64::from(c.center.0) << 16
+        | bonus << 32
+}
+
+/// The suit and rank a card shows. A Stone Card shows none.
+fn face(c: &Card) -> Option<CardId> {
+    c.base.filter(|_| !c.is_stone()).map(|b| b.front)
 }
 
 /// Whether the run counts as won.
@@ -218,6 +227,8 @@ pub struct SingleEnv {
     rng_state: u64,
     step_count: u32,
     free_moves_used: u8,
+    /// Free moves in this run that the reward counted.
+    free_moves_charged: u32,
     target_cancels: u8,
     visited_orders: Vec<u64>,
     /// The hand cards by their sort id, under the names that the player can give them.
@@ -245,6 +256,7 @@ impl SingleEnv {
             rng_state,
             step_count: 0,
             free_moves_used: 0,
+            free_moves_charged: 0,
             target_cancels: 0,
             visited_orders: Vec::with_capacity(16),
             names: Vec::with_capacity(16),
@@ -287,6 +299,7 @@ impl SingleEnv {
 
     fn begin_episode(&mut self) {
         self.step_count = 0;
+        self.free_moves_charged = 0;
         self.pending = None;
         self.blinds_cleared = 0;
         self.blinds_passed = Self::blinds_before(&self.game.gs);
@@ -414,28 +427,22 @@ impl SingleEnv {
 
     // ---- Free moves -------------------------------------------------------------------------
 
-    /// Name the hand cards. Those that look alike are numbered from the left, so the names hold no more
-    /// than the player sees. It can follow a card that it moves itself, but not through a sort, which
-    /// puts them in the order of what they are: the names are given again then.
+    /// Name the hand cards by their looks. Those that look alike are numbered from the left, so the names
+    /// hold no more than the player sees. It can follow a card that it moves itself, but not through a
+    /// sort, which knows more of a card than it shows: the names are given again then.
     fn name_hand(&mut self) {
         let hand = self.game.gs.areas.hand();
         self.names.clear();
         for c in hand.iter() {
-            let name = match disguise(c) {
-                None => u64::from(c.sort_id),
-                Some(look) => {
-                    let alike = hand.iter().take(self.names.len());
-                    let number = alike.filter(|&b| disguise(b) == Some(look)).count() as u64;
-                    1 << 63 | look << 8 | number
-                }
-            };
-            self.names.push((c.sort_id, name));
+            let before = hand.iter().take(self.names.len());
+            let number = before.filter(|&b| look(b) == look(c)).count() as u64;
+            self.names.push((c.sort_id, look(c) << 8 | number));
         }
     }
 
     fn name_of(&self, c: &Card) -> u64 {
         let known = self.names.iter().find(|(id, _)| *id == c.sort_id);
-        known.map_or(u64::from(c.sort_id), |&(_, name)| name)
+        known.map_or(look(c) << 8, |&(_, name)| name)
     }
 
     /// The order of the jokers and of the hand, as far as the player can tell the cards apart.
@@ -503,12 +510,15 @@ impl SingleEnv {
     }
 
     /// Whether sorting is worth offering: once for each order. Whether it would move a face-down
-    /// card, or two Stone Cards, which sort by what they were before, is not for the player to
-    /// know. With such cards in hand each sort is offered once.
+    /// card is not for the player to know, nor in which order it puts two Stone Cards or two cards
+    /// of the same suit and rank: that hangs on the suit they had first. With such cards in hand each
+    /// sort is offered once.
     fn can_sort(&self, mode: HandSort) -> bool {
         let hand = self.game.gs.areas.hand();
-        let stones = hand.iter().filter(|c| c.is_stone()).count();
-        if stones > 1 || hand.iter().any(|c| c.facing == Facing::Back) {
+        let mut faces: Vec<Option<CardId>> = hand.iter().map(face).collect();
+        faces.sort_by_key(|f| f.map(|f| f.0));
+        let same = faces.windows(2).any(|w| w[0] == w[1]);
+        if same || hand.iter().any(|c| c.facing == Facing::Back) {
             return !self.sorted[usize::from(mode == HandSort::SuitDesc)];
         }
         let mut keyed: Vec<(f64, u64)> = hand
@@ -776,12 +786,7 @@ impl SingleEnv {
             {
                 mask[ACT_SELL_CONSUMABLE_START + i] = 1;
             }
-            let has_target = !is_aura(c.center)
-                || areas
-                    .hand()
-                    .iter()
-                    .any(|h| h.facing == Facing::Front && h.edition.is_none());
-            if has_target
+            if self.can_aim(c)
                 && self.game.consumable_usable(c.sort_id, true)
                 && self
                     .probe_use(i, c.sort_id)
@@ -792,6 +797,19 @@ impl SingleEnv {
         }
         if free && self.bot_can(&Action::SwapJokersRight(0)) {
             self.mark_joker_swaps(mask);
+        }
+    }
+
+    /// Whether a consumable that needs hand cards can be given some that the player knows it takes.
+    /// Cerulean Bell's card is always one of them. Past the last card that can be chosen, it has to
+    /// come back first.
+    fn can_aim(&self, c: &Card) -> bool {
+        let hand = self.game.gs.areas.hand();
+        let takes = |h: &Card| h.facing == Facing::Front && h.edition.is_none();
+        match self.forced_card() {
+            _ if self.game.selection_size(c.sort_id).is_none() => true,
+            Some(f) => f < MAX_HAND_TOKENS && (!is_aura(c.center) || takes(hand.at(f))),
+            None => !is_aura(c.center) || hand.iter().any(takes),
         }
     }
 
@@ -913,17 +931,7 @@ impl SingleEnv {
     pub fn bot_request(&self, id: usize) -> Result<Option<(String, String)>, String> {
         match self.resolve(id) {
             Resolved::Refused => Err(format!("move {id} means nothing here")),
-            Resolved::Engine { mut action, .. } => {
-                // the game adds Cerulean Bell's card by itself, the mod wants it named
-                if let Action::UseConsumable {
-                    targets: Some(t), ..
-                } = &mut action
-                    && let Some(f) = self.forced_card()
-                    && self.spec.legality == Legality::Balatrobot
-                    && !t.contains(&f)
-                {
-                    t.push(f);
-                }
+            Resolved::Engine { action, .. } => {
                 // the two moves BalatroBot 1.5.2 has no request for
                 match action {
                     Action::RerollBoss => return Ok(Some(("reroll".into(), "{}".into()))),
@@ -991,7 +999,9 @@ impl SingleEnv {
             }
             Resolved::Refused => unreachable!("legal move {id} means nothing"),
         }
+        let charged = free_move && self.free_moves_charged < CHARGED_FREE_MOVES;
         if free_move {
+            self.free_moves_charged += u32::from(charged);
             self.free_moves_used = self.free_moves_used.saturating_add(1);
             self.record_order();
         } else if self.pending.is_none() {
@@ -1017,7 +1027,7 @@ impl SingleEnv {
             &StepEvents {
                 blind_cleared: cleared,
                 boss_cleared: cleared && was_boss,
-                free_move,
+                free_move: charged,
                 outcome,
                 round_progress: gs.chips / target,
                 passed_before,

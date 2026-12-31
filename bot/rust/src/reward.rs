@@ -10,6 +10,10 @@ use serde::Deserialize;
 /// Blinds between the start of a run and its win.
 pub const BLINDS_TO_WIN: f64 = 24.0;
 
+/// The most free moves that `free_move` pays or charges for in a run, about as many as a long one
+/// makes. It keeps every return in the range the critic can give.
+pub const CHARGED_FREE_MOVES: u32 = 300;
+
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RewardSpec {
@@ -23,7 +27,8 @@ pub struct RewardSpec {
     pub boss_bonus: f32,
     /// Losing, times how much of the last blind's target was scored (0 to 0.99).
     pub loss_progress: f32,
-    /// Each free move (reordering cards or jokers, cancelling a target choice).
+    /// Each free move (reordering cards or jokers, cancelling a target choice), up to
+    /// `CHARGED_FREE_MOVES` in a run.
     pub free_move: f32,
     /// Potential-based shaping: `c * blinds passed / 24` is paid as the run advances and taken
     /// back when it ends, so it never changes which strategy is best.

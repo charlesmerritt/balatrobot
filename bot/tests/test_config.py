@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+from balatro_rl import _core
 from balatro_rl.config import build, from_plain, load
 from balatro_rl.env import VecEnv
 from balatro_rl.templates import (
@@ -206,6 +207,8 @@ def test_settings_that_can_t_work_are_refused_before_training(raw, why):
 
 
 def test_every_return_is_in_the_critics_range():
+    fidget = build({"reward": {"template": "win_only", "free_move": -0.1}})
+    assert fidget.value_range()[0] <= -0.1 * _core.CHARGED_FREE_MOVES
     lossy = build({"reward": {"template": "win_only", "loss_progress": -2.0}})
     assert lossy.value_range()[0] <= -2.0
     long = build({"reward": {"template": "milestone"}}).value_range()

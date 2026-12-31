@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, ClassVar, get_args, get_origin, get_type_hints
 
+from balatro_rl import _core
+
 
 class ConfigError(ValueError):
     """An experiment config that cannot be used, and why."""
@@ -194,8 +196,7 @@ class RewardSpec:
         most = 20 * max(small, 0.0) + 10 * max(boss, 0.0)
         least = 20 * min(small, 0.0) + 10 * min(boss, 0.0)
         swing = abs(self.potential)
-        # about as many reorderings as a long run makes
-        fidget = 300 * self.free_move
+        fidget = _core.CHARGED_FREE_MOVES * self.free_move
         lost = [self.loss, self.loss + self.loss_progress]
         lo = min(0.0, *lost) + least + min(fidget, 0.0) - swing
         hi = max(self.win, 0.0, *lost) + most + max(fidget, 0.0) + swing
