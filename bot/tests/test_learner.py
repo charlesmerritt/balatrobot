@@ -208,6 +208,9 @@ def test_the_games_played_are_the_streams(tmp_path):
     assert a.env.snapshot(0) == b.env.snapshot(0)
     first = Trainer(exp, tmp_path, device="cpu", echo=print)
     first.save()
+    with pytest.raises(ConfigError, match="training already"):
+        Trainer(exp, tmp_path, device="cpu", resume=True, echo=print)
+    first.lock.close()
     again = Trainer(exp, tmp_path, device="cpu", resume=True, echo=print)
     assert again.games == first.games
     assert again.env.snapshot(0) == first.env.snapshot(0)
@@ -237,6 +240,7 @@ def test_a_run_trains_evaluates_stops_and_resumes(tmp_path):
     first = Trainer(exp, tmp_path, device="cpu", threads=2, echo=quiet)
     calls = iter([False, False, True])
     first.run(stop=lambda: next(calls))
+    first.lock.close()
     rd = tmp_path / "rl/tiny"
     assert first.version == 2 and (rd / "best.pt").exists()
     assert [m["decisions"] for m in lines(rd / "metrics.jsonl")] == [128, 256]
@@ -364,6 +368,7 @@ def test_a_resumed_run_draws_new_random_numbers(tmp_path):
     first = torch.rand(4)
     t.step()
     t.save()
+    t.lock.close()
     Trainer(exp, tmp_path, device="cpu", resume=True, echo=quiet)
     assert not torch.equal(first, torch.rand(4))
 
@@ -412,8 +417,11 @@ def test_every_stage_trains_before_the_time_is_over(tmp_path, monkeypatch):
         return line
 
     monkeypatch.setattr(Trainer, "step", slow)
-    calls = iter([False])
-    Trainer(exp, tmp_path, **options).run(lambda: next(calls, True))
+    for resume in (False, True):  # one stage each, then the rest
+        calls = iter([False])
+        t = Trainer(exp, tmp_path, resume=resume, **options)
+        t.run(lambda calls=calls: next(calls, True))
+        t.lock.close()
     again = Trainer(exp, tmp_path, resume=True, **options)
     again.run()
     assert seen == [1, 2, 3] and again.finished

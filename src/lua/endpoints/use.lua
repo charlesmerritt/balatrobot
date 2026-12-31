@@ -201,7 +201,17 @@ return {
     end
 
     -- Step 7: Game-Level Validation (e.g. try to use Familiar Spectral when G.hand is not available)
+    -- A refused request leaves no card selected
+    local function deselect()
+      if requires_cards then
+        for i = #G.hand.highlighted, 1, -1 do
+          G.hand:remove_from_highlighted(G.hand.highlighted[i], true)
+        end
+      end
+    end
+
     if not consumable_card:can_use_consumeable() then
+      deselect()
       send_response({
         message = "Consumable '" .. consumable_card.ability.name .. "' cannot be used at this time",
         name = BB_ERROR_NAMES.NOT_ALLOWED,
@@ -211,6 +221,7 @@ return {
 
     -- Step 8: Space Check (not tested)
     if consumable_card:check_use() then
+      deselect()
       send_response({
         message = "Cannot use consumable '" .. consumable_card.ability.name .. "': insufficient space",
         name = BB_ERROR_NAMES.NOT_ALLOWED,

@@ -956,7 +956,7 @@ function renderVerdict(v) {
     h('span', { text: String(vd.text || '').replace(/^[^:]+:\s*/, '') }));
   const c = v.cmp;
   const parts = [];
-  if (c) parts.push(`First ${c.k} → last ${c.k} greedy games${S.ancestors && v.d.lineage.length > 1 ? ' of the lineage' : ''}: ${pct(c.first)} → ${pct(c.last)} (${signed(c.diff)} points, 95% CI ${signed(c.lo)} to ${signed(c.hi)}).`);
+  if (c) parts.push(`First ${c.k_first} → last ${c.k} greedy games${S.ancestors && v.d.lineage.length > 1 ? ' of the lineage' : ''}: ${pct(c.first)} → ${pct(c.last)} (${signed(c.diff)} points, 95% CI ${signed(c.lo)} to ${signed(c.hi)}).`);
   const samp = v.updates.filter((u) => num(u.r200)), cur = v.curve[v.curve.length - 1];
   if (samp.length && cur) {
     const gap = cur.p - samp[samp.length - 1].r200;
@@ -1561,7 +1561,8 @@ function renderSurvival(v) {
   if (!sv || !sv.last) { $('#surv-hint').textContent = 'No greedy eval games yet.'; return; }
   const cmp = !!sv.first;
   $('#surv-hint').textContent = cmp
-    ? `The first ${sv.k} vs the last ${sv.k} greedy games${S.ancestors && v.d.lineage.length > 1 ? ' of the lineage' : ''}; band: 95% interval of the last ${sv.k}.`
+    ? `The first ${sv.k_first} vs the last ${sv.k} greedy games${S.ancestors && v.d.lineage.length > 1 ? ' of the lineage' : ''}; band: 95% interval of the last ${sv.k}.`
+    : L.by_evaluation ? `The last evaluation, ${sv.k} greedy games (a comparison needs two evaluations of 30).`
     : `All ${sv.k} greedy games so far (a comparison needs 60).`;
   const cats = sv.last;
   const W = Math.max(260, box.clientWidth), H = 240, m = { l: 44, r: 64, t: 12, b: 28 };
@@ -1577,7 +1578,7 @@ function renderSurvival(v) {
   const path = (rows, key) => rows.map((c, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(c[key]).toFixed(1)}`).join('');
   s('path', { class: 'band', d: path(cats, 'hi') + cats.slice().reverse().map((c, j) => `L${X(cats.length - 1 - j).toFixed(1)},${Y(c.lo).toFixed(1)}`).join('') + 'Z' }, svg);
   const series = [];
-  if (cmp) series.push({ rows: sv.first, cls: 'first', label: `first ${sv.k}` });
+  if (cmp) series.push({ rows: sv.first, cls: 'first', label: `first ${sv.k_first}` });
   series.push({ rows: cats, cls: '', label: `last ${sv.k}` });
   const ends = [];
   for (const sr of series) {
@@ -1596,7 +1597,7 @@ function renderSurvival(v) {
     s('rect', { class: 'col-hit', x: X(i) - band / 2, y: m.t, width: band, height: H - m.t - m.b }, g);
     const what = c.ante ? `reached ante ${c.ante}` : 'won';
     tipOn(g, () => [['v', pct(c.p)], ['r', `last ${sv.k}: ${c.hits}/${c.n} ${what} · 95% CI ${pct(c.lo, 0)}–${pct(c.hi, 0)}`],
-      ...(cmp ? [['r', `first ${sv.k}: ${pct(sv.first[i].p)} (${signed(c.p - sv.first[i].p)} points)`]] : [])]);
+      ...(cmp ? [['r', `first ${sv.k_first}: ${pct(sv.first[i].p)} (${signed(c.p - sv.first[i].p)} points)`]] : [])]);
   });
   box.append(svg);
 }
@@ -1606,7 +1607,7 @@ function renderDepth(v) {
   box.replaceChildren();
   if (!pts.length) { $('#depth-hint').textContent = 'No greedy eval games yet.'; return; }
   const last = pts[pts.length - 1];
-  $('#depth-hint').textContent = `Mean of the last ${L.k} greedy games at each point (24 = a win); band: 95% interval. Latest ${last.m.toFixed(1)} of 24.`;
+  $('#depth-hint').textContent = `Mean of ${L.by_evaluation ? 'each evaluation' : `the last ${L.k} greedy games at each point`} (24 = a win); band: 95% interval. Latest ${last.m.toFixed(1)} of 24.`;
   const W = Math.max(260, box.clientWidth), H = 240, m = { l: 36, r: 12, t: 12, b: 28 };
   const pw = W - m.l - m.r;
   const X = linScale(v.lo, v.hi, m.l, m.l + pw);

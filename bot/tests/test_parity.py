@@ -282,7 +282,7 @@ def test_refusals_are_the_mod_s():
     jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": "TEST123"})
     for method, params in (*cases._TO_SHOP, cases._RICH):
         jackdaw.handle(method, params)
-    for method, params in cases._add("c_aura", "c_strength"):
+    for method, params in cases._add("c_aura", "c_strength", "j_joker", "j_joker"):
         jackdaw.handle(method, params)
     for method, params, code in (
         ("buy", {"pack": 0, "use": True}, BAD_REQUEST),
@@ -290,10 +290,14 @@ def test_refusals_are_the_mod_s():
         ("buy", {"card": 0, "use": 1}, BAD_REQUEST),
         ("next_round", {}, 0),
         ("rearrange", {"consumables": [True, False]}, None),
+        ("rearrange", {"jokers": [True, False]}, None),
         ("rearrange", {"consumables": [1, 0], "note": 1}, 0),
         ("select", {}, 0),
         ("use", {"consumable": 0, "cards": [1, 1]}, BAD_REQUEST),  # Strength
         ("use", {"consumable": 1, "cards": [2, 2]}, BAD_REQUEST),  # Aura
+        ("use", {"consumable": 1, "cards": [1, 2]}, BAD_REQUEST),
+        ("use", {"consumable": 1, "cards": [99]}, BAD_REQUEST),
+        ("use", {"consumable": 1, "cards": [[1]]}, BAD_REQUEST),
         ("use", {"consumable": 1}, BAD_REQUEST),
         ("use", {"consumable": 0, "cards": [1, 2]}, 0),
         ("use", {"consumable": 0, "cards": [2]}, 0),

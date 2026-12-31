@@ -10,7 +10,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import numpy as np
 import torch
@@ -22,7 +22,7 @@ from balatro_rl.evaluate import play_seeds
 from balatro_rl.learner import Batch, advantages, play, update
 from balatro_rl.model import EntityPolicy, parameter_count
 from balatro_rl.optim import Average, Optimizers
-from balatro_rl.runlog import RunLog, code_version, study_of
+from balatro_rl.runlog import RunLog, code_version, hold_run, study_of
 from balatro_rl.seeds import dev_seeds
 
 # How often a playable checkpoint is kept, in updates.
@@ -55,9 +55,11 @@ class Trainer:
         hours: float | None = None,
         games: int | None = None,
         study: str | None = None,
+        lock: IO | None = None,
         echo: Callable[[str], None] = print,
     ) -> None:
         self.exp, self.threads, self.echo = exp, threads, echo
+        self.lock = lock or hold_run(runs, exp.name)
         # with `hours`, training lasts that long instead of `exp.decisions`, and stages, fades and
         # learning rates follow the time
         self.hours, self.seconds = hours, 0.0

@@ -724,12 +724,15 @@ class RunStore:
             if in_jackdaw:
                 # every evaluation plays the same seeds, so none is pooled with another
                 pool = None
-                k = sum(g.get("version") == games[-1].get("version") for g in games)
+                evals = stats.evaluations(lineage_games)
+                k = len(evals[-1]) if evals else 0
             own = [g for g in lineage_games if g["run"] == name]
-            tr_all, tr_own = stats.trend(lineage_games), stats.trend(own)
+            tr_all = stats.trend(lineage_games, in_jackdaw)
+            tr_own = stats.trend(own, in_jackdaw)
             calib = self._records(self._run_dir(name) / "metrics.jsonl", _slim_calib)
             learning = {
                 "k": k,
+                "by_evaluation": in_jackdaw,
                 "curve": stats.rolling_curve(lineage_games, pool),
                 "curve_run": stats.rolling_curve(own, pool),
                 "trend": tr_all,

@@ -95,11 +95,27 @@ def rolling_curve(games: list[dict], k: int | None) -> list[dict]:
     return out
 
 
-def trend(games: list[dict]) -> dict | None:
-    """Least-squares line through the 0/1 outcomes against training progress: slope per 1,000 training games."""
-    pts = [(g["x"], 1.0 if g["won"] else 0.0) for g in games if g.get("x") is not None]
+def _t975(df: int) -> float:
+    """The 97.5% point of Student's t, near enough for three degrees of freedom or more."""
+    z = Z
+    return z + (z**3 + z) / (4 * df) + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * df**2)
+
+
+def trend(games: list[dict], by_evaluation: bool = False) -> dict | None:
+    """Least-squares line through the 0/1 outcomes against training progress: slope per 1,000 training games.
+
+    `by_evaluation`: through the win rate of each evaluation. Games on the same seeds are no independent
+    draws, so how the evaluations scatter says how sure the slope is."""
+    games = [g for g in games if g.get("x") is not None]
+    if by_evaluation:
+        pts = [
+            (mean(g["x"] for g in e), mean(bool(g["won"]) for g in e))
+            for e in evaluations(games)
+        ]
+    else:
+        pts = [(g["x"], 1.0 if g["won"] else 0.0) for g in games]
     n = len(pts)
-    if n < 30:
+    if len(games) < 30 or n < 5:
         return None
     mx = sum(x for x, _ in pts) / n
     my = sum(y for _, y in pts) / n
@@ -109,14 +125,14 @@ def trend(games: list[dict]) -> dict | None:
     b = sum((x - mx) * (y - my) for x, y in pts) / sxx
     a = my - b * mx
     s2 = sum((y - a - b * x) ** 2 for x, y in pts) / max(1, n - 2)
-    se = math.sqrt(s2 / sxx)
+    half = (_t975(n - 2) if by_evaluation else Z) * math.sqrt(s2 / sxx)
     return {
-        "n": n,
+        "n": len(games),
         "a": a,
         "b": b,
         "per_1k": b * 1000,
-        "lo": (b - Z * se) * 1000,
-        "hi": (b + Z * se) * 1000,
+        "lo": (b - half) * 1000,
+        "hi": (b + half) * 1000,
         "x0": min(x for x, _ in pts),
         "x1": max(x for x, _ in pts),
     }
@@ -132,6 +148,7 @@ def compare(games: list[dict], k: int | None) -> dict | None:
     half = Z * math.sqrt(pa * (1 - pa) / na + pb * (1 - pb) / nb)
     return {
         "k": nb,
+        "k_first": na,
         "first": pa,
         "last": pb,
         "diff": pb - pa,
@@ -208,11 +225,21 @@ def compare_survival(games: list[dict], k: int | None) -> dict | None:
     if ends is None:
         last = evaluations(games)[-1:] if k is None else [games]
         return (
-            {"k": len(last[0]), "first": None, "last": survival(last[0])}
+            {
+                "k": len(last[0]),
+                "k_first": None,
+                "first": None,
+                "last": survival(last[0]),
+            }
             if games
             else None
         )
-    return {"k": len(ends[1]), "first": survival(ends[0]), "last": survival(ends[1])}
+    return {
+        "k": len(ends[1]),
+        "k_first": len(ends[0]),
+        "first": survival(ends[0]),
+        "last": survival(ends[1]),
+    }
 
 
 def depth_curve(games: list[dict], k: int | None) -> list[dict]:

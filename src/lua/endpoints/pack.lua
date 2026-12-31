@@ -278,6 +278,10 @@ endpoint = {
       if card.ability and card.ability.consumeable and not select_to then
         local full = card.ability.name == "Ankh" and #G.jokers.cards >= G.jokers.config.card_limit
         if full or not card:can_use_consumeable(true, true) then
+          -- a refused request leaves no card selected
+          for i = G.hand and #G.hand.highlighted or 0, 1, -1 do
+            G.hand:remove_from_highlighted(G.hand.highlighted[i], true)
+          end
           send_response({
             message = string.format(
               "Card '%s' cannot be used now%s",

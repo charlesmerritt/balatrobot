@@ -464,6 +464,13 @@ impl SingleEnv {
             }
             ids.swap(i - 1, i);
         }
+        // A forced card past the window blocks every play, so its way back is always open. It can't
+        // go round in circles: moving it out takes one of the free moves.
+        if let Some(f) = self.forced_card()
+            && (HAND_WINDOW..MAX_HAND_TOKENS).contains(&f)
+        {
+            mask[ACT_SWAP_HAND_RIGHT_START + f - 1] = 1;
+        }
     }
 
     /// Whether sorting is worth offering: once for each order. Whether it would move a face-down

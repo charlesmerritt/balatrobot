@@ -100,16 +100,23 @@ def _negative_over(game: Game, area: str, index: Any) -> int | None:
     return jokers["count"] - jokers["limit"]
 
 
-def _check_cards(game: Game, cards: Any) -> None:
+def _indices(order: Any) -> bool:
+    return isinstance(order, list) and all(type(i) is int for i in order)
+
+
+def _check_cards(game: Game, cards: Any) -> list[int]:
     """What the mod asks of the hand cards given to a consumable that takes some."""
-    if not isinstance(cards, list) or not cards:
+    if not cards or not _indices(cards):
         raise Refused("the consumable requires card selection", BAD_REQUEST)
     if len(set(cards)) < len(cards):
         raise Refused("a card index is given twice", BAD_REQUEST)
     hand = game.to_dict()["areas"]["hand"]
+    if min(cards) < 0 or max(cards) >= len(hand):
+        raise Refused("a card index is out of range", BAD_REQUEST)
     forced = [i for i, c in enumerate(hand) if c["ability"]["forced_selection"]]
     if forced and forced[0] not in cards:
         raise Refused(f"card {forced[0]} is always selected")
+    return cards
 
 
 def _swaps(order: list[int]) -> list[Any]:
@@ -145,7 +152,8 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
     phase = game.phase.name
     elsewhere = phase in ("BLIND_SELECT", "ROUND_EVAL", "PACK_OPENING")
     # the mod ignores parameters it doesn't know, and false is as good as nothing
-    params = {k: v for k, v in params.items() if k in _TAKES.get(method, ())}
+    known = _TAKES.get(method, ())
+    params = {k: v for k, v in params.items() if k in known and v is not None}
     for flag in ("use", "skip"):
         if type(params.get(flag, False)) is not bool:
             raise Refused(f"{flag} must be true or false", BAD_REQUEST)
@@ -194,14 +202,17 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
             if key == "c_aura" or consumable_target_info(game, "consumables", i)[2]:
                 cards = params.get("cards")
                 if phase in ("SELECTING_HAND", "PACK_OPENING"):
-                    _check_cards(game, cards)
+                    cards = _check_cards(game, cards)
+                    if key == "c_aura" and len(cards) > 1:
+                        raise Refused("Aura takes one card", BAD_REQUEST)
             if elsewhere or (key == "c_aura" and phase == "SELECTING_HAND"):
                 return [UseConsumable(i, tuple(cards or ()) or None)]
         case "rearrange", {"jokers": [*order]} if given == {"jokers"} and phase in (
             "BLIND_SELECT",
             "ROUND_EVAL",
         ):
-            if sorted(order) == list(range(game.bot_view()["jokers"]["count"])):
+            held = list(range(game.bot_view()["jokers"]["count"]))
+            if _indices(order) and sorted(order) == held:
                 return _swaps(order)
     return None
 
@@ -212,9 +223,7 @@ def _reorder_consumables(game: Game, order: Any) -> bool:
     The snapshot leaves out that a joker shakes because it is ready, which no answer shows either."""
     snapshot = game.to_dict()
     held = snapshot["areas"]["consumables"]
-    if not isinstance(order, list) or any(type(i) is not int for i in order):
-        return False
-    if sorted(order) != list(range(len(held))):
+    if not _indices(order) or sorted(order) != list(range(len(held))):
         return False
     snapshot["areas"]["consumables"] = [held[i] for i in order]
     game.replace_state(snapshot)

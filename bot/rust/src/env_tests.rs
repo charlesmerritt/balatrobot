@@ -649,6 +649,35 @@ fn a_sort_does_not_tell_what_lies_face_down() {
     }
 }
 
+/// Cerulean Bell's card among Stone Cards that look alike, moved out of the window with the last free
+/// move: every other order counts as tried, and nothing can be played without it.
+#[test]
+fn a_forced_card_can_always_come_back() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+    env.step(ACT_SELECT_BLIND);
+    while env.game.gs.areas.hand().len() < 11 {
+        let card = env.game.gs.areas.remove(AreaId::Deck, 0);
+        env.game.gs.areas.push(AreaId::Hand, card);
+    }
+    let forced = 11 - 1 - env.spec.max_free_moves as usize;
+    for i in 0..11 {
+        let card = env.game.gs.areas.hand_mut().into_at(i);
+        card.set_ability(jackdaw_data::centers::M_STONE, 0.0);
+        card.ability.forced_selection = i == forced;
+    }
+    env.clear_free_moves();
+    for i in forced..10 {
+        assert!(!env.step(ACT_SWAP_HAND_RIGHT_START + i).refused);
+    }
+    assert_eq!(env.forced_card(), Some(10));
+    let mut mask = vec![0u8; ACTION_DIM];
+    env.write_action_mask(&mut mask);
+    assert_eq!(mask[ACT_SWAP_HAND_RIGHT_START + 9], 1);
+    assert!(!env.step(ACT_SWAP_HAND_RIGHT_START + 9).refused);
+    env.write_action_mask(&mut mask);
+    assert!(mask[..2 * NUM_SUBSETS].iter().any(|&m| m != 0));
+}
+
 /// Steamodded gives a Negative joker in a pack no button when there are more jokers than slots.
 #[test]
 fn a_negative_joker_brings_one_slot() {

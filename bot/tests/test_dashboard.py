@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from balatro_rl.dashboard import RunStore, make_server, serve_in_thread
+from balatro_rl.dashboard import RunStore, make_server, serve_in_thread, stats
 from balatro_rl.dashboard.data import JsonlTail, fill_clock_times, parent_run, wilson
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -383,12 +383,32 @@ def test_what_a_record_leaves_out_is_unknown(tmp_path: Path):
     learning = snap["learning"]
     for curve in ("curve", "curve_run", "depth"):
         assert [p["n"] for p in learning[curve]] == [150, 150]
-    assert (learning["compare"]["k"], learning["compare"]["diff"]) == (150, 0.0)
+    cmp = learning["compare"]
+    assert (cmp["k_first"], cmp["k"], cmp["diff"]) == (150, 150, 0.0)
+    assert (
+        learning["trend"] is None
+    )  # two evaluations make no trend, whatever they hold
     # and one evaluation says nothing about learning
     write_jsonl(tmp_path / "eval/rl_old_eval.jsonl", games[:150])
     snap = RunStore(tmp_path).snapshot("old")
     assert snap["learning"]["compare"] is None
     assert snap["learning"]["survival"]["first"] is None
+
+
+def test_a_trend_over_evaluations_is_as_sure_as_they_agree():
+    def played(rates: list[float]) -> list[dict]:
+        return [
+            {"x": 100.0 * v, "version": v, "won": i < 200 * p}
+            for v, p in enumerate(rates)
+            for i in range(200)
+        ]
+
+    steady = stats.trend(played([0.1, 0.15, 0.2, 0.25, 0.3]), by_evaluation=True)
+    assert steady and steady["lo"] > 0 and steady["per_1k"] == pytest.approx(0.5)
+    # it goes up and down more than 200 independent games would
+    games = played([0.1, 0.5, 0.1, 0.5, 0.3])
+    jumpy, naive = stats.trend(games, by_evaluation=True), stats.trend(games)
+    assert jumpy and naive and jumpy["lo"] < 0 < naive["lo"]
 
 
 def test_watch_a_game_api(runs: Path):

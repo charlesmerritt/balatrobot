@@ -1,8 +1,25 @@
-"""Telling one process from another that got its number later."""
+"""Keeping processes apart: which one a number belongs to, and one at a time where two would clash."""
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import IO
+
+
+def hold(path: Path) -> IO | None:
+    """Take a lock file until it is closed or the process ends, however it ends. None if it is taken."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    f = path.open("a")
+    try:
+        import fcntl
+    except ImportError:  # Windows has no such locks: there, nothing keeps two apart
+        return f
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
 
 
 def process_born(pid: int) -> int | None:

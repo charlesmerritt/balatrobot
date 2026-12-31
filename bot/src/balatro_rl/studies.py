@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import fcntl
 import json
 import math
 import secrets
@@ -25,7 +24,8 @@ from typing import Any
 from balatro_rl import checkpoint
 from balatro_rl.config import Experiment, apply_override, build
 from balatro_rl.evaluate import play_seeds
-from balatro_rl.runlog import is_training, study_of
+from balatro_rl.process import hold
+from balatro_rl.runlog import hold_run, study_of
 from balatro_rl.seeds import random_seed
 from balatro_rl.templates import ConfigError
 from balatro_rl.trainer import Trainer
@@ -190,11 +190,10 @@ def run(
 @contextlib.contextmanager
 def _alone(out: Path) -> Iterator[None]:
     """One process at a time: a second one would take a run that is training for one that stopped."""
-    with (out / "lock").open("w") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise ConfigError(f"{out} is being run already") from None
+    lock = hold(out / "lock")
+    if lock is None:
+        raise ConfigError(f"{out} is being run already")
+    with lock:
         yield
 
 
@@ -253,55 +252,57 @@ def _run(
             run_name = exp.name
             home = runs / "rl" / run_name
             hours = float(amount) if budget is Budget.HOURS else None
-            # The run's config says which study began it, by the games drawn for it. `train.py` writes
-            # a config of its own when it starts a run there.
-            mark, resume = str(training[s]), (home / "ckpt.pt").exists()
-            if home.exists() and any(home.iterdir()) and study_of(home) != mark:
-                raise ConfigError(f"{home} holds another run: choose another name")
-            if is_training(home):
-                raise ConfigError(f"{home} is training already")
-            if resume and checkpoint.load(home / "ckpt.pt").experiment != exp:
-                raise ConfigError(f"{home} holds another run: choose another name")
-            if not resume:  # stopped before its first checkpoint: nothing to go on from
-                shutil.rmtree(home, ignore_errors=True)
-            echo(f"{study}: {arm.name}, training seed {s}")
-            trainer = Trainer(
-                exp,
-                runs,
-                resume=resume,
-                hours=hours,
-                games=training[s],
-                study=mark,
-                echo=echo,
-                **options,
-            )
-            trainer.run(stop)
-            if not trainer.finished:
-                return results
-            setup = exp.stages[-1].setup
-            records = play_seeds(
-                trainer.player,
-                exp.env_spec(exp.stages[-1]),
-                setup.decks[0],
-                setup.stakes[0],
-                seeds,
-                envs=exp.evaluation.envs,
-                device=trainer.device,
-                threads=trainer.threads,
-            )
-            result = ArmResult(
-                arm=arm.name,
-                training_seed=s,
-                decisions=trainer.decisions,
-                hours=round(trainer.seconds / 3600, 4),
-                games=len(records),
-                wins=sum(r.won for r in records),
-                mean_blinds=round(mean(r.blinds for r in records), 3),
-                mean_ante=round(mean(r.ante for r in records), 3),
-            )
-            done.write_text(json.dumps(asdict(result)) + "\n")
-            results.append(result)
-            (out / "report.md").write_text(report(study, results, budget, amount))
+            with hold_run(runs, run_name) as lock:
+                # The run's config says which study began it, by the games drawn for it. `train.py` writes
+                # a config of its own when it starts a run there.
+                mark, resume = str(training[s]), (home / "ckpt.pt").exists()
+                if home.exists() and any(home.iterdir()) and study_of(home) != mark:
+                    raise ConfigError(f"{home} holds another run: choose another name")
+                if resume and checkpoint.load(home / "ckpt.pt").experiment != exp:
+                    raise ConfigError(f"{home} holds another run: choose another name")
+                if (
+                    not resume
+                ):  # stopped before its first checkpoint: nothing to go on from
+                    shutil.rmtree(home, ignore_errors=True)
+                echo(f"{study}: {arm.name}, training seed {s}")
+                trainer = Trainer(
+                    exp,
+                    runs,
+                    resume=resume,
+                    hours=hours,
+                    games=training[s],
+                    study=mark,
+                    lock=lock,
+                    echo=echo,
+                    **options,
+                )
+                trainer.run(stop)
+                if not trainer.finished:
+                    return results
+                setup = exp.stages[-1].setup
+                records = play_seeds(
+                    trainer.player,
+                    exp.env_spec(exp.stages[-1]),
+                    setup.decks[0],
+                    setup.stakes[0],
+                    seeds,
+                    envs=exp.evaluation.envs,
+                    device=trainer.device,
+                    threads=trainer.threads,
+                )
+                result = ArmResult(
+                    arm=arm.name,
+                    training_seed=s,
+                    decisions=trainer.decisions,
+                    hours=round(trainer.seconds / 3600, 4),
+                    games=len(records),
+                    wins=sum(r.won for r in records),
+                    mean_blinds=round(mean(r.blinds for r in records), 3),
+                    mean_ante=round(mean(r.ante for r in records), 3),
+                )
+                done.write_text(json.dumps(asdict(result)) + "\n")
+                results.append(result)
+                (out / "report.md").write_text(report(study, results, budget, amount))
     return results
 
 

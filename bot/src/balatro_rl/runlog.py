@@ -17,12 +17,12 @@ import subprocess
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from balatro_rl.config import Experiment
 from balatro_rl.evaluate import GameRecord, summary
-from balatro_rl.process import process_born
-from balatro_rl.templates import Engine
+from balatro_rl.process import hold, process_born
+from balatro_rl.templates import ConfigError, Engine
 
 BLINDS = ("Small Blind", "Big Blind", "Boss Blind")
 
@@ -63,13 +63,13 @@ def study_of(run: Path) -> str | None:
         return None
 
 
-def is_training(run: Path) -> bool:
-    try:
-        last = json.loads((run / "status.json").read_text())
-    except (OSError, ValueError):
-        return False
-    born = process_born(last["pid"])
-    return last["state"] == "running" and born is not None and born == last.get("born")
+def hold_run(runs: Path, name: str) -> IO:
+    """Be the only trainer of a run until the file is closed. It lies beside the run's directory, which a
+    study may replace."""
+    lock = hold(runs / "rl" / f".{name}.lock")
+    if lock is None:
+        raise ConfigError(f"{runs / 'rl' / name} is training already")
+    return lock
 
 
 class RunLog:

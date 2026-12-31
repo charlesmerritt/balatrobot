@@ -2,6 +2,7 @@
 
 import json
 import shutil
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -24,6 +25,10 @@ def test_every_arm_differs_only_in_what_it_says(study):
             for stage in p["stages"]:
                 stage.pop(s, None)
     assert all(p == plain[0] for p in plain)
+
+
+def _runs(root: Path) -> list[Path]:
+    return [d for d in (root / "rl").iterdir() if d.is_dir()]
 
 
 def test_a_study_trains_plays_and_goes_on_after_a_stop(tmp_path):
@@ -132,7 +137,7 @@ def test_a_study_leaves_a_run_that_train_py_began_there(tmp_path):
     asked: dict[str, Any] = {"amount": 256, "games": 4, "device": "cpu"}
     calls = iter([False])
     run(Study.CREDIT, TINY, tmp_path, "s", stop=lambda: next(calls, True), **asked)
-    (home,) = (tmp_path / "rl").iterdir()
+    (home,) = _runs(tmp_path)
     (home / "ckpt.pt").unlink()
     Trainer(tiny(name=home.name), tmp_path, device="cpu", echo=print)
     with pytest.raises(ConfigError, match="another run"):
@@ -145,13 +150,12 @@ def test_a_study_leaves_its_run_alone_while_it_trains(tmp_path):
     asked: dict[str, Any] = {"amount": 256, "games": 4, "device": "cpu"}
     calls = iter([False])
     run(Study.CREDIT, TINY, tmp_path, "s", stop=lambda: next(calls, True), **asked)
-    (home,) = (tmp_path / "rl").iterdir()
+    (home,) = _runs(tmp_path)
     exp = resumed_experiment(tmp_path, home.name)
     other = Trainer(exp, tmp_path, device="cpu", resume=True, echo=print)
-    other.log.status("running")
     with pytest.raises(ConfigError, match="training already"):
         run(Study.CREDIT, TINY, tmp_path, "s", **asked)
-    other.log.status("stopped")
+    other.lock.close()
     assert len(run(Study.CREDIT, TINY, tmp_path, "s", training_seeds=1, **asked)) == 3
 
 
@@ -177,7 +181,7 @@ def test_a_study_is_run_once_at_a_time(tmp_path):
         return len(refused) > 1
 
     run(Study.CREDIT, TINY, tmp_path, "s", stop=stop, **asked)
-    assert refused and len(list((tmp_path / "rl").iterdir())) == 1
+    assert refused and len(_runs(tmp_path)) == 1
 
 
 def test_a_study_refuses_a_config_whose_stages_undo_it():
