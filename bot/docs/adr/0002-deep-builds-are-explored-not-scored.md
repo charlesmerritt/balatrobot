@@ -16,7 +16,7 @@ build's projected strength against the blinds ahead pays the steps of a line tha
 
 - Hand-written synergy score (interaction term + synergy map): rejected for the reasons above.
 - Strength potential alone: rejected, because it pays only the steps of a line that raise strength gradually, and
-  the simulator can't see progress toward a synergy or what scaling jokers depend on.
+    the simulator can't see progress toward a synergy or what scaling jokers depend on.
 - Novelty bonus (random network distillation over builds): dropped; exploration is promoted by other means (entropy
-  and anchor schedules).
+    and anchor schedules).
 - Staged starts harvested automatically or sampled at random: not now; staged starts are made by hand.

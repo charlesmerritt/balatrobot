@@ -7,4 +7,4 @@
 ## Relationships
 
 - **Balatro RL bot → BalatroBot framework**: the bot drives the game through the framework's JSON-RPC API
-  (`src/lua/endpoints`); the framework itself has no glossary yet.
+    (`src/lua/endpoints`); the framework itself has no glossary yet.
