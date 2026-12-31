@@ -134,7 +134,7 @@ class Control:
             raise RuntimeError(f"{name} is not training")
         args = self.cmdline(pid)
         # the number may have gone to another trainer since: only the run's own was born when it says
-        own = "born" in st and st["born"] == self.born(pid)
+        own = st.get("born") is not None and st["born"] == self.born(pid)
         if not own or not any(Path(a).name == "train.py" for a in args):
             raise RuntimeError(f"PID {pid} is not {name}'s trainer")
         self.kill(pid, signal.SIGTERM)  # finishes the update and saves

@@ -288,6 +288,7 @@ def test_refusals_are_the_mod_s():
         ("buy", {"pack": 0, "use": True}, BAD_REQUEST),
         ("buy", {"voucher": 0, "use": True}, BAD_REQUEST),
         ("buy", {"card": 0, "use": 1}, BAD_REQUEST),
+        ("buy", {"card": 99, "use": True}, BAD_REQUEST),
         ("next_round", {}, 0),
         ("rearrange", {"consumables": [True, False]}, None),
         ("rearrange", {"jokers": [True, False]}, None),
@@ -324,8 +325,9 @@ def test_a_negative_joker_in_a_pack_brings_one_slot():
         snapshot["game"]["joker_slots"] = slots
         game.replace_state(snapshot)
         session = Session.from_game(game._g)
-        ok, _ = session.check("pack", json.dumps({"card": 0, "skip": False}))
-        assert ok is picked
+        for more in ({}, {"skip": False}, {"targets": []}, {"targets": [1, 1]}):
+            ok, _ = session.check("pack", json.dumps({"card": 0, **more}))
+            assert ok is picked, more
 
 
 def test_cerulean_bell_s_card_must_be_among_those_given():

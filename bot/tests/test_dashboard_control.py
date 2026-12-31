@@ -191,6 +191,13 @@ def test_control_panel(runs):  # noqa: F811
     with pytest.raises(RuntimeError, match="is not child's trainer"):
         ctl.stop("child")
     ctl.born = lambda pid: None
+    for says in ({"born": None}, {}):  # nobody can tell whose process it is
+        old = {k: v for k, v in live.items() if k != "born"}
+        (rd / "status.json").write_text(json.dumps({**old, **says}))
+        with pytest.raises(RuntimeError, match="is not"):
+            ctl.stop("child")
+    (rd / "status.json").write_text(json.dumps(live))
+    ctl.born = process_born
     ctl.cmdline = lambda pid: ["python", "something_else.py"]
     with pytest.raises(RuntimeError, match="is not child's trainer"):
         ctl.stop("child")

@@ -1,5 +1,6 @@
 """Studies: every arm is a real change, and a small one runs from end to end and goes on after a stop."""
 
+import dataclasses
 import json
 import shutil
 from pathlib import Path
@@ -7,7 +8,7 @@ from typing import Any
 
 import pytest
 from balatro_rl.studies import STUDIES, Study, experiment, run
-from balatro_rl.templates import ConfigError
+from balatro_rl.templates import FAMILIES, ConfigError, RewardTemplate
 from balatro_rl.trainer import Trainer, resumed_experiment
 from helpers import TINY, tiny
 
@@ -83,7 +84,8 @@ def test_an_equal_time_budget_is_kept(tmp_path):
         assert seconds <= r.hours * 3600 + 0.4 and r.hours * 3600 < seconds * 2
         log = (tmp_path / f"rl/p-{r.arm}-s0/metrics.jsonl").read_text().splitlines()
         spent = [json.loads(ln)["play_s"] + json.loads(ln)["update_s"] for ln in log]
-        assert sum(spent[:-1]) < seconds + 0.1
+        # each number in the log is rounded to a hundredth
+        assert sum(spent[:-1]) < seconds + 0.01 * len(log)
     assert "hours" in (tmp_path / "studies/p/report.md").read_text()
 
 
@@ -167,6 +169,17 @@ def test_asking_for_another_study_changes_nothing(tmp_path):
         with pytest.raises(ConfigError, match="another study"):
             run(Study.CREDIT, TINY, tmp_path, "s", amount=512, **asked)
     assert (tmp_path / "studies/s/plan.json").read_text() == plan
+
+
+def test_a_study_is_not_extended_with_other_defaults(tmp_path, monkeypatch):
+    """The same config can mean another experiment in a later version of the trainer."""
+    asked: dict[str, Any] = {"games": 4, "device": "cpu", "stop": lambda: True}
+    run(Study.CREDIT, TINY, tmp_path, "s", amount=256, **asked)
+    rewards = FAMILIES["reward"]
+    changed = dataclasses.replace(rewards, default=RewardTemplate.MILESTONE_FADE)
+    monkeypatch.setitem(FAMILIES, "reward", changed)
+    with pytest.raises(ConfigError, match="another study"):
+        run(Study.CREDIT, TINY, tmp_path, "s", amount=256, **asked)
 
 
 def test_a_study_is_run_once_at_a_time(tmp_path):

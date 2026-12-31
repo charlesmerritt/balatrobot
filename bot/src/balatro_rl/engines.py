@@ -160,8 +160,18 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
         if params.get(flag) is False:
             del params[flag]
     given = set(params)
-    if method == "buy" and "use" in given and given != {"card", "use"}:
-        raise Refused("only a card can be used as it is bought", BAD_REQUEST)
+    for cards in ("cards", "targets"):
+        if cards in given and not _indices(params[cards]):
+            raise Refused(f"{cards} must be a list of card indices", BAD_REQUEST)
+    if method == "buy" and "use" in given:
+        if given != {"card", "use"}:
+            raise Refused("only a card can be used as it is bought", BAD_REQUEST)
+        if phase == "SHOP" and _card(game, "shop", params["card"]).get("set") not in (
+            "TAROT",
+            "PLANET",
+            "SPECTRAL",
+        ):
+            raise Refused("there is no consumable at this index", BAD_REQUEST)
     match method, params:
         case "buy", {"card": int(i), "use": True}:
             jokers = game.bot_view()["jokers"]
@@ -182,10 +192,12 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
             over = _negative_over(game, "pack", i)
             if over is not None and over > 0:  # Steamodded gives it no button
                 raise Refused("joker slots are full")
-            if over == 0 and not rest:
+            if over == 0 and not rest.keys() - {"targets"}:
                 return [PickPackCard(i)]
-            targets = rest.get("targets")
-            if isinstance(targets, list) and len(set(targets)) < len(targets):
+            # the mod ignores targets given to a card that takes none
+            takes = _card(game, "pack", i).get("set") in ("TAROT", "SPECTRAL")
+            targets = rest.get("targets", [])
+            if takes and len(set(targets)) < len(targets):
                 raise Refused("a target card index is given twice", BAD_REQUEST)
         case "reroll", _ if phase == "BLIND_SELECT":
             return [RerollBoss()]

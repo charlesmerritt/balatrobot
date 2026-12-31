@@ -33,6 +33,7 @@ from typing import Any
 
 from balatro_rl.templates import Engine
 
+from ..process import process_born
 from . import stats
 
 # hyperparameters of the old Balatro trainer worth annotating when they change between runs / resumes
@@ -432,7 +433,11 @@ class RunStore:
         now = time.time()
         if st:
             if st.get("state") in ("running", "stopping"):
-                if not pid_alive(st.get("pid")):
+                pid = st.get("pid")
+                # the number may have gone to another process since
+                known = isinstance(pid, int) and "born" in st
+                gone = known and st["born"] != process_born(pid)
+                if gone or not pid_alive(pid):
                     st["state"] = "lost"
                 elif (
                     st["state"] == "running"
@@ -776,7 +781,7 @@ class RunStore:
             failures = stats.failure_digest(self.outcomes(name)[-failures_n:])
             sl = games[-window:] if window > 0 else games
             if in_jackdaw and games:
-                sl = [g for g in games if g.get("version") == games[-1].get("version")]
+                sl = stats.evaluations(games)[-1]
             n, k = len(sl), sum(1 for g in sl if g["won"])
             lo, hi = wilson(k, n)
             versions = [g["version"] for g in sl if isinstance(g.get("version"), int)]

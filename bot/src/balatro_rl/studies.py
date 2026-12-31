@@ -219,6 +219,11 @@ def _run(
         "budget": budget.value,
         "amount": amount,
         "games": games,
+        # what the arms come to, defaults included: another version of the trainer may have others
+        "arms": {
+            name: exp.fingerprint()
+            for name, exp in experiments(study, raw, name, budget, amount, 0).items()
+        },
     }
     saved = out / "plan.json"
     if not saved.exists():

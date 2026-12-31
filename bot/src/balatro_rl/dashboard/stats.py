@@ -32,10 +32,14 @@ def wilson(k: int, n: int, z: float = Z) -> tuple[float, float]:
 
 
 def evaluations(games: list[dict]) -> list[list[dict]]:
-    """The games of each evaluation, in order."""
+    """The games of each evaluation, in order. Its games are written at one time. A run that went on from an
+    older checkpoint can come to the same version again: then the later evaluation counts."""
     found: dict[tuple, list[dict]] = {}
     for g in games:
-        found.setdefault((g.get("run"), g.get("version")), []).append(g)
+        of_version = found.setdefault((g.get("run"), g.get("version")), [])
+        if of_version and of_version[-1].get("ts") != g.get("ts"):
+            of_version.clear()
+        of_version.append(g)
     return list(found.values())
 
 
@@ -140,12 +144,18 @@ def trend(games: list[dict], by_evaluation: bool = False) -> dict | None:
 
 def compare(games: list[dict], k: int | None) -> dict | None:
     """The first `k` vs the last `k` games (k at most half of them), with a 95% interval on the difference.
-    Without `k`, the first evaluation against the last."""
+    Without `k`, the first evaluation against the last: on the same seeds, so game by game."""
     ends = _ends(games, k)
     if ends is None:
         return None
     (pa, na), (pb, nb) = ((mean(bool(g["won"]) for g in e), len(e)) for e in ends)
-    half = Z * math.sqrt(pa * (1 - pa) / na + pb * (1 - pb) / nb)
+    a, b = ends
+    if k is None and [g.get("seed") for g in a] == [g.get("seed") for g in b]:
+        steps = [bool(y["won"]) - bool(x["won"]) for x, y in zip(a, b, strict=True)]
+        var = sum((s - (pb - pa)) ** 2 for s in steps) / (nb - 1) / nb
+    else:
+        var = pa * (1 - pa) / na + pb * (1 - pb) / nb
+    half = Z * math.sqrt(var)
     return {
         "k": nb,
         "k_first": na,

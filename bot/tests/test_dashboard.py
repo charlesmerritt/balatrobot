@@ -7,6 +7,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -393,6 +394,24 @@ def test_what_a_record_leaves_out_is_unknown(tmp_path: Path):
     snap = RunStore(tmp_path).snapshot("old")
     assert snap["learning"]["compare"] is None
     assert snap["learning"]["survival"]["first"] is None
+
+
+def test_two_evaluations_are_compared_game_by_game():
+    def played(version: int, ts: float, won: Callable[[int], bool]) -> list[dict]:
+        shared = {"run": "r", "version": version, "ts": ts, "x": 100.0 * version}
+        return [{**shared, "seed": f"S{i}", "won": won(i)} for i in range(100)]
+
+    first, last = played(1, 1.0, lambda i: i < 42), played(2, 2.0, lambda i: i >= 42)
+    cmp = stats.compare(first + last, None)
+    assert cmp and cmp["diff"] == pytest.approx(0.16)
+    # every game went the other way, so 16 points are nothing: 100 separate games would say more
+    assert cmp["lo"] == pytest.approx(0.16 - 0.194, abs=0.002)
+    # version 2 was reached twice, after a crash: its later evaluation counts
+    again = first + last + played(2, 3.0, lambda i: False)
+    assert [(len(e), e[0]["ts"]) for e in stats.evaluations(again)] == [
+        (100, 1.0),
+        (100, 3.0),
+    ]
 
 
 def test_a_trend_over_evaluations_is_as_sure_as_they_agree():

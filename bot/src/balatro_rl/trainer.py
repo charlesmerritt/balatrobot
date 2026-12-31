@@ -77,6 +77,7 @@ class Trainer:
                 f"{self.log.dir} already holds a run: resume it, or rename this one"
             )
         self.version = self.decisions = self.episodes = self.stage_index = 0
+        self.stage_trained = 0  # the last one that got an update
         torch.manual_seed(exp.seed)
         self.policy = checkpoint.new_policy(exp).to(self.device)
         self.optimizers = Optimizers(self.policy, exp.stages[0].optimizer)
@@ -141,7 +142,7 @@ class Trainer:
         self.version, self.decisions = ck.version, ck.decisions
         self.episodes, self.best = t["episodes"], tuple(t["best"])
         self.seconds, self.games = t["seconds"], t["games"]
-        self.stage_index = t["stage"]
+        self.stage_index = self.stage_trained = t["stage"]
         if t["hours"] != self.hours:
             raise ConfigError(
                 f"the run being resumed lasts {t['hours']} hours, not {self.hours}"
@@ -242,6 +243,7 @@ class Trainer:
         self.version += 1
         self.decisions += exp.update.decisions
         self.seconds += t2 - t0
+        self.stage_trained = self.stage_index
         self.episodes += len(eps.won)
         self.recent.extend(eps.won)
         nan = math.nan
@@ -318,7 +320,7 @@ class Trainer:
                 "seconds": self.seconds,
                 "hours": self.hours,
                 "games": self.games,
-                "stage": self.stage_index,
+                "stage": self.stage_trained,
             },
         )
 

@@ -427,6 +427,25 @@ def test_every_stage_trains_before_the_time_is_over(tmp_path, monkeypatch):
     assert seen == [1, 2, 3] and again.finished
 
 
+def test_a_stage_that_only_began_is_not_done(tmp_path, monkeypatch):
+    exp = tiny(decisions=2 * 128, stage=[{"until": 128}, {}])
+    options: dict[str, Any] = {"device": "cpu", "echo": print, "hours": 1.0}
+    t = Trainer(exp, tmp_path, **options)
+    t.step()
+    t.seconds = 3600.0
+
+    def fails(*_: Any) -> None:
+        raise RuntimeError("no")
+
+    with monkeypatch.context() as m, pytest.raises(RuntimeError, match="no"):
+        m.setattr("balatro_rl.trainer.play", fails)
+        t.run()
+    t.lock.close()
+    again = Trainer(exp, tmp_path, resume=True, **options)
+    assert not again.finished
+    assert again.step()["stage"] == 2 and again.finished
+
+
 def test_a_new_potential_starts_new_games(tmp_path):
     """A game under way would keep an advance that the new reward never takes back."""
     stages = [

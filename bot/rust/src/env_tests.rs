@@ -267,12 +267,58 @@ fn nothing_hidden_reaches_the_observation() {
     assert!(hidden > 0, "no state had a face-down card");
 }
 
+/// Take the same sorts and swaps with the hidden parts as they are and drawn again. As long as both hands
+/// look the same, the same moves must be on offer. Returns how many states were compared.
+fn sorted_alike(env: &mut SingleEnv, seed: u64) -> usize {
+    let kept = (env.game.clone(), env.visited_orders.clone());
+    let rest = (env.names.clone(), env.sorted, env.free_moves_used);
+    let (mut seen, mut compared) = (Vec::new(), 0);
+    for again in 0..4 {
+        if again > 0 {
+            env.resample_hidden(seed ^ again);
+        }
+        let (mut moves, mut states) = (seed, Vec::new());
+        for turn in 0..4 {
+            let mut b = Buffers::new();
+            b.write(env);
+            let first = [ACT_SORT_HAND_SUIT, ACT_SORT_HAND_RANK];
+            let at = splitmix64(&mut moves) as usize;
+            let id = if turn < 1 {
+                first[at % 2]
+            } else {
+                ACT_SWAP_HAND_RIGHT_START + at % 7
+            };
+            let offered = b.mask[id] != 0;
+            states.push((b, id));
+            if !offered || env.step(id).refused {
+                break;
+            }
+        }
+        if again == 0 {
+            seen = states;
+        } else {
+            for ((x, _), (y, _)) in seen.iter().zip(&states) {
+                let (x, y) = (x.all(), y.all());
+                if x.0 != y.0 || x.1 != y.1 {
+                    break;
+                }
+                assert!(x.2 == y.2, "the moves tell what a sort did");
+                compared += 1;
+            }
+        }
+        env.game = kept.0.clone();
+        env.visited_orders = kept.1.clone();
+        (env.names, env.sorted, env.free_moves_used) = (rest.0.clone(), rest.1, rest.2);
+    }
+    compared
+}
+
 /// The bosses that turn cards over, met with stones, a joker that takes them off and a ready
 /// Invisible Joker.
 #[test]
 fn what_a_boss_turns_over_stays_hidden() {
     let (mut a, mut b) = (Buffers::new(), Buffers::new());
-    let (mut cards, mut jokers, mut aimed) = (0, 0, 0);
+    let (mut cards, mut jokers, mut aimed, mut followed) = (0, 0, 0, 0);
     let bosses = [
         "bl_house",
         "bl_wheel",
@@ -315,13 +361,15 @@ fn what_a_boss_turns_over_stays_hidden() {
                 let gs = &mut env.game.gs;
                 gs.blind.as_mut().unwrap().chips = gs.chips + 40.0;
                 a.write(&mut env);
-                let game = env.game.clone();
+                let (game, visited) = (env.game.clone(), env.visited_orders.clone());
                 for again in 0..4 {
                     env.resample_hidden(rng ^ again);
                     b.write(&mut env);
                     assert!(a.all() == b.all(), "{boss} shows something hidden");
                     env.game = game.clone();
                 }
+                env.visited_orders = visited;
+                followed += sorted_alike(&mut env, rng);
                 let down = |id| {
                     let mut cards = env.game.gs.areas.get(id).iter();
                     usize::from(cards.any(|c| c.facing == Facing::Back))
@@ -340,6 +388,7 @@ fn what_a_boss_turns_over_stays_hidden() {
             }
         }
     }
+    assert!(followed > 300, "{followed} moves after a sort");
     assert!(aimed > 5, "Aura was chosen {aimed} times");
     assert!(cards > 40 && jokers > 10, "{cards} {jokers}");
 }
@@ -649,23 +698,82 @@ fn a_sort_does_not_tell_what_lies_face_down() {
     }
 }
 
+/// Death makes two forced Stone Cards out of Cerulean Bell's: they look alike, and only what the left one
+/// was before says in which order a sort puts them.
+#[test]
+fn a_sort_does_not_tell_forced_stones_apart() {
+    let seen = |suit: Suit| {
+        let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+        env.step(ACT_SELECT_BLIND);
+        let front = |suit: Suit| {
+            (0..52)
+                .map(|k| set_base(None, CardId(k), true))
+                .find(|b| b.value.id() == 14 && b.suit == suit)
+                .unwrap()
+        };
+        let n = env.game.gs.areas.hand().len();
+        for i in n - 2..n {
+            let card = env.game.gs.areas.hand_mut().into_at(i);
+            let mut base = front(suit);
+            if i == n - 2 {
+                base.suit_nominal_original = front(Suit::Hearts).suit_nominal_original;
+            }
+            card.base = Some(base);
+            card.set_ability(jackdaw_data::centers::M_STONE, 0.0);
+            card.ability.forced_selection = true;
+        }
+        env.clear_free_moves();
+        let ids = env.game.gs.areas.ids(AreaId::Hand).to_vec();
+        assert!(!env.step(ACT_SORT_HAND_SUIT).refused);
+        let turned = env.game.gs.areas.ids(AreaId::Hand)[n - 1] != ids[n - 1];
+        let mut b = Buffers::new();
+        b.write(&mut env);
+        (b.all(), turned)
+    };
+    let (clubs, spades) = (seen(Suit::Clubs), seen(Suit::Spades));
+    assert!(clubs.1 != spades.1, "the sort did the same to both");
+    assert!(clubs.0 == spades.0);
+}
+
+/// The player can follow a face-down card that it moves itself.
+#[test]
+fn face_down_cards_can_be_swapped() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+    env.step(ACT_SELECT_BLIND);
+    for i in 0..env.game.gs.areas.hand().len() {
+        env.game.gs.areas.hand_mut().into_at(i).facing = Facing::Back;
+    }
+    env.clear_free_moves();
+    let mut mask = vec![0u8; ACTION_DIM];
+    env.write_action_mask(&mut mask);
+    assert_eq!(mask[ACT_SWAP_HAND_RIGHT_START], 1);
+    env.step(ACT_SWAP_HAND_RIGHT_START);
+    env.write_action_mask(&mut mask);
+    assert_eq!(mask[ACT_SWAP_HAND_RIGHT_START], 0, "that would undo it");
+    assert_eq!(mask[ACT_SWAP_HAND_RIGHT_START + 1], 1);
+}
+
 /// Cerulean Bell's card among Stone Cards that look alike, moved out of the window with the last free
 /// move: every other order counts as tried, and nothing can be played without it.
 #[test]
 fn a_forced_card_can_always_come_back() {
-    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
-    env.step(ACT_SELECT_BLIND);
-    while env.game.gs.areas.hand().len() < 11 {
-        let card = env.game.gs.areas.remove(AreaId::Deck, 0);
-        env.game.gs.areas.push(AreaId::Hand, card);
-    }
-    let forced = 11 - 1 - env.spec.max_free_moves as usize;
-    for i in 0..11 {
-        let card = env.game.gs.areas.hand_mut().into_at(i);
-        card.set_ability(jackdaw_data::centers::M_STONE, 0.0);
-        card.ability.forced_selection = i == forced;
-    }
-    env.clear_free_moves();
+    let stones = |n: usize, forced: usize| {
+        let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+        env.step(ACT_SELECT_BLIND);
+        while env.game.gs.areas.hand().len() < n {
+            let card = env.game.gs.areas.remove(AreaId::Deck, 0);
+            env.game.gs.areas.push(AreaId::Hand, card);
+        }
+        for i in 0..n {
+            let card = env.game.gs.areas.hand_mut().into_at(i);
+            card.set_ability(jackdaw_data::centers::M_STONE, 0.0);
+            card.ability.forced_selection = i == forced;
+        }
+        env.clear_free_moves();
+        env
+    };
+    let forced = 10 - usize::from(spec(Legality::Balatrobot, false).max_free_moves);
+    let mut env = stones(11, forced);
     for i in forced..10 {
         assert!(!env.step(ACT_SWAP_HAND_RIGHT_START + i).refused);
     }
@@ -676,6 +784,52 @@ fn a_forced_card_can_always_come_back() {
     assert!(!env.step(ACT_SWAP_HAND_RIGHT_START + 9).refused);
     env.write_action_mask(&mut mask);
     assert!(mask[..2 * NUM_SUBSETS].iter().any(|&m| m != 0));
+
+    // past every card that a swap reaches, with no free move left
+    let mut env = stones(18, 17);
+    env.free_moves_used = env.spec.max_free_moves;
+    let back = ACT_SWAP_HAND_RIGHT_START + MAX_HAND_TOKENS - 2;
+    for at in (HAND_WINDOW..18).rev() {
+        assert_eq!(env.forced_card(), Some(at));
+        env.write_action_mask(&mut mask);
+        let swaps = ACT_SWAP_HAND_RIGHT_START..ACT_SWAP_HAND_RIGHT_START + MAX_HAND_TOKENS;
+        let legal: Vec<usize> = swaps.filter(|&i| mask[i] != 0).collect();
+        let id = if at > 15 { back } else { back + at - 15 };
+        assert_eq!(legal, [id], "only its way back");
+        let (method, _) = env.bot_request(id).unwrap().unwrap();
+        assert_eq!(method, "rearrange");
+        assert!(!env.step(id).refused);
+    }
+    env.write_action_mask(&mut mask);
+    assert!(mask[..2 * NUM_SUBSETS].iter().any(|&m| m != 0));
+}
+
+/// The mod wants Cerulean Bell's card named among those that a consumable takes.
+#[test]
+fn a_request_names_the_forced_card() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+    env.step(ACT_SELECT_BLIND);
+    let op = serde_json::json!({"op": "add", "key": "c_strength"});
+    env.game.apply_setup_op(&op).unwrap();
+    while env.game.gs.areas.hand().len() < 17 {
+        let card = env.game.gs.areas.remove(AreaId::Deck, 0);
+        env.game.gs.areas.push(AreaId::Hand, card);
+    }
+    env.game
+        .gs
+        .areas
+        .hand_mut()
+        .into_at(16)
+        .ability
+        .forced_selection = true;
+    env.clear_free_moves();
+    let used = env.game.gs.areas.consumables().len() - 1;
+    env.step(ACT_USE_CONSUMABLE_START + used);
+    env.step(ACT_TARGET_CARD_START);
+    let (method, params) = env.bot_request(ACT_CONFIRM_TARGET).unwrap().unwrap();
+    assert_eq!(method, "use");
+    let params: serde_json::Value = serde_json::from_str(&params).unwrap();
+    assert_eq!(params["cards"], serde_json::json!([0, 16]));
 }
 
 /// Steamodded gives a Negative joker in a pack no button when there are more jokers than slots.

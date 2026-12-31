@@ -214,3 +214,10 @@ def test_every_return_is_in_the_critics_range():
     sour = {"template": "win_only", "blind": 1.0, "boss_bonus": -3.0}
     lo, hi = build({"reward": sour}).value_range()
     assert lo <= -20.0 and hi >= 20.0
+
+
+def test_the_default_reward_pays_for_blinds_to_the_end():
+    """A policy that hasn't won yet would forget how to beat them once nothing pays for it."""
+    reward = build({}).stages[0].reward
+    assert (reward.win, reward.blind) == (4.0, 0.10)
+    assert reward.progress_scale(1.0) == 1.0
