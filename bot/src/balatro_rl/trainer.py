@@ -171,6 +171,10 @@ class Trainer:
     def _enter_stage(self) -> float:
         """Move to the stage the run is in. Returns how far through it is."""
         i, stage = self.exp.stage_at(self.position)
+        if self.hours is not None and i > self.stage_index + 1:
+            # an update can take longer than a stage: none is passed over
+            i = self.stage_index + 1
+            stage = self.exp.stages[i]
         if i != self.stage_index:
             if stage.setup != self.stage.setup:
                 self.env = self._make_env(stage)
@@ -180,7 +184,7 @@ class Trainer:
             self.log.event("stage", version=self.version, stage=i + 1)
             self.echo(f"stage {i + 1} of {len(self.exp.stages)}")
         start = self.exp.stages[i - 1].until if i else 0
-        return (self.position - start) / (stage.until - start)
+        return min(1.0, (self.position - start) / (stage.until - start))
 
     def step(self) -> dict[str, Any]:
         """One update."""

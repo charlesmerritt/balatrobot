@@ -108,7 +108,14 @@ def test_a_study_never_deletes_another_run(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "wrong", [{"amount": 0}, {"amount": 64}, {"games": 0}, {"training_seeds": 0}]
+    "wrong",
+    [
+        {"amount": 0},
+        {"amount": float("nan")},
+        {"amount": 64},
+        {"games": 0},
+        {"training_seeds": 0},
+    ],
 )
 def test_a_study_that_can_t_run_writes_nothing(tmp_path, wrong):
     """64 decisions are less than one of the smoke template's updates in the first of two stages."""
@@ -117,6 +124,21 @@ def test_a_study_that_can_t_run_writes_nothing(tmp_path, wrong):
     with pytest.raises(ConfigError):
         run(Study.CREDIT, raw, tmp_path, "s", **asked)
     assert not list(tmp_path.iterdir())
+
+
+def test_a_study_is_run_once_at_a_time(tmp_path):
+    """The second would take the first one's run for one that stopped, and delete it."""
+    asked: dict[str, Any] = {"amount": 256, "games": 4, "device": "cpu"}
+    refused = []
+
+    def stop() -> bool:
+        with pytest.raises(ConfigError, match="being run"):
+            run(Study.CREDIT, TINY, tmp_path, "s", **asked)
+        refused.append(1)
+        return len(refused) > 1
+
+    run(Study.CREDIT, TINY, tmp_path, "s", stop=stop, **asked)
+    assert refused and len(list((tmp_path / "rl").iterdir())) == 1
 
 
 def test_a_study_refuses_a_config_whose_stages_undo_it():

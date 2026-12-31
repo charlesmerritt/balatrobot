@@ -109,15 +109,19 @@ return {
       end
     end
 
-    -- Cerulean Bell's card can't be deselected
+    -- Cerulean Bell's card can't be deselected. A Cryptid copy of it carries the mark too, but the game
+    -- selects only the first.
     if requires_cards then
       for i, hand_card in ipairs(G.hand.cards) do
-        if hand_card.ability.forced_selection and not given[i - 1] then
-          send_response({
-            message = "Card " .. (i - 1) .. " is always selected and must be among the cards",
-            name = BB_ERROR_NAMES.NOT_ALLOWED,
-          })
-          return
+        if hand_card.ability.forced_selection then
+          if not given[i - 1] then
+            send_response({
+              message = "Card " .. (i - 1) .. " is always selected and must be among the cards",
+              name = BB_ERROR_NAMES.NOT_ALLOWED,
+            })
+            return
+          end
+          break
         end
       end
     end

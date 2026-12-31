@@ -168,13 +168,11 @@ pub fn compute_play_previews(
         return;
     }
 
-    // The cards in the 10-card window that can't be scored without telling what they are.
-    let drains = game
-        .gs
-        .areas
-        .jokers()
-        .iter()
-        .any(|j| !j.debuff && j.center == centers::J_VAMPIRE);
+    // The cards in the 10-card window that can't be scored without telling what they are. Vampire
+    // takes a stone off before the card scores, and so does Midas Mask when every card is a face.
+    let active = |center| game.has_joker_center(center);
+    let drains = active(centers::J_VAMPIRE)
+        || (active(centers::J_MIDAS_MASK) && active(centers::J_PAREIDOLIA));
     let mut unknown_mask: u16 = 0;
     for i in 0..n_hand {
         if hand[i].facing == Facing::Back || (drains && hand[i].is_stone()) {

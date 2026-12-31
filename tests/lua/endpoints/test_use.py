@@ -335,6 +335,10 @@ class TestUseEndpointStateRequirements:
             "BAD_REQUEST",
             "Consumable 'Aura' requires card selection",
         )
+        # the game would use the card twice
+        assert_error_response(
+            api(client, "use", {"consumable": 1, "cards": [2, 2]}), "BAD_REQUEST"
+        )
         after = assert_gamestate_response(
             api(client, "use", {"consumable": 1, "cards": [2]})
         )

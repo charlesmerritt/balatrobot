@@ -115,10 +115,27 @@ class Refused(Exception):
     """This repository's mod answers NOT_ALLOWED to a request that the engine would take."""
 
 
+_TAKES = {
+    "buy": ("card", "voucher", "pack", "use"),
+    "pack": ("card", "targets", "skip"),
+    "rearrange": ("hand", "jokers", "consumables"),
+    "reroll": (),
+    "sell": ("joker", "consumable"),
+    "use": ("consumable", "cards"),
+}
+
+
 def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] | None:
     """What a request that 1.5.2 doesn't take does here, or None: jackdaw's port answers it."""
     phase = game.phase.name
     elsewhere = phase in ("BLIND_SELECT", "ROUND_EVAL", "PACK_OPENING")
+    # the mod ignores parameters it doesn't know
+    params = {k: v for k, v in params.items() if k in _TAKES.get(method, ())}
+    if method == "buy" and "use" in params:
+        if type(params["use"]) is not bool:
+            raise Refused("use must be true or false")
+        if not params["use"]:
+            del params["use"]
     given = set(params)
     match method, params:
         case "buy", {"card": int(i), "use": True} if given == {"card", "use"}:

@@ -368,3 +368,13 @@ def test_a_run_ends_when_its_budget_is_spent(tmp_path):
     assert not by_time.finished
     by_time.seconds = 3600.0
     assert by_time.finished
+
+
+def test_no_stage_is_passed_over_when_time_runs_faster_than_updates(tmp_path):
+    exp = tiny(decisions=3 * 128, stage=[{"until": 128}, {"until": 256}, {}])
+    t = Trainer(exp, tmp_path, device="cpu", echo=lambda _: None, hours=1.0)
+    seen = []
+    for spent in (0.0, 0.9, 0.95):
+        t.seconds = spent * 3600
+        seen.append(t.step()["stage"])
+    assert seen == [1, 2, 3]

@@ -25,6 +25,7 @@ _NAME = re.compile(r'^  name = "(\w+)"', re.M)
 _STATES = re.compile(r"^  requires_state = (nil|\{.*?\})", re.M | re.S)
 _SCHEMA = re.compile(r"^  schema = \{(.*?)^  \},", re.M | re.S)
 _PARAM = re.compile(r"^    (\w+) = \{(.*?)^    \},", re.M | re.S)
+_WRITTEN = re.compile(r"^    (\w+) = ", re.M)
 _FIELD = re.compile(r"^      (type|items) = \"(\w+)\"", re.M)
 
 
@@ -41,18 +42,20 @@ class Difference:
 
 def read_endpoint(lua: str) -> dict[str, Any]:
     """What an endpoint file declares: name, parameters, and the states it answers in."""
-    name = _NAME.search(lua)
-    states = _STATES.search(lua)
+    code = re.sub(r"--[^\n]*", "", lua)
+    name = _NAME.search(code)
+    states = _STATES.search(code)
     if name is None or states is None:
         raise ValueError("not an endpoint: no name or requires_state")
-    schema = _SCHEMA.search(lua)
+    schema = _SCHEMA.search(code)
     params = {}
     for param, body in _PARAM.findall(schema.group(1) if schema else ""):
         required = "required = true" in body
         params[param] = {**dict(_FIELD.findall(body)), "required": required}
-    code = re.sub(r"--[^\n]*", "", lua)
     declared = re.search(r"\bschema\s*=\s*\{\s*(\}?)", code)
-    if declared and not declared.group(1) and not params:
+    written = _WRITTEN.findall(schema.group(1) if schema else "")
+    unread = declared and not declared.group(1) and not params
+    if unread or len(written) != len(params):
         raise ValueError(f"{name.group(1)}: a schema this reader doesn't understand")
     return {
         "name": name.group(1),

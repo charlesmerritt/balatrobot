@@ -218,3 +218,14 @@ class TestSellEndpointStates:
         after = assert_gamestate_response(api(client, "sell", {"joker": 1}))
         assert after["jokers"]["count"] == 2
         assert after["jokers"]["cards"][1]["key"] == before["jokers"]["cards"][0]["key"]
+
+    def test_sell_eternal_joker(self, client: httpx.Client) -> None:
+        """Test that an eternal joker, which has no sell button, is refused."""
+        load_fixture(client, "sell", "state-SHOP--jokers.count-1--consumables.count-1")
+        before = assert_gamestate_response(
+            api(client, "add", {"key": "j_joker", "eternal": True})
+        )
+        assert_error_response(api(client, "sell", {"joker": 1}), "NOT_ALLOWED")
+        after = assert_gamestate_response(api(client, "gamestate", {}))
+        assert after["jokers"]["count"] == before["jokers"]["count"]
+        assert after["money"] == before["money"]

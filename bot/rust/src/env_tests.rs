@@ -266,7 +266,8 @@ fn nothing_hidden_reaches_the_observation() {
     assert!(hidden > 0, "no state had a face-down card");
 }
 
-/// The bosses that turn cards over, met with stones, Vampire and a ready Invisible Joker.
+/// The bosses that turn cards over, met with stones, a joker that takes them off and a ready
+/// Invisible Joker.
 #[test]
 fn what_a_boss_turns_over_stays_hidden() {
     let (mut a, mut b) = (Buffers::new(), Buffers::new());
@@ -285,7 +286,12 @@ fn what_a_boss_turns_over_stays_hidden() {
             let mut s = spec(legality, false);
             s.previews = true;
             let mut env = SingleEnv::new(0, seed, s, false);
-            for key in ["j_vampire", "j_invisible", "j_cavendish", "j_joker"] {
+            let held: &[&str] = if seed < 4 {
+                &["j_vampire", "j_invisible", "j_cavendish", "j_joker"]
+            } else {
+                &["j_midas_mask", "j_invisible", "j_pareidolia", "j_cavendish"]
+            };
+            for key in held {
                 let op = serde_json::json!({"op": "add", "key": key});
                 env.game.apply_setup_op(&op).unwrap();
             }
@@ -430,6 +436,10 @@ fn a_ready_invisible_joker_is_not_for_sale_through_1_5_2() {
         env.write_action_mask(&mut mask);
         assert_eq!(mask[ACT_SELL_JOKER_START], for_sale);
         assert_eq!(mask[ACT_SELL_JOKER_START + 1], 1);
+        // a debuffed one is sold without a copy
+        env.game.gs.areas.jokers_mut().get_mut(0).unwrap().debuff = true;
+        env.write_action_mask(&mut mask);
+        assert_eq!(mask[ACT_SELL_JOKER_START], 1);
     }
 }
 
@@ -486,6 +496,32 @@ fn our_api_takes_what_1_5_2_cannot() {
     assert_eq!(mask_of(&env)[ACT_REROLL_BOSS], 1);
     let request = env.bot_request(ACT_REROLL_BOSS).unwrap().unwrap();
     assert_eq!(request, ("reroll".into(), "{}".into()));
+}
+
+/// Aura takes a card that the player can see and that has no edition: with none, it isn't offered.
+#[test]
+fn aura_needs_a_card_it_can_take() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), true);
+    env.game.step(&Action::SelectBlind).unwrap();
+    let op = serde_json::json!({"op": "add", "key": "c_aura"});
+    env.game.apply_setup_op(&op).unwrap();
+    // some decks begin with consumables
+    let aura = ACT_USE_CONSUMABLE_START + env.game.gs.areas.consumables().len() - 1;
+    let mut mask = [0u8; ACTION_DIM];
+    env.write_action_mask(&mut mask);
+    assert_eq!(mask[aura], 1);
+    let foil = Some(jackdaw_core::card::Edition::new(EditionKind::Foil));
+    let hand = env.game.gs.areas.hand().len();
+    for i in 0..hand {
+        let card = env.game.gs.areas.hand_mut().into_at(i);
+        if i == 0 {
+            card.facing = Facing::Back;
+        } else {
+            card.edition = foil;
+        }
+    }
+    env.write_action_mask(&mut mask);
+    assert_eq!(mask[aura], 0);
 }
 
 /// Ankh used with full joker slots is charged for and lost: the mod refuses it.

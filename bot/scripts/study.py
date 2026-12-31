@@ -53,10 +53,8 @@ def main() -> None:
         ap.error("give a study and a config, or --list")
     if args.decisions is None and args.hours is None:
         ap.error("give --decisions or --hours")
-    if min(args.decisions or args.hours or 0, args.games, args.training_seeds) <= 0:
-        ap.error("the budget, --games and --training-seeds must be above 0")
 
-    from balatro_rl.studies import experiments, read_config, report, run
+    from balatro_rl.studies import check_size, experiments, read_config, report, run
     from balatro_rl.templates import ConfigError
 
     spec = STUDIES[args.study]
@@ -66,6 +64,7 @@ def main() -> None:
     if budget is not spec.budget:
         print(f"note: this study is meant to give every arm the same {spec.budget}")
     try:
+        check_size(size, args.games, args.training_seeds)
         raw = read_config(args.config, args.set)
         if args.check:
             exps = experiments(args.study, raw, name, budget, size, 0)

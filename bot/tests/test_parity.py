@@ -265,10 +265,14 @@ def test_requests_that_the_mod_refuses_are_refused():
         {"card": 99, "use": True},
         {"card": -1, "use": True},
         {"card": 99},
+        {"card": 0, "use": 1},
     ):
         with pytest.raises(RPCError):
             jackdaw.handle("buy", params)
     assert jackdaw.handle("gamestate", {}) == view
+    # what the mod doesn't know, it ignores
+    used = jackdaw.handle("buy", {"card": 0, "use": True, "note": 1})
+    assert used["consumables"]["count"] == 0
 
 
 def test_an_added_request_keeps_the_session(tmp_path):
@@ -284,16 +288,27 @@ def test_an_added_request_keeps_the_session(tmp_path):
         jackdaw.handle("save", {"path": "/tmp/outside.jkr"})
 
 
-def test_a_schema_that_can_t_be_read_is_an_error():
-    lua = """
-return {
-  name = "sell",
-  schema = { target = { type = "integer", required = true } },
-  requires_state = { G.STATES.SHOP },
-}
-"""
+_JOKER = """
+    joker = {
+      type = "integer",
+      required = false, -- once: required = true
+    },"""
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        '{ target = { type = "integer", required = true } }',
+        '{\n    target = { type = "integer" },' + _JOKER + "\n  }",
+        "{" + _JOKER + '\n    target = { type = "integer" },\n  }',
+    ],
+)
+def test_a_schema_that_can_t_be_read_is_an_error(schema):
+    lua = 'return {\n  name = "sell",\n  schema = %s,\n  requires_state = nil,\n}\n'
     with pytest.raises(ValueError, match="schema"):
-        contract.read_endpoint(lua)
+        contract.read_endpoint(lua % schema)
+    plain = contract.read_endpoint(lua % ("{" + _JOKER + "\n  }"))
+    assert plain["params"] == {"joker": {"type": "integer", "required": False}}
 
 
 def test_what_is_fixed_here_is_no_known_difference():

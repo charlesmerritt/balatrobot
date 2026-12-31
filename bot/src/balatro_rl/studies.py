@@ -7,12 +7,15 @@ study, add a member and its row.
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import fcntl
 import json
+import math
 import secrets
 import shutil
 import tomllib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -129,6 +132,11 @@ def experiment(raw: dict[str, Any], arm: Arm, name: str, seed: int) -> Experimen
     return build(raw)
 
 
+def check_size(amount: float, games: int, training_seeds: int) -> None:
+    if not 0 < amount < math.inf or games < 1 or training_seeds < 1:
+        raise ConfigError("a study needs a budget, games and training seeds above 0")
+
+
 def experiments(
     study: Study, raw: dict[str, Any], name: str, budget: Budget, amount: float, s: int
 ) -> dict[str, Experiment]:
@@ -156,13 +164,55 @@ def run(
     **options: Any,
 ) -> list[ArmResult]:
     """Train and play every arm. What is finished is kept: run it again to go on after a stop."""
-    spec = STUDIES[study]
-    budget = budget or spec.budget
-    if amount <= 0 or games < 1 or training_seeds < 1:
-        raise ConfigError("a study needs a budget, games and training seeds above 0")
+    budget = budget or STUDIES[study].budget
+    check_size(amount, games, training_seeds)
     experiments(study, raw, name, budget, amount, 0)  # before anything is written
     out = runs / "studies" / name
     out.mkdir(parents=True, exist_ok=True)
+    with _alone(out):
+        return _run(
+            study,
+            raw,
+            runs,
+            name,
+            out,
+            amount=amount,
+            budget=budget,
+            training_seeds=training_seeds,
+            games=games,
+            stop=stop,
+            echo=echo,
+            **options,
+        )
+
+
+@contextlib.contextmanager
+def _alone(out: Path) -> Iterator[None]:
+    """One process at a time: a second one would take a run that is training for one that stopped."""
+    with (out / "lock").open("w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise ConfigError(f"{out} is being run already") from None
+        yield
+
+
+def _run(
+    study: Study,
+    raw: dict[str, Any],
+    runs: Path,
+    name: str,
+    out: Path,
+    *,
+    amount: float,
+    budget: Budget,
+    training_seeds: int,
+    games: int,
+    stop: Callable[[], bool],
+    echo: Callable[[str], None],
+    **options: Any,
+) -> list[ArmResult]:
+    spec = STUDIES[study]
     plan = {
         "study": study.value,
         "config": raw,
@@ -178,7 +228,9 @@ def run(
         drawn = {"game_seeds": seeds, "training_games": training}
         saved.write_text(json.dumps({**plan, **drawn}, indent=1))
     held = json.loads(saved.read_text())
-    seeds, training = held.pop("game_seeds"), held.pop("training_games")
+    seeds, training = held.pop("game_seeds"), held.pop("training_games", None)
+    if training is None:
+        raise ConfigError(f"{out} is from an older version: choose another name")
     while len(training) < training_seeds:  # asked for more of them since
         training.append(secrets.randbits(63))
         drawn = {"game_seeds": seeds, "training_games": training}
@@ -200,15 +252,18 @@ def run(
             run_name = exp.name
             home = runs / "rl" / run_name
             hours = float(amount) if budget is Budget.HOURS else None
-            # `begun` says that what is in the run's directory is this study's
-            begun, resume = out / f"{run_name}.begun", (home / "ckpt.pt").exists()
-            if home.exists() and not begun.exists():
+            # says that what is in the run's directory is this study's: the games drawn for it
+            begun, mark = home / "study", str(training[s])
+            resume = (home / "ckpt.pt").exists()
+            ours = begun.exists() and begun.read_text() == mark
+            if home.exists() and any(home.iterdir()) and not ours:
                 raise ConfigError(f"{home} holds another run: choose another name")
             if resume and checkpoint.load(home / "ckpt.pt").experiment != exp:
                 raise ConfigError(f"{home} holds another run: choose another name")
-            begun.touch()
             if not resume:  # stopped before its first checkpoint: nothing to go on from
                 shutil.rmtree(home, ignore_errors=True)
+                home.mkdir(parents=True)
+                begun.write_text(mark)
             echo(f"{study}: {arm.name}, training seed {s}")
             trainer = Trainer(
                 exp,

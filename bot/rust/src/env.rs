@@ -324,10 +324,10 @@ impl SingleEnv {
                 continue;
             }
             let j = (splitmix64(&mut state) as usize) % n;
-            // The Mark turns over face cards only
+            // The Mark turns over face cards only, and a stone is none
             let mark = self.game.gs.blind.as_ref().and_then(|b| b.key) == Some(blinds::BL_MARK);
             let faces = [areas.hand().at(i), areas.deck().at(j)]
-                .map(|c| c.base.is_some_and(|b| matches!(b.value.id(), 11..=13)));
+                .map(|c| !c.is_stone() && c.base.is_some_and(|b| matches!(b.value.id(), 11..=13)));
             if mark && faces[0] != faces[1] {
                 continue;
             }
