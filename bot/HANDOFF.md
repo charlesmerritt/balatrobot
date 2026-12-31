@@ -86,6 +86,17 @@ separately, and **no heuristics**. ADRs 0004 to 0007 say why and what was reject
 - [ ] The studies at full size, on a GPU: `scripts/study.py rewards` first, then `previews`, `credit` and
     `moves`.
 
+Known and left, because each is rare and the fix would cost more than it gives:
+
+- Under Cerulean Bell the forced card can be neither played nor moved when it lies past the sixteenth place in
+    hand (Anaglyph Deck with two Double Tags and a Juggle Tag). The game ends at the step limit, as a loss.
+- With Four Fingers and several Wild Cards, Steamodded can score another of two possible flushes than jackdaw.
+    jackdaw's catalogue knows it: in Balatro the bot is kept from such a play, while in training it can make it.
+- A score preview leaves out what cards held face down would add, so it can be too low. The policy sees that the
+    cards are face down.
+- If Steamodded refills a hand after a hand-size joker is sold inside an Arcana or Spectral pack, Balatro and
+    jackdaw differ there. The lockstep session would report it.
+
 ppo1 to ppo4 and the hand-written expert are in `docs/history/heuristics-and-real-game-ppo.md`. Their code
 is in git before `feat/simulator-core`; their checkpoints need that code.
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -61,6 +62,17 @@ def _cmdline(pid: int) -> list[str]:
         return []
 
 
+def _born(pid: int) -> float | None:
+    """When a process started, in seconds since 1970; None where /proc doesn't say."""
+    try:
+        after_name = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
+        boot = re.search(r"^btime (\d+)", Path("/proc/stat").read_text(), re.M)
+        assert boot is not None
+        return int(boot[1]) + int(after_name[19]) / os.sysconf("SC_CLK_TCK")
+    except (OSError, AssertionError, IndexError, ValueError):
+        return None
+
+
 class Control:
     def __init__(
         self,
@@ -68,12 +80,14 @@ class Control:
         launch: Launcher | None = None,
         kill: Callable[[int, int], None] | None = None,
         cmdline: Callable[[int], list[str]] | None = None,
+        born: Callable[[int], float | None] | None = None,
     ):
         self.store = store
         self.bot = store.root.parent
         self.launch = launch or _launch
         self.kill = kill or os.kill
         self.cmdline = cmdline or _cmdline
+        self.born = born or _born
         self.launched: dict[str, tuple[subprocess.Popen, float]] = {}
 
     def _dir(self, name: str) -> Path:
@@ -130,7 +144,10 @@ class Control:
         if st.get("state") not in LIVE or not isinstance(pid, int):
             raise RuntimeError(f"{name} is not training")
         args = self.cmdline(pid)
-        if not any(a.endswith("train.py") for a in args):
+        # the number may have gone to another process since: one younger than the last sign of life
+        born = self.born(pid)
+        recycled = born is not None and born > st.get("updated", born) + 1
+        if recycled or not any(Path(a).name == "train.py" for a in args):
             raise RuntimeError(f"PID {pid} is not {name}'s trainer")
         self.kill(pid, signal.SIGTERM)  # finishes the update and saves
         return {"stopping": name, "pid": pid}

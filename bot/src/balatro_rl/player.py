@@ -41,6 +41,8 @@ class PlayedGame:
     explained: Counter[str] = field(default_factory=Counter)
     # moves the policy wanted and a known difference kept out of the game
     vetoed: Counter[str] = field(default_factory=Counter)
+    # the run began: what went wrong after that can be the policy's own doing
+    started: bool = True
 
     @property
     def finished(self) -> bool:
@@ -82,7 +84,7 @@ class Player:
         on_decision: Callable[[Decision], None] | None = None,
     ) -> None:
         self.policy, self.device, self.on_decision = policy.eval(), device, on_decision
-        self.max_steps = rules.max_steps
+        self.max_steps, self.skip_forced = rules.max_steps, rules.skip_forced
         self.game = Lockstep(backend, bundle_dir=bundles, label="balatro-rl")
         # Forced steps have requests too, so none are skipped here.
         spec = {**to_plain(rules), "skip_forced": False}
@@ -167,8 +169,9 @@ class Player:
                         banned.add(move)
                         continue
                 banned.clear()
-                # a step with one legal move is no decision: in training it isn't even asked
-                steps += int(self.env.obs.mask[0].sum() > 1)
+                # where training takes a step with one legal move by itself, it is no decision
+                choice = self.env.obs.mask[0].sum() > 1
+                steps += int(choice or not self.skip_forced)
                 self.env.step(np.array([move]))  # keeps the counters the policy sees
                 if a.won:
                     outcome = "won"
@@ -200,7 +203,7 @@ class Player:
             reason="" if outcome in ("won", "lost") else outcome,
         )
         explained, vetoed = Counter(a.explained), Counter(a.vetoed)
-        return PlayedGame(record, outcome, detail, bundle, explained, vetoed)
+        return PlayedGame(record, outcome, detail, bundle, explained, vetoed, started)
 
 
 class Seat(Protocol):
@@ -245,7 +248,7 @@ def play_all(
             if game is None or problem is not None:
                 with lock:
                     broken.append(f"{seeds[i]}: {problem}")
-                    if left == 1 and game is not None and game.record.decisions:
+                    if left == 1 and game is not None and game.started:
                         games[i] = game
                         on_game(game, len(games))
                     elif left == 1:

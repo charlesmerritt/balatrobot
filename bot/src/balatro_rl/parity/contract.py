@@ -51,6 +51,9 @@ def read_endpoint(lua: str) -> dict[str, Any]:
         required = "required = true" in body
         params[param] = {**dict(_FIELD.findall(body)), "required": required}
     code = re.sub(r"--[^\n]*", "", lua)
+    declared = re.search(r"\bschema\s*=\s*\{\s*(\}?)", code)
+    if declared and not declared.group(1) and not params:
+        raise ValueError(f"{name.group(1)}: a schema this reader doesn't understand")
     return {
         "name": name.group(1),
         "params": params,

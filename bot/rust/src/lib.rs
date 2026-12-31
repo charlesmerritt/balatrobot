@@ -65,11 +65,26 @@ impl<T: Element> Rows<T> {
         })
     }
 
+    /// Where the first `n` rows lie in memory.
+    fn span(&self, n: usize) -> (usize, usize) {
+        let start = self.ptr as usize;
+        (start, start + n * self.width * size_of::<T>())
+    }
+
     /// SAFETY: `i` is below the row count, and no two live slices share a row.
     #[allow(clippy::mut_from_ref)]
     unsafe fn row(&self, i: usize) -> &mut [T] {
         unsafe { std::slice::from_raw_parts_mut(self.ptr.add(i * self.width), self.width) }
     }
+}
+
+/// Refuse arrays that share memory: every one is written on its own, from several threads.
+fn check_apart(mut spans: Vec<(usize, usize)>) -> PyResult<()> {
+    spans.sort_unstable();
+    if spans.windows(2).any(|w| w[1].0 < w[0].1) {
+        return Err(PyValueError::new_err("two of the arrays share memory"));
+    }
+    Ok(())
 }
 
 /// The arrays an observation is written to: the attributes of a Python batch.
@@ -115,6 +130,21 @@ struct ObsRows {
 }
 
 impl ObsRows {
+    fn spans(&self, n: usize) -> Vec<(usize, usize)> {
+        vec![
+            self.global.span(n),
+            self.valid.span(n),
+            self.kind.span(n),
+            self.center.span(n),
+            self.slot.span(n),
+            self.feats.span(n),
+            self.previews.span(n),
+            self.mask.span(n),
+            self.is_strategy.span(n),
+            self.passed.span(n),
+        ]
+    }
+
     fn new(b: &ObsBuffers, n: usize) -> PyResult<Self> {
         Ok(ObsRows {
             global: Rows::new(&b.global_feats, "global_feats", n, D_GLOBAL)?,
@@ -161,6 +191,20 @@ struct StepRows {
 }
 
 impl StepRows {
+    fn spans(&self, n: usize) -> Vec<(usize, usize)> {
+        vec![
+            self.reward.span(n),
+            self.reward_progress.span(n),
+            self.terminated.span(n),
+            self.truncated.span(n),
+            self.ep_won.span(n),
+            self.ep_ante.span(n),
+            self.ep_blinds.span(n),
+            self.ep_passed.span(n),
+            self.ep_steps.span(n),
+        ]
+    }
+
     fn new(b: &StepBuffers, n: usize) -> PyResult<Self> {
         Ok(StepRows {
             reward: Rows::new(&b.reward, "reward", n, 1)?,
@@ -287,6 +331,7 @@ impl VecEnv {
             }
         }
         let rows = ObsRows::new(&obs, n)?;
+        check_apart(rows.spans(n))?;
         let VecEnv { envs, pool, .. } = self;
         py.allow_threads(|| {
             pool.install(|| {
@@ -312,6 +357,7 @@ impl VecEnv {
         check_len("actions", actions.item_count(), n)?;
         let actions = actions.to_vec(py)?;
         let (obs, out) = (ObsRows::new(&obs, n)?, StepRows::new(&out, n)?);
+        check_apart([obs.spans(n), out.spans(n)].concat())?;
         let VecEnv {
             envs,
             pool,
@@ -352,6 +398,7 @@ impl VecEnv {
     /// Write the current observations again, after `restore`.
     fn observe(&mut self, py: Python<'_>, obs: ObsBuffers) -> PyResult<()> {
         let rows = ObsRows::new(&obs, self.envs.len())?;
+        check_apart(rows.spans(self.envs.len()))?;
         let VecEnv { envs, pool, .. } = self;
         py.allow_threads(|| {
             pool.install(|| {

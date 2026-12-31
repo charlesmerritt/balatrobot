@@ -107,6 +107,18 @@ def test_a_study_never_deletes_another_run(tmp_path):
     assert other.read_text() == "{}"
 
 
+@pytest.mark.parametrize(
+    "wrong", [{"amount": 0}, {"amount": 64}, {"games": 0}, {"training_seeds": 0}]
+)
+def test_a_study_that_can_t_run_writes_nothing(tmp_path, wrong):
+    """64 decisions are less than one of the smoke template's updates in the first of two stages."""
+    raw = {**TINY, "stage": [{"until": 32}, {}]} if wrong == {"amount": 64} else TINY
+    asked: dict[str, Any] = {"amount": 256, "games": 4, "device": "cpu", **wrong}
+    with pytest.raises(ConfigError):
+        run(Study.CREDIT, raw, tmp_path, "s", **asked)
+    assert not list(tmp_path.iterdir())
+
+
 def test_a_study_refuses_a_config_whose_stages_undo_it():
     staged = {**TINY, "stage": [{"reward": {"template": "win_only"}}]}
     with pytest.raises(ConfigError, match="stages set"):

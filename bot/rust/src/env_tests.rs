@@ -488,6 +488,37 @@ fn our_api_takes_what_1_5_2_cannot() {
     assert_eq!(request, ("reroll".into(), "{}".into()));
 }
 
+/// Ankh used with full joker slots is charged for and lost: the mod refuses it.
+#[test]
+fn ankh_is_not_bought_and_used_with_full_slots() {
+    let mut env = SingleEnv::new(0, 7, spec(Legality::Balatrobot, false), false);
+    for key in ["j_joker"; 4] {
+        let op = serde_json::json!({"op": "add", "key": key});
+        env.game.apply_setup_op(&op).unwrap();
+    }
+    let gs = &mut env.game.gs;
+    gs.phase = Phase::Shop;
+    let ankh = gs.areas.jokers().at(0);
+    let mut ankh = *ankh;
+    ankh.set_ability(center_by_key("c_ankh").unwrap(), 0.0);
+    ankh.sort_id = 9999;
+    gs.areas.push(AreaId::ShopJokers, ankh);
+    let action = Action::BuyAndUse {
+        index: 0,
+        targets: None,
+    };
+    assert!(env.bot_can(&action));
+    let joker = *env.game.gs.areas.jokers().at(0);
+    env.game.gs.areas.push(
+        AreaId::Jokers,
+        Card {
+            sort_id: 9998,
+            ..joker
+        },
+    );
+    assert!(!env.bot_can(&action));
+}
+
 /// Wraith takes all money, so it is worth using before the round is paid out.
 #[test]
 fn wraith_can_be_used_before_the_cash_out() {

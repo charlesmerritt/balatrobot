@@ -129,6 +129,18 @@ def experiment(raw: dict[str, Any], arm: Arm, name: str, seed: int) -> Experimen
     return build(raw)
 
 
+def experiments(
+    study: Study, raw: dict[str, Any], name: str, budget: Budget, amount: float, s: int
+) -> dict[str, Experiment]:
+    """What each arm trains with one training seed. ConfigError if one of them can't be run."""
+    if budget is Budget.DECISIONS:
+        raw = {**raw, "decisions": int(amount)}
+    arms = STUDIES[study].arms
+    return {
+        arm.name: experiment(raw, arm, f"{name}-{arm.name}-s{s}", s) for arm in arms
+    }
+
+
 def run(
     study: Study,
     raw: dict[str, Any],
@@ -146,6 +158,9 @@ def run(
     """Train and play every arm. What is finished is kept: run it again to go on after a stop."""
     spec = STUDIES[study]
     budget = budget or spec.budget
+    if amount <= 0 or games < 1 or training_seeds < 1:
+        raise ConfigError("a study needs a budget, games and training seeds above 0")
+    experiments(study, raw, name, budget, amount, 0)  # before anything is written
     out = runs / "studies" / name
     out.mkdir(parents=True, exist_ok=True)
     plan = {
@@ -181,14 +196,10 @@ def run(
                 continue
             if stop():
                 return results
-            run_name = f"{name}-{arm.name}-s{s}"
+            exp = experiments(study, raw, name, budget, amount, s)[arm.name]
+            run_name = exp.name
             home = runs / "rl" / run_name
-            hours = None
-            if budget is Budget.HOURS:
-                hours = float(amount)
-                exp = experiment(raw, arm, run_name, s)
-            else:
-                exp = experiment({**raw, "decisions": int(amount)}, arm, run_name, s)
+            hours = float(amount) if budget is Budget.HOURS else None
             # `begun` says that what is in the run's directory is this study's
             begun, resume = out / f"{run_name}.begun", (home / "ckpt.pt").exists()
             if home.exists() and not begun.exists():
@@ -209,7 +220,7 @@ def run(
                 **options,
             )
             trainer.run(stop)
-            if trainer.position < exp.decisions:
+            if not trainer.finished:
                 return results
             setup = exp.stages[-1].setup
             records = play_seeds(

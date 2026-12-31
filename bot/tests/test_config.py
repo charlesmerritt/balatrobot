@@ -86,6 +86,7 @@ def test_stages_change_only_what_they_name():
     exp = build(
         {
             "decisions": 300,
+            "update": {"envs": 10, "steps": 10, "minibatch": 50, "microbatch": 50},
             "reward": {"template": "milestone"},
             "optimizer": {"lr": 1e-4},
             "stage": [
@@ -169,3 +170,43 @@ def test_the_configs_in_the_repository_load(path):
     exp = load(path)
     assert exp.name == path.stem
     VecEnv(1, exp.env_spec(exp.stages[0]), threads=1)
+
+
+@pytest.mark.parametrize(
+    ("raw", "why"),
+    [
+        ({"model": {"subset_width": 0}}, "sizes"),
+        ({"value": {"template": "scalar", "bins": 0}}, "bins"),
+        ({"evaluation": {"games": 1001}}, "at most"),
+        ({"credit": {"template": "two_timescale", "gamma": 0.9}}, "single_chain"),
+        (
+            {
+                "credit": {"template": "single_chain", "gamma": 0.9},
+                "reward": {"template": "blind_potential"},
+            },
+            "potential",
+        ),
+        (
+            {"reward": {"template": "blind_potential", "fade_end": 0.5}},
+            "doesn't fade",
+        ),
+        (
+            {
+                "decisions": 128,
+                "update": {"template": "smoke"},
+                "stage": [{"until": 64}, {}],
+            },
+            "shorter than one update",
+        ),
+    ],
+)
+def test_settings_that_can_t_work_are_refused_before_training(raw, why):
+    with pytest.raises(ConfigError, match=why):
+        build(raw)
+
+
+def test_every_return_is_in_the_critics_range():
+    lossy = build({"reward": {"template": "win_only", "loss_progress": -2.0}})
+    assert lossy.value_range()[0] <= -2.0
+    long = build({"reward": {"template": "milestone"}}).value_range()
+    assert long[1] >= 4.0 + 30 * 0.10 + 10 * 0.15

@@ -41,8 +41,8 @@ def parse_seeds(text: str | list[str]) -> list[str]:
 
 
 def read_seeds(path: str | Path, n: int) -> list[str]:
-    """The first n seeds of a seed file (one per line), in order."""
-    seeds = [s.strip() for s in Path(path).read_text().split() if s.strip()]
+    """The first n different seeds of a seed file (one per line), in order."""
+    seeds = parse_seeds(Path(path).read_text())
     if n > len(seeds):
         raise ValueError(f"only {len(seeds)} seeds in {path}")
     return seeds[:n]

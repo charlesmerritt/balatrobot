@@ -271,6 +271,12 @@ def calibration(updates: list[dict]) -> dict | None:
     }
 
 
+def _mean_jokers(games: list[dict]) -> float | None:
+    """Over the games whose record says which jokers were held."""
+    held = [len(g["jokers"]) for g in games if g.get("jokers") is not None]
+    return mean(held) if held else None
+
+
 def failure_digest(games: list[dict], top: int = 10) -> dict:
     """Why runs end, from finished-game records (won, ante, death{blind, score, chips, ...}, jokers, money, levels)."""
     n = len(games)
@@ -314,7 +320,7 @@ def failure_digest(games: list[dict], top: int = 10) -> dict:
                 "median_frac": median(fr) if fr else None,
                 "close": sum(1 for f in fr if f >= 0.75) / len(fr) if fr else None,
                 "typical_ante": antes[0][0] if antes else None,
-                "mean_jokers": mean(len(g.get("jokers") or []) for g in gs),
+                "mean_jokers": _mean_jokers(gs),
             }
         )
     out["blinds"] = blinds
@@ -330,8 +336,8 @@ def failure_digest(games: list[dict], top: int = 10) -> dict:
         else None
     )
     out["jokers"] = {
-        "wins": mean(len(g.get("jokers") or []) for g in wins) if wins else None,
-        "losses": mean(len(g.get("jokers") or []) for g in losses) if losses else None,
+        "wins": _mean_jokers(wins),
+        "losses": _mean_jokers(losses),
     }
     money = [g["money"] for g in losses if isinstance(g.get("money"), (int, float))]
     out["money_at_death"] = (
@@ -345,7 +351,7 @@ def failure_digest(games: list[dict], top: int = 10) -> dict:
         return max(lv, key=lambda h: lv[h]) if lv else "no leveled hand"
 
     hands: dict[str, list[bool]] = defaultdict(list)
-    for g in games:
+    for g in (g for g in games if g.get("levels") is not None):
         hands[main_hand(g)].append(bool(g.get("won")))
     out["hands"] = sorted(
         (

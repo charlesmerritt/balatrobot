@@ -7,7 +7,15 @@ import pytest
 import torch
 from balatro_rl import checkpoint
 from balatro_rl.env import VecEnv
-from balatro_rl.learner import Batch, advantages, play, sample, standardised, update
+from balatro_rl.learner import (
+    Batch,
+    advantages,
+    clipped_loss,
+    play,
+    sample,
+    standardised,
+    update,
+)
 from balatro_rl.model import ILLEGAL
 from balatro_rl.optim import Average, Optimizers
 from balatro_rl.templates import ConfigError, CreditMode, CreditSpec
@@ -162,6 +170,32 @@ def test_microbatches_change_nothing_but_memory():
     parts, *_ = one_update(exp, microbatch=10)
     for a, b in zip(whole.parameters(), parts.parameters(), strict=True):
         torch.testing.assert_close(a, b, atol=1e-4, rtol=1e-3)
+
+
+def test_the_clipped_objective():
+    """Worked by hand: a good move's gain is capped, a bad move's cost is not."""
+    ratio, a = torch.tensor([1.5, 0.5, 0.5, 1.5]), torch.tensor([1.0, -1.0, 1.0, -1.0])
+    want = torch.tensor([-1.2, 0.8, -0.5, 1.5])
+    torch.testing.assert_close(clipped_loss(ratio, a, 0.2), want)
+
+
+def test_a_batch_of_one_kind_trains(tmp_path):
+    """The first decision of every run is a strategy decision."""
+    exp = tiny(update={"envs": 8, "steps": 1, "minibatch": 8, "microbatch": 8})
+    line = Trainer(exp, tmp_path, device="cpu", echo=lambda _: None).step()
+    assert line["share_strategy"] == 1.0
+
+
+def test_two_runs_never_play_the_same_games(tmp_path):
+    """Not even with the same seed, which picks the first weights."""
+    a, b = (
+        Trainer(tiny(name=n), tmp_path, device="cpu", echo=lambda _: None) for n in "ab"
+    )
+    assert a.games != b.games
+    for x, y in zip(a.policy.parameters(), b.policy.parameters(), strict=True):
+        assert torch.equal(x, y)
+    a.step(), b.step()
+    assert not np.array_equal(a.env.obs.tok_feats, b.env.obs.tok_feats)
 
 
 def test_an_update_stops_before_a_step_that_goes_too_far():
@@ -324,3 +358,13 @@ def test_an_old_checkpoint_is_refused_with_a_reason(tmp_path):
     torch.save({"model": {}}, path)
     with pytest.raises(ConfigError, match="not a checkpoint of this version"):
         checkpoint.load(path)
+
+
+def test_a_run_ends_when_its_budget_is_spent(tmp_path):
+    exp = tiny()
+    by_time = Trainer(exp, tmp_path, device="cpu", echo=lambda _: None, hours=1.0)
+    by_time.seconds = 3599.9
+    # 99.997% of the hour is not all of it, even where the position rounds up
+    assert not by_time.finished
+    by_time.seconds = 3600.0
+    assert by_time.finished

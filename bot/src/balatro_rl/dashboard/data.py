@@ -264,8 +264,9 @@ def _slim_outcome(r: dict) -> dict:
         "ts": r.get("ts"),
         "seed": r.get("seed"),
         "money": r.get("money"),
-        "jokers": r.get("jokers") or [],
-        "levels": r.get("levels") or {},
+        # None: the record doesn't say
+        "jokers": r.get("jokers"),
+        "levels": r.get("levels"),
         "seeded": r.get("seeded"),
         "mode": r.get("mode"),
         "batch": r.get("batch"),
@@ -717,6 +718,11 @@ class RunStore:
                     )
             lineage_games.sort(key=lambda g: (g["x"], g.get("ts") or 0))
             k = min(2000, max(100, window if window > 0 else 1000))
+            # "simulator" is what the first runs in jackdaw were called
+            in_jackdaw = cfg.get("engine") in (Engine.JACKDAW, "simulator")
+            if in_jackdaw and games:
+                # every evaluation plays the same seeds: a window holds each of them once
+                k = sum(g.get("version") == games[-1].get("version") for g in games)
             own = [g for g in lineage_games if g["run"] == name]
             tr_all, tr_own = stats.trend(lineage_games), stats.trend(own)
             calib = self._records(self._run_dir(name) / "metrics.jsonl", _slim_calib)
@@ -764,8 +770,7 @@ class RunStore:
                 notes.append({**n, "x": xs[-1] if xs else 0.0})
             failures = stats.failure_digest(self.outcomes(name)[-failures_n:])
             sl = games[-window:] if window > 0 else games
-            if cfg.get("engine") == Engine.JACKDAW and games:
-                # every evaluation plays the same seeds, so two of them are not twice the games
+            if in_jackdaw and games:
                 sl = [g for g in games if g.get("version") == games[-1].get("version")]
             n, k = len(sl), sum(1 for g in sl if g["won"])
             lo, hi = wilson(k, n)
@@ -798,7 +803,7 @@ class RunStore:
                 if baseline is not None
                 # recorded in Balatro: no yardstick for wins in jackdaw
                 else None
-                if cfg.get("engine") == Engine.JACKDAW
+                if in_jackdaw
                 else self.baseline(cfg.get("deck"), cfg.get("stake"))
             )
             log = [

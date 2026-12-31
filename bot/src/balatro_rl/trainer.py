@@ -158,6 +158,12 @@ class Trainer:
         return round(done * self.exp.decisions)
 
     @property
+    def finished(self) -> bool:
+        if self.hours is None:
+            return self.decisions >= self.exp.decisions
+        return self.seconds >= self.hours * 3600
+
+    @property
     def player(self) -> EntityPolicy:
         """The policy that evaluations and saved checkpoints use."""
         return self.average.model if self.average is not None else self.policy
@@ -243,8 +249,9 @@ class Trainer:
             "decisions_per_s": round(exp.update.decisions / (t2 - t0), 1),
             "approx_kl": stats["kl"],
             "clipfrac": stats["clip_share"],
-            "ent": stats["share_strategy"] * _zero(stats["entropy_strategy"])
-            + stats["share_tactics"] * _zero(stats["entropy_tactics"]),
+            "ent": stats["share_strategy"]
+            * _zero(stats.get("entropy_strategy", math.nan))
+            + stats["share_tactics"] * _zero(stats.get("entropy_tactics", math.nan)),
             **{k: v for k, v in stats.items() if k not in ("kl", "clip_share")},
         }
         self.log.metrics(_jsonable(line))
@@ -304,12 +311,12 @@ class Trainer:
             + (f"{exp.decisions:,}" if self.hours is None else f"{self.hours:g} hours")
         )
         try:
-            while self.position < exp.decisions and not stop():
+            while not self.finished and not stop():
                 self.log.status("running", version=self.version)
                 line = self.step()
                 self.echo(_one_line(line))
                 every = exp.evaluation.every
-                last = self.position >= exp.decisions
+                last = self.finished
                 if every and (self.version % every == 0 or last):
                     ev = self.evaluate()
                     self.echo(

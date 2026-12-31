@@ -70,13 +70,12 @@ class RunLog:
             "deck": "+".join(last.decks) if len(last.decks) < 4 else "MANY",
             "stake": "+".join(last.stakes) if len(last.stakes) < 4 else "MANY",
             "engine": Engine.JACKDAW,
+            # ADR 0001: the policy never sees a seed, and no training game is a replay
+            "formulation": "unseeded",
             "fingerprint": exp.fingerprint(),
             "experiment": exp.to_plain(),
         }
         (self.dir / "config.json").write_text(json.dumps(config, indent=1))
-
-    def saved_experiment(self) -> dict[str, Any]:
-        return json.loads((self.dir / "config.json").read_text())["experiment"]
 
     def event(self, kind: str, **fields: Any) -> None:
         line = {"ts": round(time.time(), 1), "kind": kind, **fields}
@@ -95,7 +94,7 @@ class RunLog:
         now = round(time.time(), 1)
         with open(self.games, "a") as f:
             for i, r in enumerate(records):
-                line = {**r.to_json(), "game_id": f"v{version}-{i}"}
+                line = {**r.to_json(), "game_id": f"v{version}-{i}", "seeds": "dev"}
                 if not r.won:
                     line["death"] = {"blind": BLINDS[r.blinds % 3]}
                 f.write(json.dumps({**line, "version": version, "ts": now}) + "\n")

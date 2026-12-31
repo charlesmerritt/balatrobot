@@ -181,6 +181,11 @@ def test_control_panel(runs):  # noqa: F811
     assert not ctl.launching("child")
     ctl.stop("child")
     assert killed == [(os.getpid(), signal.SIGTERM)]
+    # the number went to a trainer that began after the run's last sign of life
+    ctl.born = lambda pid: time.time() + 60
+    with pytest.raises(RuntimeError, match="is not child's trainer"):
+        ctl.stop("child")
+    ctl.born = lambda pid: None
     ctl.cmdline = lambda pid: ["python", "something_else.py"]
     with pytest.raises(RuntimeError, match="is not child's trainer"):
         ctl.stop("child")

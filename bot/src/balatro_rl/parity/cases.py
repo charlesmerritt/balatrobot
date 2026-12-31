@@ -168,6 +168,18 @@ CASES: tuple[Case, ...] = (
         "6L6LKJJF",
         (("skip", {}), ("pack", {"skip": True}), ("select", {})),
     ),
+    # and with a tag that opens none, `skip` answers once the inventory can be used
+    Case(
+        "skip a blind and use a consumable at once",
+        "TEST123",
+        (
+            *_TO_SHOP,
+            *_add("c_hermit"),
+            ("next_round", {}),
+            ("skip", {}),
+            ("use", {"consumable": 0}),
+        ),
+    ),
 )
 
 

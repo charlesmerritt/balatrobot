@@ -153,7 +153,8 @@ class RewardSpec:
     boss_bonus: float = 0.0
     loss_progress: float = 0.0
     free_move: float = 0.0
-    # c * blinds passed / 24, taken back when the run ends: never changes which strategy is best
+    # c * blinds passed / 24, taken back when the run ends: never changes which strategy is best, as long
+    # as it neither fades nor is discounted
     potential: float = 0.0
     # shares of training between which everything but winning and losing fades to nothing;
     # fade_end = 0 keeps it for good
@@ -169,6 +170,10 @@ class RewardSpec:
             raise ConfigError("reward needs 0 <= fade_start < fade_end <= 1")
         if self.fade_start and not self.fade_end:
             raise ConfigError("reward.fade_start needs a fade_end")
+        if self.potential and self.fade_end:
+            raise ConfigError(
+                "reward.potential is taken back at the end, which works only if it doesn't fade"
+            )
 
     def engine(self) -> dict[str, float]:
         """The part the environment computes."""
@@ -183,12 +188,14 @@ class RewardSpec:
 
     def return_bounds(self) -> tuple[float, float]:
         """The range the return from any state falls in, for a value head with fixed support."""
-        blinds = 24 * self.blind + 8 * self.boss_bonus
+        # Hieroglyph and Petroglyph each repeat an ante: 10 antes at most
+        blinds = 30 * self.blind + 10 * self.boss_bonus
         swing = abs(self.potential)
         # about as many reorderings as a long run makes
         fidget = 300 * self.free_move
-        lo = min(self.loss, 0.0) + min(blinds, 0.0) + min(fidget, 0.0) - swing
-        hi = max(self.win, 0.0) + max(blinds, 0.0) + max(fidget, 0.0) + swing
+        lost = [self.loss, self.loss + self.loss_progress]
+        lo = min(0.0, *lost) + min(blinds, 0.0) + min(fidget, 0.0) - swing
+        hi = max(self.win, 0.0, *lost) + max(blinds, 0.0) + max(fidget, 0.0) + swing
         pad = 0.05 * (hi - lo)
         return lo - pad, hi + pad
 
@@ -224,6 +231,13 @@ class CreditSpec:
         for f in ("gamma", "lam_tactics", "lam_strategy", "lam_blind"):
             if not 0 <= getattr(self, f) <= 1:
                 raise ConfigError(f"credit.{f} must be 0 to 1")
+        if self.gamma < 1 and self.mode is not CreditMode.SINGLE:
+            # A strategy decision collects a whole round's rewards. Discounted per decision, its target
+            # would depend on where a batch happens to end.
+            raise ConfigError(
+                "credit.gamma below 1 needs the single_chain template; the others fade credit with "
+                "lam_tactics, lam_strategy and lam_blind"
+            )
 
 
 class CreditTemplate(StrEnum):
@@ -249,7 +263,8 @@ class ModelSpec:
     bf16: bool = True
 
     def validate(self) -> None:
-        if min(self.width, self.layers, self.heads, self.ff_width) < 1:
+        sizes = (self.width, self.layers, self.heads, self.ff_width, self.subset_width)
+        if min(sizes) < 1:
             raise ConfigError("model sizes must be at least 1")
         if self.width % self.heads:
             raise ConfigError("model.width must be a multiple of model.heads")
@@ -278,7 +293,7 @@ class ValueSpec:
     sigma: float = 0.75
 
     def validate(self) -> None:
-        if self.kind is ValueKind.HL_GAUSS and (self.bins < 2 or self.sigma <= 0):
+        if self.bins < 2 or self.sigma <= 0:
             raise ConfigError("value needs at least 2 bins and sigma > 0")
 
 

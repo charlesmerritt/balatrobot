@@ -176,8 +176,9 @@ def run(
                 report.unanswered.append({**found, "bundle": stopped.get("bundle")})
                 result.outcome, result.error = "error", stopped["message"]
                 result.divergence = None
-            elif result.outcome not in ("won", "lost", "max-steps", "divergence"):
-                # "error", "stuck", "not-ported", or a known difference jackdaw couldn't take over
+            elif result.outcome not in ("won", "lost", "divergence"):
+                # "error", "stuck", "max-steps", "not-ported", or a known difference jackdaw couldn't
+                # take over: the game wasn't played to its end
                 why = result.error or stopped.get("message", "")
                 report.unplayed.append(f"{_name(job)}: {result.outcome}, {why}")
             report.summary.add(result)

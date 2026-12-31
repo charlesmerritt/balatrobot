@@ -48,6 +48,10 @@ from balatro_rl.templates import (
 STAGED = ("setup", "reward", "optimizer", "exploration")
 
 
+# the seeds in dev_seeds.txt
+DEV_GAMES = 1000
+
+
 @dataclass(frozen=True)
 class EvaluationSpec:
     """Greedy evaluations during training, in jackdaw. Never the headline number: that comes
@@ -63,6 +67,8 @@ class EvaluationSpec:
             raise ConfigError(
                 "evaluation.every must be 0 or more, games and envs 1 or more"
             )
+        if self.every and self.games > DEV_GAMES:
+            raise ConfigError(f"evaluation.games can be at most {DEV_GAMES}")
 
 
 @dataclass(frozen=True)
@@ -183,6 +189,16 @@ def build(raw: Mapping[str, Any]) -> Experiment:
         stages = [Stage(until=scalars["decisions"], **base)]
     if stages[-1].until != scalars["decisions"]:
         raise ConfigError("the last stage must end with training (leave its until out)")
+    if specs["credit"].gamma < 1 and any(s.reward.potential for s in stages):
+        raise ConfigError("reward.potential needs credit.gamma = 1")
+    # a stage is chosen for a whole update: a shorter one could be passed over
+    update, start = specs["update"].decisions, 0
+    for i, stage in enumerate(stages, start=1):
+        if len(stages) > 1 and stage.until - start < update:
+            raise ConfigError(
+                f"stage {i} is shorter than one update ({update:,} decisions)"
+            )
+        start = stage.until
     return Experiment(**scalars, **specs, evaluation=evaluation, stages=tuple(stages))
 
 

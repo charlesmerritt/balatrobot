@@ -170,6 +170,11 @@ class _Means:
         }
 
 
+def clipped_loss(ratio: torch.Tensor, adv: torch.Tensor, clip: float) -> torch.Tensor:
+    """PPO's: nothing is gained by moving a probability further than `clip` in one update."""
+    return -torch.minimum(ratio * adv, ratio.clamp(1 - clip, 1 + clip) * adv)
+
+
 def update(
     policy: EntityPolicy,
     optimizers: Optimizers,
@@ -213,8 +218,7 @@ def update(
                 log_ratio = new - logp[at].to(device)
                 ratio = log_ratio.exp()
                 a = scaled[at].to(device)
-                clipped = ratio.clamp(1 - spec.clip, 1 + spec.clip)
-                pg = -torch.minimum(ratio * a, clipped * a)
+                pg = clipped_loss(ratio, a, spec.clip)
                 y = target[at].to(device)
                 v_loss = torch.where(
                     s,

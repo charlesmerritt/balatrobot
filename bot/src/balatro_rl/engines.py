@@ -77,8 +77,6 @@ class Balatro:
 _ANYWHERE = ["BLIND_SELECT", "ROUND_EVAL", "SMODS_BOOSTER_OPENED"]
 
 # What the mod's endpoints declare beyond 1.5.2. `parity.contract` compares this with the Lua source.
-# Of these, jackdaw doesn't take `rearrange` with consumables outside a round, the shop and a pack: no rule
-# reads their order, and no move of ours changes it.
 ADDED: dict[str, dict[str, Any]] = {
     "buy": {"params": {"use": {"type": "boolean", "required": False}}},
     "rearrange": {"states": ["BLIND_SELECT", "ROUND_EVAL"]},
@@ -121,37 +119,43 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
     """What a request that 1.5.2 doesn't take does here, or None: jackdaw's port answers it."""
     phase = game.phase.name
     elsewhere = phase in ("BLIND_SELECT", "ROUND_EVAL", "PACK_OPENING")
+    given = set(params)
     match method, params:
-        case "buy", {"card": int(i), "use": True}:
+        case "buy", {"card": int(i), "use": True} if given == {"card", "use"}:
             jokers = game.bot_view()["jokers"]
             full = jokers["count"] >= jokers["limit"]
-            if phase == "SHOP" and full and _card(game, "shop", i)["key"] == "c_ankh":
+            key = _card(game, "shop", i).get("key") if phase == "SHOP" else None
+            if full and key == "c_ankh":
                 raise Refused(
                     "Ankh needs a free joker slot: it would be paid for and lost"
                 )
             return [BuyAndUse(i)]
-        case "buy", {"card": int(i)} if phase == "SHOP" and _negative_at_full_slots(
-            game, "shop", i
+        case "buy", {"card": int(i)} if (
+            given == {"card"}
+            and phase == "SHOP"
+            and _negative_at_full_slots(game, "shop", i)
         ):
             return [BuyCard(i)]
         case "pack", {"card": int(i)} if (
-            phase == "PACK_OPENING" and _negative_at_full_slots(game, "pack", i)
+            given == {"card"}
+            and phase == "PACK_OPENING"
+            and _negative_at_full_slots(game, "pack", i)
         ):
             return [PickPackCard(i)]
-        case "reroll", _ if phase == "BLIND_SELECT":
+        case "reroll", _ if not given and phase == "BLIND_SELECT":
             return [RerollBoss()]
         case "sell", {"joker": int(i), **rest} if elsewhere and not rest:
             return [SellCard("jokers", i)]
         case "sell", {"consumable": int(i), **rest} if elsewhere and not rest:
             return [SellCard("consumables", i)]
-        case "use", {"consumable": int(i)}:
+        case "use", {"consumable": int(i)} if given <= {"consumable", "cards"}:
             key = _card(game, "consumables", i).get("key")
             if key and (elsewhere or (key == "c_aura" and phase == "SELECTING_HAND")):
                 # the mod ignores cards given to a consumable that takes none
                 _, _, targets = consumable_target_info(game, "consumables", i)
                 cards = params.get("cards") if targets or key == "c_aura" else None
                 return [UseConsumable(i, tuple(cards or ()) or None)]
-        case "rearrange", {"jokers": [*order]} if phase in (
+        case "rearrange", {"jokers": [*order]} if given == {"jokers"} and phase in (
             "BLIND_SELECT",
             "ROUND_EVAL",
         ):
@@ -160,16 +164,28 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
     return None
 
 
+def _reorder_consumables(game: Game, order: Any) -> bool:
+    """Put the consumables in this order. No move of the engine's does, as no rule reads it."""
+    snapshot = game.to_dict()
+    held = snapshot["areas"]["consumables"]
+    if not isinstance(order, list) or sorted(order) != list(range(len(held))):
+        return False
+    snapshot["areas"]["consumables"] = [held[i] for i in order]
+    game.replace_state(snapshot)
+    return True
+
+
 class Session:
     """jackdaw's `BotSession`, taking this repository's requests too."""
 
-    def __init__(self, *args: Any) -> None:
-        self._inner = _core.BotSession(*args)
+    def __init__(self, fs_root: Any = None, debug: bool = False) -> None:
+        self._options = (fs_root, debug)
+        self._inner = _core.BotSession(fs_root, debug)
 
     @classmethod
-    def around(cls, inner: Any) -> Session:
+    def around(cls, inner: Any, fs_root: Any = None, debug: bool = False) -> Session:
         out = cls.__new__(cls)
-        out._inner = inner
+        out._inner, out._options = inner, (fs_root, debug)
         return out
 
     @classmethod
@@ -183,17 +199,24 @@ class Session:
         run = self._inner.game()
         if run is None:
             return None
-        game = Game(run)
+        game, asked = Game(run), json.loads(params) or {}
         try:
-            actions = added_actions(game, method, json.loads(params) or {})
+            if (
+                method == "rearrange"
+                and set(asked) == {"consumables"}
+                and game.phase.name in ("BLIND_SELECT", "ROUND_EVAL")
+                and _reorder_consumables(game, asked["consumables"])
+            ):
+                return True, _core.BotSession.from_game(game._g, *self._options)
+            actions = added_actions(game, method, asked)
             if actions is None:
                 return None
             for a in actions:
                 game.step(a)
-        except (Refused, IllegalActionError) as e:
+        except (Refused, IllegalActionError, TypeError, ValueError) as e:
             error = {"code": NOT_ALLOWED, "name": "NOT_ALLOWED", "message": str(e)}
             return False, json.dumps(error)
-        return True, _core.BotSession.from_game(game._g)
+        return True, _core.BotSession.from_game(game._g, *self._options)
 
     def call(self, method: str, params: str) -> tuple[bool, str]:
         out = self._added(method, params)
@@ -232,7 +255,17 @@ class Jackdaw(SimBackend):
 
     def __init__(self, **options: Any) -> None:
         super().__init__(**options)
-        self._session = cast(Any, Session.around(self._session))
+        self._session = cast(Any, Session.around(self._session, **options))
+
+    def legal_actions(self, legality: Legality | str = "balatrobot") -> list[Any]:
+        game = self.game
+        if game is None or Legality(legality) is not Legality.BALATROBOT:
+            return super().legal_actions(legality)
+        return legal_actions(game)
+
+    def request_for(self, action: Any) -> tuple[str, dict[str, Any]] | None:
+        game = self.game
+        return None if game is None else request_for(game, action)
 
 
 def kind_of(method: str, params: dict[str, Any]) -> str:

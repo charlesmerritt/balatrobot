@@ -366,6 +366,22 @@ def _post(
         return e.code, json.loads(e.read())
 
 
+def test_what_a_record_leaves_out_is_unknown(tmp_path: Path):
+    """No jokers is a finding, no word of them is none. "simulator" is jackdaw's old name."""
+    rd = tmp_path / "rl/old"
+    rd.mkdir(parents=True)
+    (rd / "config.json").write_text(json.dumps({"name": "old", "engine": "simulator"}))
+    games = [game(i, False, version=v) for v in (1, 2) for i in range(150)]
+    games[-1]["jokers"], games[-2]["jokers"] = ["Joker", "Joker"], []
+    write_jsonl(tmp_path / "eval/rl_old_eval.jsonl", games)
+    write_jsonl(rd / "metrics.jsonl", [{"version": v, "ts": 1.0 * v} for v in (1, 2)])
+    snap = RunStore(tmp_path).snapshot("old")
+    assert snap is not None
+    assert snap["failures"]["blinds"][0]["mean_jokers"] == 1.0
+    # an evaluation plays the same seeds every time: the window is one evaluation
+    assert snap["headline"]["games"] == 150
+
+
 def test_watch_a_game_api(runs: Path):
     """The "Watch a game" button: start, status and stop of one example game, played on jackdaw."""
     import torch

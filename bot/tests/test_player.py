@@ -12,6 +12,7 @@ from balatro_rl.engines import Balatro, Jackdaw, Lockstep
 from balatro_rl.env import NUM_SUBSETS, OBS_FIELDS, VecEnv, move_label
 from balatro_rl.evaluate import GameRecord, play_seeds, summary
 from balatro_rl.player import PlayedGame, Player, play_all
+from balatro_rl.seeds import read_seeds
 from balatro_rl.stats import mcnemar, wilson
 from balatro_rl.templates import Deck, Engine, Stake
 from helpers import Faulty, over_http, some_seeds, tiny
@@ -220,6 +221,25 @@ def test_a_game_that_always_breaks_at_the_policy_s_move_is_not_won(policy):
         ("lost", True),
     ]
     assert (len(broken), seat.restarted) == (2, 2)
+
+
+def test_a_game_that_breaks_at_its_first_request_is_not_won(policy):
+    """It had begun, so it can't be left out: that would count only the games that went well."""
+    a, b = SEEDS[:2]
+    seat = Seat(policy, {a: [{"dies_after": 1}] * 2, b: [None]})
+    games, _ = play_all([a, b], [seat], tries=2)
+    assert [(g.outcome, g.record.won) for g in games] == [
+        ("error", False),
+        ("lost", False),
+    ]
+
+
+def test_a_seed_file_names_each_game_once(tmp_path):
+    (tmp_path / "seeds.txt").write_text("aaaa1111\nZWCPL4NX\nAAAA1111\n")
+    assert read_seeds(tmp_path / "seeds.txt", 2) == ["AAAA1111", "ZWCPL4NX"]
+    (tmp_path / "bad.txt").write_text("AAAA1111\nnot a seed!\n")
+    with pytest.raises(ValueError):
+        read_seeds(tmp_path / "bad.txt", 1)
 
 
 def test_leaving_an_evaluation_starts_no_new_instances(policy):

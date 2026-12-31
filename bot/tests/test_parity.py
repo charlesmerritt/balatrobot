@@ -171,7 +171,8 @@ def test_lockstep_agrees_with_itself_and_reports_what_differs(tmp_path):
     jobs = [Job(s, "RED", "WHITE") for s in SEEDS]
     good = lockstep.run([Jackdaw(), Jackdaw()], jobs, tmp_path, max_steps=60)
     assert len(good.summary.results) == 4 and len(good.cases) == len(cases.CASES)
-    assert good.clean and not good.early()
+    assert not (good.new_differences() or good.unanswered or good.early())
+    assert good.clean
     assert good.agreed["sell joker", "PACK_OPENING"] >= 1
 
     wrong = Faulty(miscounts_after=3)
@@ -179,6 +180,10 @@ def test_lockstep_agrees_with_itself_and_reports_what_differs(tmp_path):
     found = bad.new_differences()
     assert found and "money" in found[0]["what"] and found[0]["bundle"]
     json.dumps(bad.to_json())
+
+    # five steps are no whole game, and the report says so
+    short = lockstep.run([Jackdaw()], jobs[:2], tmp_path, cases=[], max_steps=5)
+    assert len(short.unplayed) == 2 and not short.clean
 
 
 def test_a_case_that_differs_is_reported(tmp_path):
@@ -204,7 +209,7 @@ def test_a_session_goes_on_after_an_instance_breaks_down(tmp_path, error):
         faulty.dies_after = None
 
     jobs = [Job(s, "RED", "WHITE") for s in SEEDS[:2]]
-    report = lockstep.run([faulty], jobs, tmp_path, max_steps=30, restart=restart)
+    report = lockstep.run([faulty], jobs, tmp_path, restart=restart)
     assert back == [0] and not report.clean
     assert len(report.unanswered) + len(report.unplayed) == 1
     agreed = [c for c in report.cases if c.outcome == "agreed"]
@@ -214,7 +219,7 @@ def test_a_session_goes_on_after_an_instance_breaks_down(tmp_path, error):
 def test_an_answer_that_comes_too_early_is_reported(tmp_path):
     slow = Faulty(slow_after={"next_round": "use"})
     report = lockstep.run([slow], [], tmp_path)
-    assert report.clean and report.early() == {"use (refused)": 1}
+    assert report.clean and report.early() == {"use (refused)": 2}
 
 
 def test_ankh_is_not_bought_and_used_with_full_joker_slots():
@@ -236,6 +241,59 @@ def test_ankh_is_not_bought_and_used_with_full_joker_slots():
     with pytest.raises(RPCError, match="free joker slot"):
         jackdaw.handle("buy", {"card": at, "use": True})
     assert jackdaw.handle("gamestate", {}) == view
+
+
+def test_the_inventory_can_be_reordered_at_blind_select():
+    jackdaw = Jackdaw()
+    jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": "TEST123"})
+    asked = (*cases._TO_SHOP, *cases._add("c_hermit", "c_pluto"), ("next_round", {}))
+    for method, params in asked:
+        jackdaw.handle(method, params)
+    view = jackdaw.handle("rearrange", {"consumables": [1, 0]})
+    assert [c["key"] for c in view["consumables"]["cards"]] == ["c_pluto", "c_hermit"]
+    with pytest.raises(RPCError):
+        jackdaw.handle("rearrange", {"consumables": [0, 0]})
+
+
+def test_requests_that_the_mod_refuses_are_refused():
+    jackdaw = Jackdaw()
+    jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": "5XPL5QQU"})
+    for method, params in (*cases._TO_SHOP, cases._RICH):
+        view = jackdaw.handle(method, params)
+    for params in (
+        {"card": 0, "use": True, "pack": 0},
+        {"card": 99, "use": True},
+        {"card": -1, "use": True},
+        {"card": 99},
+    ):
+        with pytest.raises(RPCError):
+            jackdaw.handle("buy", params)
+    assert jackdaw.handle("gamestate", {}) == view
+
+
+def test_an_added_request_keeps_the_session(tmp_path):
+    """Where it may save, and the moves it offers."""
+    jackdaw = Jackdaw(fs_root=tmp_path)
+    jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": "TEST123"})
+    for method, params in (*cases._TO_SHOP, *cases._add("j_joker"), ("next_round", {})):
+        jackdaw.handle(method, params)
+    sale = next(a for a in jackdaw.legal_actions() if type(a).__name__ == "SellCard")
+    assert jackdaw.request_for(sale) == ("sell", {"joker": 0})
+    jackdaw.handle("sell", {"joker": 0})
+    with pytest.raises(RPCError):
+        jackdaw.handle("save", {"path": "/tmp/outside.jkr"})
+
+
+def test_a_schema_that_can_t_be_read_is_an_error():
+    lua = """
+return {
+  name = "sell",
+  schema = { target = { type = "integer", required = true } },
+  requires_state = { G.STATES.SHOP },
+}
+"""
+    with pytest.raises(ValueError, match="schema"):
+        contract.read_endpoint(lua)
 
 
 def test_what_is_fixed_here_is_no_known_difference():

@@ -77,6 +77,13 @@ def test_an_illegal_move_is_an_error():
         env.step(np.array([illegal, int(env.obs.mask[1].argmax())]))
 
 
+def test_arrays_that_share_memory_are_refused():
+    env = VecEnv(2, tiny().env_spec(tiny().stages[0]), threads=1)
+    env.obs.tok_slot = env.obs.tok_kind
+    with pytest.raises(ValueError, match="share memory"):
+        env.observe()
+
+
 def test_a_bad_spec_is_an_error():
     exp = tiny()
     spec = json.loads(exp.env_spec(exp.stages[0]))
