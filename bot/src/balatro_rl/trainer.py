@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import secrets
 import time
 from collections import deque
 from collections.abc import Callable
@@ -33,6 +35,13 @@ def pick_device(name: str = "auto") -> torch.device:
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
+def _stream(games: int, decisions: int) -> int:
+    """The start of a run's random game seeds. A resumed run, or a new stage, must not replay the games it
+    has played, so this changes with the decisions made."""
+    digest = hashlib.sha256(f"{games}/{decisions}".encode()).digest()
+    return int.from_bytes(digest[:8]) >> 1
+
+
 class Trainer:
     def __init__(
         self,
@@ -44,12 +53,16 @@ class Trainer:
         resume: bool = False,
         init: Path | None = None,
         hours: float | None = None,
+        games: int | None = None,
         echo: Callable[[str], None] = print,
     ) -> None:
         self.exp, self.threads, self.echo = exp, threads, echo
         # with `hours`, training lasts that long instead of `exp.decisions`, and stages, fades and
         # learning rates follow the time
         self.hours, self.seconds = hours, 0.0
+        # which games are played: random, so that no run trains on another's games. Not the seed's
+        # business, which picks the first weights and what is sampled. Kept over a resume.
+        self.games = secrets.randbits(63) if games is None else games
         self.device = pick_device(str(device))
         self.log = RunLog(runs, exp)
         if resume and init is not None:
@@ -83,6 +96,7 @@ class Trainer:
             version=self.version,
             decisions=self.decisions,
             init=str(init) if init else None,
+            games=f"unseeded, stream {self.games}",
             hparams=_flat(exp.to_plain()),
             code=code_version(Path(__file__).parents[2]),
         )
@@ -119,7 +133,7 @@ class Trainer:
             self.average.updates = t["average_updates"]
         self.version, self.decisions = ck.version, ck.decisions
         self.episodes, self.best = t["episodes"], tuple(t["best"])
-        self.seconds = t["seconds"]
+        self.seconds, self.games = t["seconds"], t["games"]
         if t["hours"] != self.hours:
             raise ConfigError(
                 f"the run being resumed lasts {t['hours']} hours, not {self.hours}"
@@ -129,8 +143,7 @@ class Trainer:
         env = VecEnv(
             self.exp.update.envs,
             self.exp.env_spec(stage),
-            # a resumed run must not replay the games it started with
-            seed=(self.exp.seed * 1_000_003 + self.decisions) % 2**63,
+            seed=_stream(self.games, self.decisions),
             threads=self.threads,
         )
         env.reset()
@@ -278,6 +291,7 @@ class Trainer:
                 "best": list(self.best),
                 "seconds": self.seconds,
                 "hours": self.hours,
+                "games": self.games,
             },
         )
 

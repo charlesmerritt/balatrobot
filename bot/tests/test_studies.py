@@ -95,6 +95,18 @@ def test_a_study_never_takes_over_another_run(tmp_path):
         run(Study.CREDIT, TINY, tmp_path, "s", amount=512, **asked)
 
 
+def test_a_study_never_deletes_another_run(tmp_path):
+    """A run that has no checkpoint yet is still somebody's run."""
+    other = tmp_path / "rl/s-single_chain-s0/metrics.jsonl"
+    for arm in STUDIES[Study.CREDIT].arms:
+        run_dir = tmp_path / f"rl/s-{arm.name}-s0"
+        run_dir.mkdir(parents=True)
+        (run_dir / "metrics.jsonl").write_text("{}")
+    with pytest.raises(ConfigError, match="another run"):
+        run(Study.CREDIT, TINY, tmp_path, "s", amount=128, device="cpu", games=4)
+    assert other.read_text() == "{}"
+
+
 def test_a_study_refuses_a_config_whose_stages_undo_it():
     staged = {**TINY, "stage": [{"reward": {"template": "win_only"}}]}
     with pytest.raises(ConfigError, match="stages set"):

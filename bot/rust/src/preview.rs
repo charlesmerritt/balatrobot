@@ -5,7 +5,7 @@
 //!
 //! Zero-leak guarantees:
 //! 1. Subsets containing any face-down card (`Facing::Back`) are NOT scored; their preview
-//!    features stay zero except `contains_face_down = 1.0`.
+//!    features stay zero except `contains_unknown = 1.0`.
 //! 2. `RollBound::Low` and `RollBound::High` never read from the run's PRNG for chance checks,
 //!    and every other roll (which cards The Hook takes) comes from a fixed generator that has
 //!    nothing to do with the run. PRNT's previews used the run's own there, and so showed what
@@ -15,19 +15,21 @@
 //!    their identity through the preview score.
 //! 4. Face-down jokers (Amber Acorn turns them over and shuffles them) are scored in the order
 //!    they were made and not in the order they lie in, which the player can't see either.
-//! 5. A Stone Card shows no rank or suit, but scores them once Vampire has taken the stone away:
-//!    it is scored as the lowest card, and promises nothing.
+//! 5. A Stone Card shows no rank or suit, but scores them once Vampire has taken the stone away.
+//!    Sets with one are not scored then, like sets with a face-down card.
+//!
+//! What is not in the scores: anything a face-down card held in hand would add.
 
 use std::sync::LazyLock;
 
 use jackdaw_core::action::Action;
 use jackdaw_core::area::AreaId;
-use jackdaw_core::card::{Facing, set_base};
+use jackdaw_core::card::Facing;
 use jackdaw_core::game::Game;
 use jackdaw_core::hand_eval::HandType;
 use jackdaw_core::rng::{Rng, RollBound};
 use jackdaw_core::state::{LastScore, Phase};
-use jackdaw_data::{CardId, blinds, centers};
+use jackdaw_data::{blinds, centers};
 
 use crate::constants::{D_PREVIEW, HAND_WINDOW, NUM_SUBSETS, SUBSETS};
 
@@ -40,7 +42,7 @@ fn has_stochastic_scoring(game: &Game) -> bool {
         }
     }
     for j in game.gs.areas.jokers().iter() {
-        if j.debuff || j.facing == Facing::Back {
+        if j.debuff {
             continue;
         }
         if matches!(
@@ -113,13 +115,6 @@ impl Scratch {
                 areas.push(AreaId::Discard, card);
             }
         }
-        for i in 0..areas.hand().len() {
-            let hand = areas.hand_mut();
-            let card = hand.into_at(i);
-            if card.is_stone() {
-                card.base = Some(set_base(card.base.as_ref(), CardId(0), false)); // the 2 of Clubs
-            }
-        }
         let jokers = areas.jokers();
         if jokers.iter().any(|c| c.facing == Facing::Back) {
             let hidden: Vec<usize> = (0..jokers.len())
@@ -173,11 +168,17 @@ pub fn compute_play_previews(
         return;
     }
 
-    // Bitmask of face-down cards within the 10-card window.
-    let mut face_down_mask: u16 = 0;
+    // The cards in the 10-card window that can't be scored without telling what they are.
+    let drains = game
+        .gs
+        .areas
+        .jokers()
+        .iter()
+        .any(|j| !j.debuff && j.center == centers::J_VAMPIRE);
+    let mut unknown_mask: u16 = 0;
     for i in 0..n_hand {
-        if hand[i].facing == Facing::Back {
-            face_down_mask |= 1u16 << i;
+        if hand[i].facing == Facing::Back || (drains && hand[i].is_stone()) {
+            unknown_mask |= 1u16 << i;
         }
     }
 
@@ -212,12 +213,7 @@ pub fn compute_play_previews(
         && jokers.iter().any(|j| {
             !j.debuff && matches!(j.center, centers::J_BLACKBOARD | centers::J_RAISED_FIST)
         });
-    // Nor can a Stone Card's rank, which counts once Vampire has drained it.
-    let drained = hand.iter().any(|c| c.is_stone())
-        && jokers
-            .iter()
-            .any(|j| !j.debuff && j.center == centers::J_VAMPIRE);
-    let certain = !sampled && !held_matters && !drained;
+    let certain = !sampled && !held_matters;
     let check_high = has_stochastic_scoring(game) || sampled;
     let start_dollars = game.gs.dollars;
 
@@ -239,9 +235,9 @@ pub fn compute_play_previews(
         let row = &mut out[s_idx * D_PREVIEW..(s_idx + 1) * D_PREVIEW];
         row[11] = f32::from(entry.len) / 5.0;
 
-        // Strictly refuse to preview any subset containing a face-down card (zero-leak guarantee).
-        if (entry.bitmask & face_down_mask) != 0 {
-            row[13] = 1.0; // contains_face_down
+        // Strictly refuse to preview any subset containing an unknown card (zero-leak guarantee).
+        if (entry.bitmask & unknown_mask) != 0 {
+            row[13] = 1.0; // contains_unknown
             continue;
         }
 
@@ -311,7 +307,7 @@ pub fn compute_play_previews(
         } else {
             0.0
         };
-        // row[13] = 0.0 (no face-down card)
+        // row[13] = 0.0 (no unknown card)
     }
 
     // Second pass: relative rank & max-score indicator across legal scored subsets.
@@ -334,8 +330,9 @@ pub fn compute_play_previews(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jackdaw_core::card::set_base;
     use jackdaw_core::run::RunSpec;
-    use jackdaw_data::center_by_key;
+    use jackdaw_data::{CardId, center_by_key};
 
     fn selecting_hand_game() -> Game {
         let mut g = Game::new_run(&RunSpec {
@@ -482,18 +479,24 @@ mod tests {
             let card = g.gs.areas.hand_mut().into_at(0);
             card.set_ability(center, 0.0);
             card.base = Some(set_base(None, CardId(front), true));
-            (previews(&g), g)
+            previews(&g)
         };
-        let (two, game) = with(0, centers::M_STONE);
-        let (ace, _) = with(12, centers::M_STONE);
+        let (two, ace) = (with(0, centers::M_STONE), with(12, centers::M_STONE));
         assert_eq!(two, ace, "the previews show a Stone Card's rank");
-        assert_ne!(with(0, centers::M_BONUS).0, with(12, centers::M_BONUS).0);
-        assert!(two.chunks(D_PREVIEW).all(|r| r[3] == 0.0));
-        // what is shown is what the lowest card scores
-        let mut played = game.clone();
-        played.step_in_place(&Action::PlayHand(vec![0])).unwrap();
-        let score = played.gs.sim.last_score.unwrap().total;
-        assert!((two[0] - ((1.0 + score).ln() / 15.0) as f32).abs() < 1e-6);
+        assert_ne!(with(0, centers::M_BONUS), with(12, centers::M_BONUS));
+        assert_eq!((two[0], two[13]), (0.0, 1.0), "the Stone Card alone");
+        assert!(two[D_PREVIEW] > 0.0, "the next card alone");
+    }
+
+    /// Amber Acorn turns a single joker over too, and the player knows which one they own.
+    #[test]
+    fn a_face_down_misprint_keeps_its_range() {
+        let mut g = selecting_hand_game();
+        g.apply_setup_op(&serde_json::json!({"op": "add", "key": "j_misprint"}))
+            .unwrap();
+        g.gs.areas.jokers_mut().into_at(0).facing = Facing::Back;
+        let row = &previews(&g)[..D_PREVIEW];
+        assert!(row[1] > row[0] && row[8] == 1.0);
     }
 
     /// Jokers that Amber Acorn turned over: their order must not change any preview.

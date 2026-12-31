@@ -270,7 +270,7 @@ fn nothing_hidden_reaches_the_observation() {
 #[test]
 fn what_a_boss_turns_over_stays_hidden() {
     let (mut a, mut b) = (Buffers::new(), Buffers::new());
-    let (mut cards, mut jokers) = (0, 0);
+    let (mut cards, mut jokers, mut aimed) = (0, 0, 0);
     let bosses = [
         "bl_house",
         "bl_wheel",
@@ -278,6 +278,7 @@ fn what_a_boss_turns_over_stays_hidden() {
         "bl_mark",
         "bl_final_acorn",
     ];
+    let foil = Some(jackdaw_core::card::Edition::new(EditionKind::Foil));
     for (k, boss) in bosses.into_iter().enumerate() {
         for seed in 0..6 {
             let legality = [Legality::Balatrobot, Legality::Balatrobot152][seed as usize % 2];
@@ -288,19 +289,24 @@ fn what_a_boss_turns_over_stays_hidden() {
                 let op = serde_json::json!({"op": "add", "key": key});
                 env.game.apply_setup_op(&op).unwrap();
             }
+            let op = serde_json::json!({"op": "add", "key": "c_aura"});
+            env.game.apply_setup_op(&op).unwrap();
             let gs = &mut env.game.gs;
             gs.areas.jokers_mut().into_at(1).ability.invis_rounds = 2.0.into();
             for i in 0..gs.areas.deck().len() / 4 {
                 let card = gs.areas.deck_mut().into_at(i * 4);
                 card.set_ability(jackdaw_data::centers::M_STONE, 0.0);
+                gs.areas.deck_mut().into_at(i * 4 + 1).edition = foil;
             }
             gs.blind_on_deck = Some(BlindSlot::Boss);
             gs.round_resets.blind_choices[BlindSlot::Boss.index()] =
                 jackdaw_data::blind_by_key(boss);
             assert!(!env.step(ACT_SELECT_BLIND).refused);
-            env.game.gs.blind.as_mut().unwrap().chips = 1e9;
             let mut rng = seed + 100 * k as u64;
             while env.game.gs.phase == Phase::SelectingHand {
+                // in reach, so that the previews say which plays win
+                let gs = &mut env.game.gs;
+                gs.blind.as_mut().unwrap().chips = gs.chips + 40.0;
                 a.write(&mut env);
                 let game = env.game.clone();
                 for again in 0..4 {
@@ -315,11 +321,19 @@ fn what_a_boss_turns_over_stays_hidden() {
                 };
                 cards += down(AreaId::Hand);
                 jokers += down(AreaId::Jokers);
-                let id = pick(&env, &a.mask, &mut rng);
+                aimed += usize::from(env.pending.is_some());
+                env.game.gs.blind.as_mut().unwrap().chips = 1e9;
+                let aura = ACT_USE_CONSUMABLE_START;
+                let id = if a.mask[aura] != 0 && splitmix64(&mut rng).is_multiple_of(3) {
+                    aura
+                } else {
+                    pick(&env, &a.mask, &mut rng)
+                };
                 env.step(id);
             }
         }
     }
+    assert!(aimed > 5, "Aura was chosen {aimed} times");
     assert!(cards > 40 && jokers > 10, "{cards} {jokers}");
 }
 
@@ -327,7 +341,9 @@ fn what_a_boss_turns_over_stays_hidden() {
 fn forced_steps_are_taken_for_the_policy() {
     walk(spec(Legality::Balatrobot, true), 5, 1500, |env, mask| {
         assert!(mask.iter().filter(|&&m| m != 0).count() > 1);
-        assert_ne!(env.game.gs.phase, Phase::RoundEval);
+        if env.game.gs.phase == Phase::RoundEval {
+            assert_eq!(mask[ACT_CASH_OUT], 1); // or Wraith first
+        }
     });
 }
 
@@ -348,6 +364,7 @@ fn an_illegal_move_changes_nothing() {
     for id in [ACT_CASH_OUT, 0, ACT_CONFIRM_TARGET, ACTION_DIM, usize::MAX] {
         assert!(env.step(id).refused);
         assert_eq!(env.snapshot_json(), before);
+        assert_eq!(env.step_count, 0);
     }
 }
 
@@ -471,13 +488,40 @@ fn our_api_takes_what_1_5_2_cannot() {
     assert_eq!(request, ("reroll".into(), "{}".into()));
 }
 
+/// Wraith takes all money, so it is worth using before the round is paid out.
+#[test]
+fn wraith_can_be_used_before_the_cash_out() {
+    let mut env = SingleEnv::new(0, 7, spec(Legality::Balatrobot, true), false);
+    env.step(ACT_SELECT_BLIND);
+    for key in ["c_wraith", "c_hermit"] {
+        let op = serde_json::json!({"op": "add", "key": key});
+        env.game.apply_setup_op(&op).unwrap();
+    }
+    env.game.gs.blind.as_mut().unwrap().chips = 1.0;
+    env.step(0);
+    assert_eq!(env.game.gs.phase, Phase::RoundEval);
+    let mut mask = vec![0u8; ACTION_DIM];
+    env.write_action_mask(&mut mask);
+    let legal: Vec<usize> = (0..ACTION_DIM).filter(|&i| mask[i] != 0).collect();
+    let wraith = ACT_USE_CONSUMABLE_START;
+    assert_eq!(legal.len(), 2, "{legal:?}");
+    assert!(legal.contains(&ACT_CASH_OUT) && legal.contains(&wraith));
+    env.step(wraith); // and the cash-out follows by itself
+    let gs = &env.game.gs;
+    assert_eq!((gs.phase, gs.areas.jokers().len()), (Phase::Shop, 1));
+    assert!(gs.dollars > 0.0);
+}
+
 /// After a round only the cash-out is offered, so that it stays a forced step.
 #[test]
 fn a_round_s_end_is_no_decision() {
     let (mut ends, mut bought) = (0, 0);
     walk(spec(Legality::Balatrobot, false), 3, 4000, |env, mask| {
         if env.game.gs.phase == Phase::RoundEval {
-            assert_eq!(env.forced_move(), Some(ACT_CASH_OUT));
+            let held = env.game.gs.areas.consumables();
+            if !held.iter().any(|c| c.center().name == "Wraith") {
+                assert_eq!(env.forced_move(), Some(ACT_CASH_OUT));
+            }
             ends += 1;
         }
         bought += mask[ACT_BUY_AND_USE_START..ACT_REDEEM_VOUCHER_START]

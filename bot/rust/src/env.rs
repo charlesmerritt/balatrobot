@@ -12,7 +12,7 @@ use jackdaw_core::game::Game;
 use jackdaw_core::rng::Rng;
 use jackdaw_core::run::RunSpec;
 use jackdaw_core::state::{BlindSlot, GameState, HandSort, Phase};
-use jackdaw_data::{CardId, CenterId, center_by_key};
+use jackdaw_data::{CardId, CenterId, blinds, center_by_key};
 use serde::Deserialize;
 
 use crate::constants::*;
@@ -86,6 +86,10 @@ impl EnvSpec {
             })
             .collect()
     }
+}
+
+fn is_aura(center: CenterId) -> bool {
+    center.get().name == "Aura"
 }
 
 /// Exchange what is printed on two cards, and leave what the player sees of a face-down one.
@@ -320,6 +324,13 @@ impl SingleEnv {
                 continue;
             }
             let j = (splitmix64(&mut state) as usize) % n;
+            // The Mark turns over face cards only
+            let mark = self.game.gs.blind.as_ref().and_then(|b| b.key) == Some(blinds::BL_MARK);
+            let faces = [areas.hand().at(i), areas.deck().at(j)]
+                .map(|c| c.base.is_some_and(|b| matches!(b.value.id(), 11..=13)));
+            if mark && faces[0] != faces[1] {
+                continue;
+            }
             let (mut held, mut drawn) = (*areas.hand().at(i), *areas.deck().at(j));
             // the face is exchanged, the card on the table stays where the player saw it
             swap_faces(&mut held, &mut drawn);
@@ -438,6 +449,9 @@ impl SingleEnv {
     /// Whether sorting is worth offering: once for each order. Whether it would move a face-down
     /// card, or two Stone Cards, which sort by what they were before, is not for the player to
     /// know. With such cards in hand each sort is offered once.
+    ///
+    /// Where the cards went is for the player to know: they glide to their places, face down or not
+    /// (`jackdaw_core::player_view` keeps their ids too). So the order guard may go by it.
     fn can_sort(&self, mode: HandSort) -> bool {
         let hand = self.game.gs.areas.hand();
         let stones = hand.iter().filter(|c| c.is_stone()).count();
@@ -474,16 +488,22 @@ impl SingleEnv {
     /// slots, which the game charges for and then doesn't use. `balatro_rl.engines` adds the same
     /// requests to jackdaw's API.
     ///
-    /// Nothing but the cash-out is offered after a round: the shop, one step later, takes the same
-    /// sales, and every round would otherwise end with a decision that isn't one.
+    /// After a round only the cash-out is offered, and Wraith, which takes all money and so costs
+    /// less before it. Anything else can wait for the shop, one step later, and every round would
+    /// otherwise end with a decision that isn't one.
     fn our_bot_can(&self, m: &Action) -> bool {
         let gs = &self.game.gs;
         match m {
-            Action::SellCard { .. } | Action::UseConsumable { .. } | Action::SwapJokersRight(_)
+            Action::SellCard { .. } | Action::SwapJokersRight(_)
                 if gs.phase == Phase::RoundEval =>
             {
                 false
             }
+            Action::UseConsumable { index, .. } if gs.phase == Phase::RoundEval => gs
+                .areas
+                .consumables()
+                .get(*index)
+                .is_some_and(|c| c.center().name == "Wraith"),
             Action::BuyAndUse { index, .. } => {
                 let card = gs.areas.shop_jokers().get(*index);
                 let full = gs.areas.jokers().len() as f64 >= gs.joker_slots;
@@ -533,8 +553,10 @@ impl SingleEnv {
     /// jokers it is, the player can't see: while one of them is, none of them is for sale.
     fn sale_never_ends(&self, joker: usize) -> bool {
         let jokers = self.game.gs.areas.jokers();
+        // a debuffed one is sold without a copy
         let ready = |c: &Card| {
-            c.center == jackdaw_data::centers::J_INVISIBLE
+            !c.debuff
+                && c.center == jackdaw_data::centers::J_INVISIBLE
                 && c.ability.invis_rounds.unwrap_or(0.0) >= 2.0
         };
         jokers.len() > 1
@@ -572,7 +594,9 @@ impl SingleEnv {
                     u8::from(self.game.boss_reroll_allowed() && self.bot_can(&Action::RerollBoss));
             }
             Phase::SelectingHand => self.mark_round(free, mask),
-            Phase::RoundEval => mask[ACT_CASH_OUT] = 1,
+            Phase::RoundEval => {
+                mask[ACT_CASH_OUT] = 1;
+            }
             Phase::Shop | Phase::PackOpening => {
                 for a in self.game.legal_actions() {
                     let id = match &a {
@@ -609,7 +633,8 @@ impl SingleEnv {
 
     /// Choosing 1 to 3 hand cards for a consumable. Cards are only added, so choosing cannot loop.
     fn mark_targets(&self, pt: &PendingTarget, mask: &mut [u8]) {
-        let hand_len = self.game.gs.areas.hand().len().min(MAX_HAND_TOKENS);
+        let hand = self.game.gs.areas.hand();
+        let hand_len = hand.len().min(MAX_HAND_TOKENS);
         let count = pt.selected_mask.count_ones() as usize;
         let usable = |m: u32| {
             self.game
@@ -622,7 +647,12 @@ impl SingleEnv {
                 if pt.selected_mask & bit != 0 {
                     continue;
                 }
-                // The last card must leave a usable set (Aura refuses a card with an edition).
+                // Aura refuses a card with an edition. A face-down card may have one: the player
+                // would only be told by trying, so it is never offered.
+                if is_aura(pt.center) && hand.at(i).facing == Facing::Back {
+                    continue;
+                }
+                // The last card must leave a usable set.
                 if count + 1 == pt.max_cards && !usable(pt.selected_mask | bit) {
                     continue;
                 }
@@ -687,7 +717,13 @@ impl SingleEnv {
             {
                 mask[ACT_SELL_CONSUMABLE_START + i] = 1;
             }
-            if self.game.consumable_usable(c.sort_id, true)
+            let has_target = !is_aura(c.center)
+                || areas
+                    .hand()
+                    .iter()
+                    .any(|h| h.facing == Facing::Front && h.edition.is_none());
+            if has_target
+                && self.game.consumable_usable(c.sort_id, true)
                 && self
                     .probe_use(i, c.sort_id)
                     .is_some_and(|a| self.bot_can(&a))
@@ -832,7 +868,8 @@ impl SingleEnv {
     }
 
     /// Take one move. An illegal one changes nothing and is reported as refused.
-    fn advance(&mut self, id: usize) -> StepResult {
+    /// `asked`: the policy chose it, so it counts as a step.
+    fn advance(&mut self, id: usize, asked: bool) -> StepResult {
         let phase_before = self.game.gs.phase;
         let was_boss = self.game.gs.blind.as_ref().is_some_and(|b| b.boss);
         let passed_before = self.blinds_passed;
@@ -844,6 +881,7 @@ impl SingleEnv {
                 ..Default::default()
             };
         }
+        self.step_count += u32::from(asked);
         let mut free_move = false;
         match self.resolve(id) {
             Resolved::Engine { action, free } => {
@@ -932,8 +970,7 @@ impl SingleEnv {
 
     /// Take the policy's move, then every forced one, and start a new run if this one ended.
     pub fn step(&mut self, id: usize) -> StepResult {
-        self.step_count = self.step_count.saturating_add(1);
-        let mut res = self.advance(id);
+        let mut res = self.advance(id, true);
         if self.spec.skip_forced && !res.refused {
             for _ in 0..MAX_FORCED_STEPS {
                 if res.terminated || res.truncated {
@@ -942,7 +979,7 @@ impl SingleEnv {
                 let Some(forced) = self.forced_move() else {
                     break;
                 };
-                let mut next = self.advance(forced);
+                let mut next = self.advance(forced, false);
                 next.reward += res.reward;
                 res = next;
             }

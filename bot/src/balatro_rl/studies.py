@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import secrets
 import shutil
 import tomllib
 from collections.abc import Callable, Sequence
@@ -157,9 +158,16 @@ def run(
     saved = out / "plan.json"
     if not saved.exists():
         seeds = [random_seed() for _ in range(games)]
-        saved.write_text(json.dumps({**plan, "game_seeds": seeds}, indent=1))
+        # the arms of one training seed play the same training games
+        training = [secrets.randbits(63) for _ in range(training_seeds)]
+        drawn = {"game_seeds": seeds, "training_games": training}
+        saved.write_text(json.dumps({**plan, **drawn}, indent=1))
     held = json.loads(saved.read_text())
-    seeds = held.pop("game_seeds")
+    seeds, training = held.pop("game_seeds"), held.pop("training_games")
+    while len(training) < training_seeds:  # asked for more of them since
+        training.append(secrets.randbits(63))
+        drawn = {"game_seeds": seeds, "training_games": training}
+        saved.write_text(json.dumps({**plan, **drawn}, indent=1))
     if held != json.loads(json.dumps(plan)):
         raise ConfigError(f"{out} holds another study: choose another name")
 
@@ -181,14 +189,24 @@ def run(
                 exp = experiment(raw, arm, run_name, s)
             else:
                 exp = experiment({**raw, "decisions": int(amount)}, arm, run_name, s)
-            resume = (home / "ckpt.pt").exists()
+            # `begun` says that what is in the run's directory is this study's
+            begun, resume = out / f"{run_name}.begun", (home / "ckpt.pt").exists()
+            if home.exists() and not begun.exists():
+                raise ConfigError(f"{home} holds another run: choose another name")
             if resume and checkpoint.load(home / "ckpt.pt").experiment != exp:
                 raise ConfigError(f"{home} holds another run: choose another name")
-            if not resume:
+            begun.touch()
+            if not resume:  # stopped before its first checkpoint: nothing to go on from
                 shutil.rmtree(home, ignore_errors=True)
             echo(f"{study}: {arm.name}, training seed {s}")
             trainer = Trainer(
-                exp, runs, resume=resume, hours=hours, echo=echo, **options
+                exp,
+                runs,
+                resume=resume,
+                hours=hours,
+                games=training[s],
+                echo=echo,
+                **options,
             )
             trainer.run(stop)
             if trainer.position < exp.decisions:

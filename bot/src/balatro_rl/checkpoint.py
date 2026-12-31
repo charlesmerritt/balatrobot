@@ -11,7 +11,7 @@ import torch
 from balatro_rl.config import ConfigError, Experiment, from_plain
 from balatro_rl.model import EntityPolicy
 
-FORMAT = 2  # 1 had no record of the time spent, and named fewer moves "balatrobot"
+FORMAT = 3  # 1 and 2 have no record of which games they were trained on
 
 
 @dataclass
