@@ -15,17 +15,19 @@
 //!    their identity through the preview score.
 //! 4. Face-down jokers (Amber Acorn turns them over and shuffles them) are scored in the order
 //!    they were made and not in the order they lie in, which the player can't see either.
+//! 5. A Stone Card shows no rank or suit, but scores them once Vampire has taken the stone away:
+//!    it is scored as the lowest card, and promises nothing.
 
 use std::sync::LazyLock;
 
 use jackdaw_core::action::Action;
 use jackdaw_core::area::AreaId;
-use jackdaw_core::card::Facing;
+use jackdaw_core::card::{Facing, set_base};
 use jackdaw_core::game::Game;
 use jackdaw_core::hand_eval::HandType;
 use jackdaw_core::rng::{Rng, RollBound};
 use jackdaw_core::state::{LastScore, Phase};
-use jackdaw_data::{blinds, centers};
+use jackdaw_data::{CardId, blinds, centers};
 
 use crate::constants::{D_PREVIEW, HAND_WINDOW, NUM_SUBSETS, SUBSETS};
 
@@ -109,6 +111,13 @@ impl Scratch {
             if areas.hand().at(i).facing == Facing::Back {
                 let card = areas.remove(AreaId::Hand, i);
                 areas.push(AreaId::Discard, card);
+            }
+        }
+        for i in 0..areas.hand().len() {
+            let hand = areas.hand_mut();
+            let card = hand.into_at(i);
+            if card.is_stone() {
+                card.base = Some(set_base(card.base.as_ref(), CardId(0), false)); // the 2 of Clubs
             }
         }
         let jokers = areas.jokers();
@@ -203,7 +212,12 @@ pub fn compute_play_previews(
         && jokers.iter().any(|j| {
             !j.debuff && matches!(j.center, centers::J_BLACKBOARD | centers::J_RAISED_FIST)
         });
-    let certain = !sampled && !held_matters;
+    // Nor can a Stone Card's rank, which counts once Vampire has drained it.
+    let drained = hand.iter().any(|c| c.is_stone())
+        && jokers
+            .iter()
+            .any(|j| !j.debuff && j.center == centers::J_VAMPIRE);
+    let certain = !sampled && !held_matters && !drained;
     let check_high = has_stochastic_scoring(game) || sampled;
     let start_dollars = game.gs.dollars;
 
@@ -454,6 +468,32 @@ mod tests {
         assert!(sure(&g));
         g.gs.blind.as_mut().unwrap().key = Some(blinds::BL_HOOK);
         assert!(!sure(&g), "The Hook's discards are not known");
+    }
+
+    /// Vampire turns a Stone Card back into a card with a rank, which the player hasn't seen.
+    #[test]
+    fn a_stone_cards_rank_does_not_leak_through_vampire() {
+        let mut g = selecting_hand_game();
+        g.apply_setup_op(&serde_json::json!({"op": "add", "key": "j_vampire"}))
+            .unwrap();
+        g.gs.blind.as_mut().unwrap().chips = 1.0;
+        let with = |front: u8, center| {
+            let mut g = g.clone();
+            let card = g.gs.areas.hand_mut().into_at(0);
+            card.set_ability(center, 0.0);
+            card.base = Some(set_base(None, CardId(front), true));
+            (previews(&g), g)
+        };
+        let (two, game) = with(0, centers::M_STONE);
+        let (ace, _) = with(12, centers::M_STONE);
+        assert_eq!(two, ace, "the previews show a Stone Card's rank");
+        assert_ne!(with(0, centers::M_BONUS).0, with(12, centers::M_BONUS).0);
+        assert!(two.chunks(D_PREVIEW).all(|r| r[3] == 0.0));
+        // what is shown is what the lowest card scores
+        let mut played = game.clone();
+        played.step_in_place(&Action::PlayHand(vec![0])).unwrap();
+        let score = played.gs.sim.last_score.unwrap().total;
+        assert!((two[0] - ((1.0 + score).ln() / 15.0) as f32).abs() < 1e-6);
     }
 
     /// Jokers that Amber Acorn turned over: their order must not change any preview.

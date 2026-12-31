@@ -136,6 +136,7 @@ fn two_timescale(spec: &CreditSpec, ro: &Rollout<'_>, e: usize) -> Vec<f32> {
     let mut s_next_passed = ro.next_passed[e];
     // The tactics chain inside the current round.
     let (mut t_next_v, mut t_trace) = (ro.next_values[e], 0.0f32);
+    let mut t_next_passed = ro.next_passed[e];
     for t in (0..ro.steps).rev() {
         let i = t * ro.envs + e;
         if ro.dones[i] != 0 {
@@ -159,12 +160,18 @@ fn two_timescale(spec: &CreditSpec, ro: &Rollout<'_>, e: usize) -> Vec<f32> {
             // The round before this decision ends here: its last move takes this value.
             (t_next_v, t_trace) = (v, 0.0);
         } else {
+            // With nothing to choose between two rounds, no strategy decision stands between them.
+            // The round still ends, and takes the value of the next one's first decision.
+            if t_next_passed != ro.passed[i] {
+                t_trace = 0.0;
+            }
             let delta = r + spec.gamma * t_next_v - v;
             t_trace = delta + spec.gamma * spec.lam_tactics * t_trace;
             adv[t] = t_trace;
             t_next_v = v;
             s_reward += r;
         }
+        t_next_passed = ro.passed[i];
     }
     adv
 }
@@ -272,6 +279,24 @@ mod tests {
         assert!((adv[0] - (0.1 + 0.7 - 0.2)).abs() < 1e-6);
         assert!((adv[2] - (0.5 - 0.7)).abs() < 1e-6);
         assert!((adv[3] - (0.5 - 0.4)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tactics_end_with_the_round_when_nothing_was_chosen_after_it() {
+        // hand, hand | cash-out, shop and blind with one legal move each | hand, hand
+        let d = Data {
+            rewards: vec![0.0, 0.1, 0.0, 5.0],
+            dones: vec![0, 0, 0, 1],
+            kind: vec![0; 4],
+            passed: vec![0, 0, 1, 1],
+            values: vec![0.2, 0.3, 0.7, 0.4],
+        };
+        for mode in [CreditMode::TwoTimescale, CreditMode::TwoTimescaleBlind] {
+            let adv = run(spec(mode, 1.0, 1.0), &d, (0, 0.0));
+            assert!((adv[2] - (5.0 - 0.7)).abs() < 1e-6);
+            assert!((adv[1] - (0.1 + 0.7 - 0.3)).abs() < 1e-6, "{mode:?}");
+            assert!((adv[0] - (0.1 + 0.7 - 0.2)).abs() < 1e-6, "{mode:?}");
+        }
     }
 
     #[test]

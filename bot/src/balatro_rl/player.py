@@ -124,6 +124,14 @@ class Player:
             self.on_decision(view)
         return best
 
+    def _touches_hidden(self, params: dict[str, Any]) -> bool:
+        """Whether a request names a card in hand that lies face down."""
+        cards = self.game.shadow_view["hand"]["cards"]
+        return any(
+            isinstance(state := cards[i]["state"], dict) and state.get("hidden")
+            for i in params.get("cards") or ()
+        )
+
     def play(
         self,
         deck: Deck,
@@ -151,8 +159,12 @@ class Player:
                     try:
                         a.request(request[0], request[1])
                     except VetoedActionError as e:
-                        banned.add(move)
                         detail = str(e)
+                        if self._touches_hidden(request[1]):
+                            # the reason may lie in a face-down card: choosing again would tell
+                            outcome = "stuck"
+                            break
+                        banned.add(move)
                         continue
                 banned.clear()
                 # a step with one legal move is no decision: in training it isn't even asked

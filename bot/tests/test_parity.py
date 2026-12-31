@@ -13,9 +13,8 @@ from balatro_rl.engines import (
 )
 from balatro_rl.parity import cases, contract, lockstep
 from balatro_rl.parity.coverage import probe
-from balatro_rl.seeds import random_seed
 from balatro_rl.templates import Deck, Stake
-from helpers import Faulty
+from helpers import Faulty, some_seeds
 from jackdaw.bridge.backend import RPCError, SimBackend
 from jackdaw.bridge.deviations import CATALOG
 from jackdaw.bridge.lockstep import Job
@@ -116,10 +115,10 @@ def test_the_cases_reach_every_request_that_1_5_2_refuses():
 def test_an_added_request_does_what_the_move_does():
     """Every kind of added move, on random runs: the request and the engine's own move agree."""
     rng, seen = random.Random(5), set()
-    for _ in range(40):
+    for seed in some_seeds(40):
         jackdaw = Jackdaw()
         jackdaw.handle("menu", {})
-        start = {"deck": "GHOST", "stake": "WHITE", "seed": random_seed()}
+        start = {"deck": "GHOST", "stake": "WHITE", "seed": seed}
         jackdaw.handle("start", start)
         for _ in range(60):
             game = jackdaw.game

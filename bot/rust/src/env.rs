@@ -7,12 +7,12 @@
 
 use jackdaw_core::action::Action;
 use jackdaw_core::area::AreaId;
-use jackdaw_core::card::EditionKind;
+use jackdaw_core::card::{Card, EditionKind, Facing, set_base};
 use jackdaw_core::game::Game;
 use jackdaw_core::rng::Rng;
 use jackdaw_core::run::RunSpec;
 use jackdaw_core::state::{BlindSlot, GameState, HandSort, Phase};
-use jackdaw_data::{CenterId, center_by_key};
+use jackdaw_data::{CardId, CenterId, center_by_key};
 use serde::Deserialize;
 
 use crate::constants::*;
@@ -86,6 +86,18 @@ impl EnvSpec {
             })
             .collect()
     }
+}
+
+/// Exchange what is printed on two cards, and leave what the player sees of a face-down one.
+fn swap_faces(a: &mut Card, b: &mut Card) {
+    let forced = [a.ability.forced_selection, b.ability.forced_selection];
+    std::mem::swap(a, b);
+    std::mem::swap(&mut a.sort_id, &mut b.sort_id);
+    std::mem::swap(&mut a.facing, &mut b.facing);
+    std::mem::swap(&mut a.wheel_flipped, &mut b.wheel_flipped);
+    std::mem::swap(&mut a.view_epoch, &mut b.view_epoch);
+    std::mem::swap(&mut a.juice, &mut b.juice);
+    [a.ability.forced_selection, b.ability.forced_selection] = forced;
 }
 
 /// A card waiting for its hand targets to be chosen.
@@ -188,6 +200,8 @@ pub struct SingleEnv {
     free_moves_used: u8,
     target_cancels: u8,
     visited_orders: Vec<u64>,
+    /// The sorts used since then: by rank, by suit.
+    sorted: [bool; 2],
     pending: Option<PendingTarget>,
     blinds_cleared: u32,
     blinds_passed: u32,
@@ -211,6 +225,7 @@ impl SingleEnv {
             free_moves_used: 0,
             target_cancels: 0,
             visited_orders: Vec::with_capacity(16),
+            sorted: [false; 2],
             pending: None,
             blinds_cleared: 0,
             blinds_passed: 0,
@@ -294,9 +309,58 @@ impl SingleEnv {
         Ok(())
     }
 
-    /// Replace what the player cannot see: the draw pile's order and every future roll.
+    /// Replace what the player cannot see: the draw pile's order, every future roll, which cards
+    /// lie face down in the hand, the order of face-down jokers and what a Stone Card was before.
     pub fn resample_hidden(&mut self, seed: u64) {
         let mut state = seed ^ 0xD1B5_4A32_D192_ED03;
+        let areas = &mut self.game.gs.areas;
+        for i in 0..areas.hand().len() {
+            let n = areas.deck().len();
+            if n == 0 || areas.hand().at(i).facing == Facing::Front {
+                continue;
+            }
+            let j = (splitmix64(&mut state) as usize) % n;
+            let (mut held, mut drawn) = (*areas.hand().at(i), *areas.deck().at(j));
+            // the face is exchanged, the card on the table stays where the player saw it
+            swap_faces(&mut held, &mut drawn);
+            *areas.hand_mut().into_at(i) = held;
+            *areas.deck_mut().into_at(j) = drawn;
+        }
+        areas.for_each_card_mut(|_, c| {
+            if c.is_stone() && c.base.is_some() {
+                let front = CardId((splitmix64(&mut state) % 52) as u8);
+                c.base = Some(set_base(None, front, true));
+            }
+        });
+        // Jokers whose backs look alike. Orders tried before are known by the cards' ids.
+        let look = |c: &Card| {
+            let size = match c.center().name {
+                "Half Joker" => 1,
+                "Photograph" => 2,
+                "Square Joker" => 3,
+                "Wee Joker" => 4,
+                _ => 0,
+            };
+            (
+                jackdaw_core::legal::can_sell(c, AreaId::Jokers),
+                c.juice,
+                size,
+            )
+        };
+        if self.visited_orders.len() <= 1 {
+            let jokers = areas.jokers();
+            let mut order: Vec<usize> = (0..jokers.len()).collect();
+            for i in (1..order.len()).rev() {
+                let j = (splitmix64(&mut state) as usize) % (i + 1);
+                let alike = [i, j].map(|k| jokers.at(k)).map(|c| (c.facing, look(c)));
+                if alike[0].0 == Facing::Back && alike[0] == alike[1] {
+                    order.swap(i, j);
+                }
+            }
+            areas.reorder(AreaId::Jokers, &order);
+            let (j, h) = self.order_ids();
+            self.visited_orders = vec![order_hash(&j, &h)];
+        }
         let n = self.game.gs.areas.deck().len();
         let mut order: Vec<usize> = (0..n).collect();
         for i in (1..n).rev() {
@@ -332,6 +396,7 @@ impl SingleEnv {
         self.free_moves_used = 0;
         self.target_cancels = 0;
         self.visited_orders.clear();
+        self.sorted = [false; 2];
         let (j, h) = self.order_ids();
         self.visited_orders.push(order_hash(&j, &h));
     }
@@ -370,8 +435,15 @@ impl SingleEnv {
         }
     }
 
-    fn sort_would_revisit(&self, mode: HandSort) -> bool {
+    /// Whether sorting is worth offering: once for each order. Whether it would move a face-down
+    /// card, or two Stone Cards, which sort by what they were before, is not for the player to
+    /// know. With such cards in hand each sort is offered once.
+    fn can_sort(&self, mode: HandSort) -> bool {
         let hand = self.game.gs.areas.hand();
+        let stones = hand.iter().filter(|c| c.is_stone()).count();
+        if stones > 1 || hand.iter().any(|c| c.facing == Facing::Back) {
+            return !self.sorted[usize::from(mode == HandSort::SuitDesc)];
+        }
         let mut keyed: Vec<(f64, u32)> = hand
             .iter()
             .map(|c| (c.get_nominal(mode == HandSort::SuitDesc), c.sort_id))
@@ -379,7 +451,7 @@ impl SingleEnv {
         keyed.sort_by(|a, b| b.0.total_cmp(&a.0));
         let sorted: Vec<u32> = keyed.into_iter().map(|(_, id)| id).collect();
         let (jokers, _) = self.order_ids();
-        self.visited_orders.contains(&order_hash(&jokers, &sorted))
+        !self.visited_orders.contains(&order_hash(&jokers, &sorted))
     }
 
     // ---- Legal moves ------------------------------------------------------------------------
@@ -457,13 +529,18 @@ impl SingleEnv {
     }
 
     /// BalatroBot 1.5.2 waits for good for the number of jokers to go down after a sale, and a
-    /// ready Invisible Joker leaves a copy of another joker in its place.
+    /// ready Invisible Joker leaves a copy of another joker in its place. Which of the face-down
+    /// jokers it is, the player can't see: while one of them is, none of them is for sale.
     fn sale_never_ends(&self, joker: usize) -> bool {
         let jokers = self.game.gs.areas.jokers();
+        let ready = |c: &Card| {
+            c.center == jackdaw_data::centers::J_INVISIBLE
+                && c.ability.invis_rounds.unwrap_or(0.0) >= 2.0
+        };
         jokers.len() > 1
-            && jokers.get(joker).is_some_and(|c| {
-                c.center == jackdaw_data::centers::J_INVISIBLE
-                    && c.ability.invis_rounds.unwrap_or(0.0) >= 2.0
+            && jokers.get(joker).is_some_and(|c| match c.facing {
+                Facing::Front => ready(c),
+                Facing::Back => jokers.iter().any(|c| c.facing == Facing::Back && ready(c)),
             })
     }
 
@@ -582,8 +659,8 @@ impl SingleEnv {
             }
         }
         if free && n_hand > 1 {
-            mask[ACT_SORT_HAND_RANK] = u8::from(!self.sort_would_revisit(HandSort::Desc));
-            mask[ACT_SORT_HAND_SUIT] = u8::from(!self.sort_would_revisit(HandSort::SuitDesc));
+            mask[ACT_SORT_HAND_RANK] = u8::from(self.can_sort(HandSort::Desc));
+            mask[ACT_SORT_HAND_SUIT] = u8::from(self.can_sort(HandSort::SuitDesc));
         }
         // A forced card outside the window must always be able to come back into it.
         if free || forced_outside {
@@ -777,6 +854,9 @@ impl SingleEnv {
                     // A legal move the engine then refuses is a bug here or in the engine: fail
                     // loudly instead of training on it.
                     panic!("legal move {id} ({action:?}) refused: {e}");
+                }
+                if let Action::SortHand(mode) = action {
+                    self.sorted[usize::from(mode == HandSort::SuitDesc)] = true;
                 }
                 // BalatroBot sorts by rearranging the cards once: the game goes on dealing them in
                 // the order it had, so it must here too.

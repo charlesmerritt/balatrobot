@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import json
+import random
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -13,6 +14,7 @@ from typing import Any
 from balatro_rl.client import Client
 from balatro_rl.config import Experiment, build
 from balatro_rl.engines import Backend, Jackdaw
+from balatro_rl.seeds import ALPHABET
 from jackdaw.bridge.backend import NOT_ALLOWED, RPCError
 
 TINY: dict[str, Any] = {
@@ -22,6 +24,12 @@ TINY: dict[str, Any] = {
     "update": {"template": "smoke"},
     "evaluation": {"every": 2, "games": 4, "envs": 4},
 }
+
+
+def some_seeds(n: int, rng: int = 0) -> list[str]:
+    """Game seeds that are the same in every test run."""
+    r = random.Random(rng)
+    return ["".join(r.choices(ALPHABET, k=8)) for _ in range(n)]
 
 
 def tiny(**changes: Any) -> Experiment:

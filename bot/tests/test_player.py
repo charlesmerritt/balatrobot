@@ -12,10 +12,9 @@ from balatro_rl.engines import Balatro, Jackdaw, Lockstep
 from balatro_rl.env import NUM_SUBSETS, OBS_FIELDS, VecEnv, move_label
 from balatro_rl.evaluate import GameRecord, play_seeds, summary
 from balatro_rl.player import PlayedGame, Player, play_all
-from balatro_rl.seeds import random_seed
 from balatro_rl.stats import mcnemar, wilson
 from balatro_rl.templates import Deck, Engine, Stake
-from helpers import Faulty, over_http, tiny
+from helpers import Faulty, over_http, some_seeds, tiny
 from jackdaw.bridge.backend import RPCError
 from jackdaw.bridge.live import VetoedActionError
 
@@ -49,7 +48,7 @@ def test_random_play_through_the_api_is_the_same_game_step_by_step():
     exp = tiny(rules={"skip_forced": False, "previews": False})
     spec = exp.env_spec(exp.stages[0])
     rng, moves, ended = np.random.default_rng(1), set(), 0
-    for seed in [random_seed() for _ in range(12)]:
+    for seed in some_seeds(12):
         direct = VecEnv(1, spec, threads=1, auto_reset=False)
         direct.reset_one(0, seed, Deck.RED.key, 1)
         direct.observe()
@@ -102,6 +101,33 @@ def test_a_difference_from_jackdaw_stops_the_game(policy, tmp_path):
     assert "money" in game.detail and not game.record.won
     assert game.bundle and list(tmp_path.iterdir())
     json.dumps(game.to_json())
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_a_move_refused_over_a_face_down_card_is_not_chosen_again(
+    policy, monkeypatch, hidden
+):
+    """Another move would be a move chosen because of a card that the player can't see."""
+    player, asked = Player(policy, tiny().rules, Jackdaw()), []
+    request, view = player.game.request, Lockstep.shadow_view
+
+    def refuse(method, params):
+        if method not in ("play", "discard"):
+            return request(method, params)
+        asked.append(params["cards"])
+        raise VetoedActionError("X", "a difference that is known")
+
+    def turned(game):
+        seen = view.fget(game)
+        for card in seen["hand"]["cards"]:
+            card["state"] = {"hidden": True} if hidden else []
+        return seen
+
+    monkeypatch.setattr(player.game, "request", refuse)
+    monkeypatch.setattr(Lockstep, "shadow_view", property(turned))
+    game = player.play(Deck.RED, Stake.WHITE, "AAAA1111")
+    assert (game.outcome, game.finished) == ("stuck", False)
+    assert len(asked) == 1 if hidden else len(asked) > 100
 
 
 @pytest.mark.parametrize("after", [0, 4])

@@ -34,8 +34,9 @@ separately, and **no heuristics**. ADRs 0004 to 0007 say why and what was reject
         `O`, matching `random_string` in misc_functions.lua);
     - never pick, filter or retry seeds based on outcomes; never let a policy
         see the seed. The observation (`rust/src/obs.rs`) doesn't hold it, and a
-        test changes everything hidden (deck order, future rolls) and checks that
-        the observation and the play facts stay the same;
+        test changes everything hidden (deck order, future rolls, face-down cards,
+        what a Stone Card was) and checks that the observation, the play facts and
+        the legal moves stay the same;
     - training and final evaluation always use fresh random seeds
         (`evaluate.py --seeds random`, the default). Evaluations during training
         use the dev set, in jackdaw. The fixed, logged dev set
@@ -62,7 +63,8 @@ separately, and **no heuristics**. ADRs 0004 to 0007 say why and what was reject
 - `gamestate.cards` is `G.deck` **in draw order**, and face-down cards still
     carry their rank and suit in the JSON. The observation counts the deck by
     rank and suit and hides face-down cards; `preview.rs` lists what else could
-    give something away (The Hook's discards, Amber Acorn's joker order).
+    give something away (The Hook's discards, Amber Acorn's joker order). So could
+    the legal moves: a sort is offered whether or not it would move a hidden card.
 - Profile is "Unlock All" (the in-game Options > Profile > Unlock All). That is
     the standard full card pool, not a cheat. Deck/stake are fixed per the brief.
 

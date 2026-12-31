@@ -1,6 +1,5 @@
 use super::*;
 use jackdaw_bot::bot_accepts;
-use jackdaw_core::card::Facing;
 
 const REWARD: RewardSpec = RewardSpec {
     win: 4.0,
@@ -265,6 +264,63 @@ fn nothing_hidden_reaches_the_observation() {
         });
     }
     assert!(hidden > 0, "no state had a face-down card");
+}
+
+/// The bosses that turn cards over, met with stones, Vampire and a ready Invisible Joker.
+#[test]
+fn what_a_boss_turns_over_stays_hidden() {
+    let (mut a, mut b) = (Buffers::new(), Buffers::new());
+    let (mut cards, mut jokers) = (0, 0);
+    let bosses = [
+        "bl_house",
+        "bl_wheel",
+        "bl_fish",
+        "bl_mark",
+        "bl_final_acorn",
+    ];
+    for (k, boss) in bosses.into_iter().enumerate() {
+        for seed in 0..6 {
+            let legality = [Legality::Balatrobot, Legality::Balatrobot152][seed as usize % 2];
+            let mut s = spec(legality, false);
+            s.previews = true;
+            let mut env = SingleEnv::new(0, seed, s, false);
+            for key in ["j_vampire", "j_invisible", "j_cavendish", "j_joker"] {
+                let op = serde_json::json!({"op": "add", "key": key});
+                env.game.apply_setup_op(&op).unwrap();
+            }
+            let gs = &mut env.game.gs;
+            gs.areas.jokers_mut().into_at(1).ability.invis_rounds = 2.0.into();
+            for i in 0..gs.areas.deck().len() / 4 {
+                let card = gs.areas.deck_mut().into_at(i * 4);
+                card.set_ability(jackdaw_data::centers::M_STONE, 0.0);
+            }
+            gs.blind_on_deck = Some(BlindSlot::Boss);
+            gs.round_resets.blind_choices[BlindSlot::Boss.index()] =
+                jackdaw_data::blind_by_key(boss);
+            assert!(!env.step(ACT_SELECT_BLIND).refused);
+            env.game.gs.blind.as_mut().unwrap().chips = 1e9;
+            let mut rng = seed + 100 * k as u64;
+            while env.game.gs.phase == Phase::SelectingHand {
+                a.write(&mut env);
+                let game = env.game.clone();
+                for again in 0..4 {
+                    env.resample_hidden(rng ^ again);
+                    b.write(&mut env);
+                    assert!(a.all() == b.all(), "{boss} shows something hidden");
+                    env.game = game.clone();
+                }
+                let down = |id| {
+                    let mut cards = env.game.gs.areas.get(id).iter();
+                    usize::from(cards.any(|c| c.facing == Facing::Back))
+                };
+                cards += down(AreaId::Hand);
+                jokers += down(AreaId::Jokers);
+                let id = pick(&env, &a.mask, &mut rng);
+                env.step(id);
+            }
+        }
+    }
+    assert!(cards > 40 && jokers > 10, "{cards} {jokers}");
 }
 
 #[test]
