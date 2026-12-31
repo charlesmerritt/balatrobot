@@ -53,9 +53,10 @@ end
 assert(SMODS.load_file("src/lua/core/server.lua"))() -- define BB_SERVER
 assert(SMODS.load_file("src/lua/core/dispatcher.lua"))() -- define BB_DISPATCHER
 
--- Load gamestate and errors utilities
+-- Load gamestate, errors and booster utilities
 BB_GAMESTATE = assert(SMODS.load_file("src/lua/utils/gamestate.lua"))()
 assert(SMODS.load_file("src/lua/utils/errors.lua"))()
+BB_BOOSTER = assert(SMODS.load_file("src/lua/utils/booster.lua"))()
 
 -- Initialize Server
 local server_success = BB_SERVER.init()
@@ -76,5 +77,8 @@ love.update = function(dt) ---@diagnostic disable-line: duplicate-set-field
   love_update(dt)
   BB_SERVER.update(BB_DISPATCHER)
 end
+
+-- Seed entropy for unseeded runs, and opt-in speed settings for bot instances
+assert(SMODS.load_file("src/lua/utils/runtime.lua"))()
 
 sendInfoMessage("BalatroBot loaded - version " .. SMODS.current_mod.version, "BB.BALATROBOT")

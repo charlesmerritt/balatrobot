@@ -1,12 +1,13 @@
 """Tests for balatrobot.platforms module."""
 
 import platform as platform_module
+from pathlib import Path
 
 import pytest
 
 from balatrobot.config import Config
 from balatrobot.platforms import VALID_PLATFORMS, get_launcher
-from balatrobot.platforms.linux import LinuxLauncher
+from balatrobot.platforms.linux import LinuxLauncher, _instance_pids
 from balatrobot.platforms.macos import MacOSLauncher
 from balatrobot.platforms.native import NativeLauncher
 from balatrobot.platforms.windows import WindowsLauncher
@@ -102,6 +103,46 @@ class TestMacOSLauncher:
 class TestLinuxLauncher:
     """Tests for Linux launcher (Linux only)."""
 
+    @staticmethod
+    def _fake_proc(tmp_path, procs):
+        """A fake /proc: {pid: (cmdline args, environ entries)}."""
+        for pid, (cmd, env) in procs.items():
+            d = tmp_path / str(pid)
+            d.mkdir()
+            (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in cmd) + b"\0")
+            (d / "environ").write_bytes(b"\0".join(e.encode() for e in env) + b"\0")
+        (tmp_path / "self").mkdir()  # non-numeric entries are skipped
+        return tmp_path
+
+    def test_instance_pids_only_this_instances_game(self, tmp_path):
+        """Cleanup stops one instance's Balatro.exe, never the prefix's shared services.
+
+        The first instance's port is also in the environment of the services
+        it started (wineserver, explorer.exe, ...), which every instance in the
+        prefix uses. A run in its own prefix (another STEAM_COMPAT_DATA_PATH)
+        is never touched.
+        """
+        shared = "STEAM_COMPAT_DATA_PATH=/compat/shared"
+        other = "STEAM_COMPAT_DATA_PATH=/compat/other"
+        game = ["Z:\\Balatro.exe", "--disable-console"]
+        proc = self._fake_proc(
+            tmp_path,
+            {
+                10: (["steam.exe", "Balatro.exe"], ["BALATROBOT_PORT=1001", shared]),
+                11: (game, ["BALATROBOT_PORT=1001", shared]),
+                12: (["wineserver"], ["BALATROBOT_PORT=1001", shared]),
+                13: (["explorer.exe"], ["BALATROBOT_PORT=1001", shared]),
+                20: (game, ["BALATROBOT_PORT=10012", shared]),
+                30: (game, ["HOME=/home/x"]),  # a game balatrobot did not launch
+                40: (game, ["BALATROBOT_PORT=1001", other]),  # another prefix
+            },
+        )
+        shared_dir, other_dir = Path("/compat/shared"), Path("/compat/other")
+        assert sorted(_instance_pids(1001, shared_dir, proc)) == [10, 11]
+        assert sorted(_instance_pids(None, shared_dir, proc)) == [10, 11, 20]
+        assert sorted(_instance_pids(None, other_dir, proc)) == [40]
+        assert sorted(_instance_pids(1001, None, proc)) == [10, 11, 40]
+
     def test_validate_paths_missing_steam_root(self, tmp_path, monkeypatch):
         """Raises RuntimeError when Steam root not found."""
         launcher = LinuxLauncher()
@@ -172,6 +213,12 @@ class TestLinuxLauncher:
         env = launcher.build_env(config)
         assert env["WINEDLLOVERRIDES"] == "version=n,b"
 
+    def test_build_env_sets_window_class_id(self, monkeypatch):
+        """build_env sets SteamAppId so Wine names the window steam_app_balatrobot."""
+        monkeypatch.delenv("SteamAppId", raising=False)
+        env = LinuxLauncher().build_env(Config())
+        assert env["SteamAppId"] == "balatrobot"
+
     def test_build_env_includes_steam_compat_vars(self, tmp_path, monkeypatch):
         """build_env includes STEAM_COMPAT_* vars when Steam root detected."""
         steam_root = tmp_path / ".local/share/Steam"
@@ -198,7 +245,12 @@ class TestLinuxLauncher:
             balatro_path="/path/to/Balatro",
         )
         cmd = launcher.build_cmd(config)
-        assert cmd == ["/path/to/proton", "run", "/path/to/Balatro/Balatro.exe"]
+        assert cmd == [
+            "/path/to/proton",
+            "run",
+            "/path/to/Balatro/Balatro.exe",
+            "--disable-console",
+        ]
 
 
 @pytest.mark.skipif(not IS_LINUX, reason="Linux only")

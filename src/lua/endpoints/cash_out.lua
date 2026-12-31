@@ -45,7 +45,17 @@ return {
       blocking = false,
       func = function()
         local done = false
-        if G.STATE == G.STATES.SHOP and G.STATE_COMPLETE then
+        -- a tag that fires on entering the shop (Coupon: everything free, D6:
+        -- free rerolls) applies itself in a delayed animation, and removes itself
+        -- from G.GAME.tags when it ends: answer only after, so the shop's prices
+        -- are final (a buy sent before the Coupon lands is charged nothing).
+        local tag_pending = false
+        for _, tag in ipairs(G.GAME.tags or {}) do
+          if tag.triggered then
+            tag_pending = true
+          end
+        end
+        if G.STATE == G.STATES.SHOP and G.STATE_COMPLETE and not tag_pending then
           done = num_items(G.shop_booster) > 0 or num_items(G.shop_jokers) > 0 or num_items(G.shop_vouchers) > 0
           if done then
             sendDebugMessage("Return cash_out() - reached SHOP state", "BB.ENDPOINTS")

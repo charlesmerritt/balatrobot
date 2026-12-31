@@ -53,7 +53,8 @@ end
 -- ==========================================================================
 
 ---@type Endpoint
-return {
+local endpoint
+endpoint = {
 
   name = "pack",
 
@@ -82,8 +83,46 @@ return {
 
   ---@param args Request.Endpoint.Pack.Params
   ---@param send_response fun(response: Response.Endpoint)
-  execute = function(args, send_response)
+  execute = function(args, send_response, waited_since)
     sendDebugMessage("Init pack()", "BB.ENDPOINTS")
+
+    -- A booster opened by a tag or a purchase creates its cards ~1.3 s after
+    -- opening; acting on it before then crashes the game (utils/booster.lua).
+    -- Wait for them, then handle the request; after 10 s fall through to the
+    -- checks below, which answer with an error.
+    if not BB_BOOSTER.populated() then
+      local since = waited_since or G.TIMERS.REAL
+      if G.TIMERS.REAL - since < 10 then
+        G.E_MANAGER:add_event(Event({
+          trigger = "condition",
+          blocking = false,
+          func = function()
+            if BB_BOOSTER.populated() or G.TIMERS.REAL - since >= 10 then
+              endpoint.execute(args, send_response, since)
+              return true
+            end
+            return false
+          end,
+        }))
+        return
+      end
+    end
+
+    -- Closing the pack returns to the state it was opened from: the shop for a
+    -- bought pack, blind select for a pack from a skip tag.
+    local return_state = G.GAME.PACK_INTERRUPT or G.STATES.SHOP
+
+    -- Closed: the pack area is gone, the game is back in that state, and the
+    -- hand an Arcana or Spectral pack dealt is back in the deck (end_consumeable
+    -- returns it through events). A select sent while those cards are still in
+    -- the hand draws onto a full hand, which leaves SMODS's old_slots unset when
+    -- no round has been drawn yet, and the game crashes (game.lua:3418).
+    local function closed()
+      return (not G.pack_cards or G.pack_cards.REMOVED)
+        and G.STATE == return_state
+        and G.STATE_COMPLETE
+        and (not G.hand or #G.hand.cards == 0)
+    end
 
     -- Validate that exactly one of card or skip is provided
     local set = 0
@@ -217,6 +256,26 @@ return {
         end
       end
 
+      -- A consumable used from the pack must be usable, as the game's USE
+      -- button requires: G.FUNCS.use_card returns without using a card that
+      -- fails Card:check_use (Ankh with full joker slots) and would leave the
+      -- pack open with no response ever sent.
+      local select_to = booster_obj and card.selectable_from_pack and card:selectable_from_pack(booster_obj)
+      if card.ability and card.ability.consumeable and not select_to then
+        local full = card.ability.name == "Ankh" and #G.jokers.cards >= G.jokers.config.card_limit
+        if full or not card:can_use_consumeable(true, true) then
+          send_response({
+            message = string.format(
+              "Card '%s' cannot be used now%s",
+              card_key or "?",
+              full and " (joker slots are full)" or ""
+            ),
+            name = BB_ERROR_NAMES.NOT_ALLOWED,
+          })
+          return true
+        end
+      end
+
       -- Log what we're selecting
       local card_name = card.ability and card.ability.name or "Unknown"
       local card_set = card.ability and card.ability.set or card.set or "card"
@@ -260,11 +319,8 @@ return {
               return true
             end
           else
-            -- Pack closes - wait for return to shop
-            local pack_closed = not G.pack_cards or G.pack_cards.REMOVED
-            local back_to_shop = G.STATE == G.STATES.SHOP
-
-            if pack_closed and back_to_shop then
+            -- Pack closes - wait until it is closed (see closed above)
+            if closed() then
               sendDebugMessage("Return pack() after selection", "BB.ENDPOINTS")
               send_response(BB_GAMESTATE.get_gamestate())
               return true
@@ -288,10 +344,7 @@ return {
         trigger = "condition",
         blocking = false,
         func = function()
-          local pack_closed = not G.pack_cards or G.pack_cards.REMOVED
-          local back_to_shop = G.STATE == G.STATES.SHOP
-
-          if pack_closed and back_to_shop then
+          if closed() then
             sendDebugMessage("Return pack() after skip", "BB.ENDPOINTS")
             send_response(BB_GAMESTATE.get_gamestate())
             return true
@@ -303,13 +356,12 @@ return {
       return
     end
 
-    -- Wait for hand cards to load for Arcana and Spectral packs
-    local pack_key = G.pack_cards
-      and G.pack_cards.cards
-      and G.pack_cards.cards[1]
-      and G.pack_cards.cards[1].ability
-      and G.pack_cards.cards[1].ability.set
-    local needs_hand = pack_key == "Tarot" or pack_key == "Spectral"
+    -- Wait for hand cards to load for packs that deal one (Arcana and Spectral).
+    -- That is a property of the booster (SMODS.Booster.draw_hand), not of the
+    -- cards inside it: a Celestial Pack can hold Black Hole, whose set is Spectral.
+    local opened = SMODS.OPENED_BOOSTER
+    local needs_hand = opened and opened.config and opened.config.center and opened.config.center.draw_hand == true
+      or false
 
     if needs_hand then
       -- Wait for hand cards to be fully loaded and positioned
@@ -400,3 +452,5 @@ return {
     end
   end,
 }
+
+return endpoint

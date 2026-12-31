@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "make quality",
+            "command": "mise x stylua@2.6.0 -- uv run make quality",
             "timeout": 5
           }
         ]

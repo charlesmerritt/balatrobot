@@ -40,6 +40,15 @@ return {
     sendDebugMessage("Init screenshot()", "BB.ENDPOINTS")
     local path = args.path
 
+    -- headless mode never draws a frame, so a capture would never complete
+    if BB_SETTINGS.headless then
+      send_response({
+        message = "Screenshots need rendering: headless mode draws nothing (use render-on-API mode instead)",
+        name = BB_ERROR_NAMES.NOT_ALLOWED,
+      })
+      return
+    end
+
     love.graphics.captureScreenshot(function(imagedata)
       -- Encode ImageData to PNG format
       local filedata = imagedata:encode("png")
