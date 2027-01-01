@@ -24,8 +24,9 @@ use crate::reward::{CHARGED_FREE_MOVES, Outcome, Reward, RewardSpec, StepEvents,
 /// Vanilla's seed alphabet: digits 1-9 and A-Z without O.
 const SEED_ALPHABET: &[u8] = b"123456789ABCDEFGHIJKLMNPQRSTUVWXYZ";
 
-/// Forced steps taken in a row at most. Each one changes the phase, so this is never reached.
-const MAX_FORCED_STEPS: usize = 8;
+/// Forced steps taken in a row at most. Each one changes the phase or brings Cerulean Bell's card one
+/// place nearer, so this is never reached.
+const MAX_FORCED_STEPS: usize = 64;
 
 /// Which moves count as legal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -499,14 +500,23 @@ impl SingleEnv {
     }
 
     /// Cerulean Bell's card past the window blocks every play, so its way back is always open, one place
-    /// at a time. It can't go round in circles: moving it out takes one of the free moves. From past the
-    /// last card that swaps reach, the last swap brings it back.
-    fn mark_way_back(&self, mask: &mut [u8]) {
-        if let Some(f) = self.forced_card()
-            && f >= HAND_WINDOW
+    /// at a time. It can't go round in circles: moving it out takes one of the free moves. Beyond the
+    /// cards that swaps reach, the last swap brings it nearer, once it isn't needed as a free move.
+    fn mark_way_back(&self, free: bool, mask: &mut [u8]) {
+        if let Some(i) = self.way_back()
+            && (i < MAX_HAND_SWAPS || !free)
         {
-            mask[ACT_SWAP_HAND_RIGHT_START + f.min(MAX_HAND_TOKENS - 1) - 1] = 1;
+            mask[ACT_SWAP_HAND_RIGHT_START + i.min(MAX_HAND_SWAPS - 1)] = 1;
         }
+    }
+
+    /// The swap that brings the first forced card past the window one place nearer to it. Forced cards
+    /// right before it are not in its way: the card before them goes past them all.
+    fn way_back(&self) -> Option<usize> {
+        let forced = self.forced_cards();
+        let far = *forced.iter().find(|&&f| f >= HAND_WINDOW)?;
+        let free = (0..far).rev().find(|i| !forced.contains(i));
+        Some(free.expect("fewer forced cards than the window holds"))
     }
 
     /// Whether sorting is worth offering: once for each order. Whether it would move a face-down
@@ -533,9 +543,18 @@ impl SingleEnv {
 
     // ---- Legal moves ------------------------------------------------------------------------
 
-    fn forced_card(&self) -> Option<usize> {
-        let hand = self.game.gs.areas.hand();
-        hand.iter().position(|c| c.ability.forced_selection)
+    /// The cards that are in every play and discard, and among the targets of every consumable: the one
+    /// that Cerulean Bell forces, and the copies that Death makes of it, which stay selected with it. (A
+    /// Cryptid copy has the mark and isn't selected. Asking for it too only leaves out plays.) No more
+    /// than a play holds.
+    fn forced_cards(&self) -> Vec<usize> {
+        let hand = self.game.gs.areas.hand().iter().enumerate();
+        let forced = hand.filter(|(_, c)| c.ability.forced_selection);
+        forced.map(|(i, _)| i).take(5).collect()
+    }
+
+    fn has_free_move(&self) -> bool {
+        self.free_moves_used < self.spec.max_free_moves
     }
 
     /// Whether the API takes a move that the game itself allows.
@@ -653,7 +672,7 @@ impl SingleEnv {
             self.mark_targets(&pt, mask);
             return;
         }
-        let free = self.free_moves_used < self.spec.max_free_moves;
+        let free = self.has_free_move();
         match gs.phase {
             Phase::BlindSelect => {
                 mask[ACT_SELECT_BLIND] = 1;
@@ -743,15 +762,13 @@ impl SingleEnv {
         let gs = &self.game.gs;
         let n_hand = gs.areas.hand().len();
         let window = n_hand.min(HAND_WINDOW);
-        // Cerulean Bell forces one card into every play and discard.
-        let forced = self.forced_card();
-        let forced_bit = forced.filter(|&f| f < HAND_WINDOW).map_or(0, |f| 1u16 << f);
-        let forced_outside = forced.is_some_and(|f| f >= HAND_WINDOW);
+        let forced = self.forced_cards();
         let can_play = u8::from(gs.current_round.hands_left > 0.0);
         let can_discard = u8::from(gs.current_round.discards_left > 0.0);
-        if !forced_outside {
+        if forced.iter().all(|&f| f < HAND_WINDOW) {
+            let forced = forced.iter().fold(0u16, |bits, f| bits | 1 << f);
             for (s, e) in SUBSETS.iter().enumerate() {
-                if usize::from(e.max_idx) < window && e.bitmask & forced_bit == forced_bit {
+                if usize::from(e.max_idx) < window && e.bitmask & forced == forced {
                     mask[ACT_PLAY_START + s] = can_play;
                     mask[ACT_DISCARD_START + s] = can_discard;
                 }
@@ -764,7 +781,7 @@ impl SingleEnv {
         if free {
             self.mark_hand_swaps(mask);
         }
-        self.mark_way_back(mask);
+        self.mark_way_back(free, mask);
     }
 
     /// What can be done with the jokers and consumables at any time.
@@ -801,16 +818,34 @@ impl SingleEnv {
     }
 
     /// Whether a consumable that needs hand cards can be given some that the player knows it takes.
-    /// Cerulean Bell's card is always one of them. Past the last card that can be chosen, it has to
-    /// come back first.
+    /// The forced cards are always among them. Past the last card that can be chosen, they have to come
+    /// back first.
     fn can_aim(&self, c: &Card) -> bool {
         let hand = self.game.gs.areas.hand();
         let takes = |h: &Card| h.facing == Facing::Front && h.edition.is_none();
-        match self.forced_card() {
-            _ if self.game.selection_size(c.sort_id).is_none() => true,
-            Some(f) => f < MAX_HAND_TOKENS && (!is_aura(c.center) || takes(hand.at(f))),
-            None => !is_aura(c.center) || hand.iter().any(takes),
+        let Some((_, most)) = self.targets_of(c) else {
+            return true;
+        };
+        let forced = self.forced_cards();
+        if forced.is_empty() {
+            return !is_aura(c.center) || hand.iter().any(takes);
         }
+        let fits = |&f: &usize| f < MAX_HAND_TOKENS && (!is_aura(c.center) || takes(hand.at(f)));
+        forced.len() <= most && forced.iter().all(fits)
+    }
+
+    /// How many hand cards a consumable takes, at least and at most. None if it takes none.
+    fn targets_of(&self, c: &Card) -> Option<(usize, usize)> {
+        if !c.center().consumeable {
+            return None;
+        }
+        let least = self.game.selection_size(c.sort_id)?;
+        let most = match c.center().config_num("max_highlighted") {
+            _ if is_aura(c.center) => 1,
+            Some(v) => v as usize,
+            None => least,
+        };
+        Some((least, most.max(least)))
     }
 
     // ---- Observations -----------------------------------------------------------------------
@@ -834,11 +869,11 @@ impl SingleEnv {
             self.spec.max_free_moves,
             obs,
         );
-        let forced = self.forced_card();
+        let forced = self.forced_cards();
         compute_play_previews(
             &self.game,
             &mut self.scratch,
-            forced,
+            &forced,
             self.spec.previews && self.pending.is_none(),
             previews,
         );
@@ -859,35 +894,23 @@ impl SingleEnv {
         let Some(card) = card else {
             return Resolved::Refused;
         };
-        let min_cards = if card.center().consumeable {
-            self.game.selection_size(card.sort_id)
-        } else {
-            None
-        };
-        let Some(min_cards) = min_cards else {
+        let Some((min_cards, max_cards)) = self.targets_of(card) else {
             return Resolved::Engine {
                 action: kind.action(None),
                 free: false,
             };
         };
-        let max_cards = if card.center().name == "Aura" {
-            1
-        } else {
-            card.center()
-                .config_num("max_highlighted")
-                .map_or(min_cards, |v| v as usize)
-        };
-        let selected_mask = self
-            .forced_card()
+        let forced = self.forced_cards().into_iter();
+        let selected_mask = forced
             .filter(|&f| f < MAX_HAND_TOKENS)
-            .map_or(0, |f| 1u32 << f);
+            .fold(0, |bits, f| bits | 1u32 << f);
         Resolved::BeginTarget(PendingTarget {
             kind,
             card_sort_id: card.sort_id,
             center: card.center,
             check_use: !matches!(kind, CardUse::BuyAndUse(_)),
             min_cards,
-            max_cards: max_cards.max(min_cards),
+            max_cards,
             selected_mask,
         })
     }
@@ -912,10 +935,10 @@ impl SingleEnv {
                 free: false,
             },
             (None, Move::Reorder(Action::SwapHandRight(i))) => {
-                let far = self.forced_card().filter(|&f| f >= MAX_HAND_TOKENS);
-                let at = far
-                    .filter(|_| i == MAX_HAND_TOKENS - 2)
-                    .map_or(i, |f| f - 1);
+                let far = self
+                    .way_back()
+                    .filter(|&far| !self.has_free_move() && i == MAX_HAND_SWAPS - 1 && far > i);
+                let at = far.unwrap_or(i);
                 Resolved::Engine {
                     action: Action::SwapHandRight(at),
                     free: true,
@@ -983,6 +1006,10 @@ impl SingleEnv {
                 if let Action::SortHand(mode) = action {
                     self.sorted[usize::from(mode == HandSort::SuitDesc)] = true;
                     self.name_hand();
+                    // where cards look alike, the orders tried before now go by other names
+                    if self.names.iter().any(|(_, name)| name & 0xff != 0) {
+                        self.visited_orders.clear();
+                    }
                 }
                 // BalatroBot sorts by rearranging the cards once: the game goes on dealing them in
                 // the order it had, so it must here too.

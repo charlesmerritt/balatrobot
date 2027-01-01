@@ -45,6 +45,8 @@ pub const CONTENT_ROWS: usize = NUM_CENTERS + 1;
 
 // Fixed token zone slices inside MAX_TOKENS = 54.
 pub const MAX_HAND_TOKENS: usize = 16;
+/// Swaps of neighbours among them.
+pub const MAX_HAND_SWAPS: usize = MAX_HAND_TOKENS - 1;
 pub const MAX_JOKER_TOKENS: usize = 12;
 pub const MAX_CONSUMABLE_TOKENS: usize = 6;
 pub const MAX_SHOP_CARD_TOKENS: usize = 6;
@@ -102,7 +104,7 @@ pub const ACT_SWAP_JOKER_RIGHT_START: usize = ACT_USE_CONSUMABLE_START + MAX_CON
 pub const ACT_SWAP_HAND_RIGHT_START: usize = ACT_SWAP_JOKER_RIGHT_START + (MAX_JOKER_TOKENS - 1); // 1344 (+15)
 
 // Consumable / pack card-targeting sub-phase (18).
-pub const ACT_TARGET_CARD_START: usize = ACT_SWAP_HAND_RIGHT_START + (MAX_HAND_TOKENS - 1); // 1359 (+16)
+pub const ACT_TARGET_CARD_START: usize = ACT_SWAP_HAND_RIGHT_START + MAX_HAND_SWAPS; // 1359 (+16)
 pub const ACT_CONFIRM_TARGET: usize = ACT_TARGET_CARD_START + MAX_HAND_TOKENS; // 1375
 pub const ACT_CANCEL_TARGET: usize = ACT_CONFIRM_TARGET + 1; // 1376
 

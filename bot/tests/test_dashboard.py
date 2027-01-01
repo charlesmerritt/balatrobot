@@ -412,6 +412,17 @@ def test_two_evaluations_are_compared_game_by_game():
         (100, 1.0),
         (100, 3.0),
     ]
+    # back to version 1 after version 2: the last evaluation is the one of version 1
+    back = stats.evaluations(first + last + played(1, 3.0, lambda i: False))
+    assert [e[0]["version"] for e in back] == [2, 1]
+    # a child that plays on past its parent's seeds: what they share still pairs up
+    child = [*last, *({**g, "seed": f"T{g['seed']}"} for g in last)]
+    cmp, apart = (
+        stats.compare(first + [{**g, "seed": seed(g)} for g in child], None)
+        for seed in (lambda g: g["seed"], lambda g: None)
+    )
+    assert cmp and apart and cmp["diff"] == pytest.approx(apart["diff"])
+    assert cmp["hi"] - cmp["lo"] > apart["hi"] - apart["lo"]  # every pair disagrees
 
 
 def test_a_trend_over_evaluations_is_as_sure_as_they_agree():

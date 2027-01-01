@@ -25,7 +25,6 @@ _NAME = re.compile(r'^  name = "(\w+)"', re.M)
 _STATES = re.compile(r"^  requires_state = (nil|\{.*?\})", re.M | re.S)
 _SCHEMA = re.compile(r"^  schema = \{(.*?)^  \},", re.M | re.S)
 _PARAM = re.compile(r"^    (\w+) = \{(.*?)^    \},", re.M | re.S)
-_WRITTEN = re.compile(r"^ {4}(\w+)\s*=", re.M)
 _FIELD = re.compile(r"^      (type|items) = \"(\w+)\"", re.M)
 
 
@@ -53,9 +52,12 @@ def read_endpoint(lua: str) -> dict[str, Any]:
         required = "required = true" in body
         params[param] = {**dict(_FIELD.findall(body)), "required": required}
     declared = re.search(r"\bschema\s*=\s*\{\s*(\}?)", code)
-    written = _WRITTEN.findall(schema.group(1) if schema else "")
+    # every parameter there is, however it is indented: what is left without the tables in it
+    written, nested = schema.group(1) if schema else "", 1
+    while nested:
+        written, nested = re.subn(r"\{[^{}]*\}", "", written)
     unread = declared and not declared.group(1) and not params
-    if unread or len(written) != len(params):
+    if unread or len(re.findall(r"\w+\s*=", written)) != len(params):
         raise ValueError(f"{name.group(1)}: a schema this reader doesn't understand")
     return {
         "name": name.group(1),

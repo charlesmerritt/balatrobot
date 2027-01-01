@@ -86,12 +86,12 @@ ADDED: dict[str, dict[str, Any]] = {
 }
 
 
-def _card(game: Game, area: str, index: Any) -> dict[str, Any]:
-    cards = game.bot_view()[area]["cards"] if type(index) is int else []
+def _card(game: Game, area: str, index: int) -> dict[str, Any]:
+    cards = game.bot_view()[area]["cards"]
     return cards[index] if 0 <= index < len(cards) else {}
 
 
-def _negative_over(game: Game, area: str, index: Any) -> int | None:
+def _negative_over(game: Game, area: str, index: int) -> int | None:
     """For a Negative joker: how many jokers there are beyond the slots, before it brings its own."""
     card, jokers = _card(game, area, index), game.bot_view()["jokers"]
     edition = (card.get("modifier") or {}).get("edition")
@@ -100,13 +100,44 @@ def _negative_over(game: Game, area: str, index: Any) -> int | None:
     return jokers["count"] - jokers["limit"]
 
 
-def _indices(order: Any) -> bool:
-    return isinstance(order, list) and all(type(i) is int for i in order)
+def _check_price(game: Game, card: dict[str, Any]) -> None:
+    run, cost = game.to_dict()["game"], (card.get("cost") or {}).get("buy", 0)
+    if cost > 0 and cost > run["dollars"] - run["bankrupt_at"]:
+        raise Refused("the card is not affordable", BAD_REQUEST)
 
 
-def _check_cards(game: Game, cards: Any) -> list[int]:
+def _integer(name: str, value: Any) -> int:
+    """A whole number as the mod takes it: 1.0 is one, true isn't."""
+    whole = type(value) is int or (isinstance(value, float) and value.is_integer())
+    if not whole:
+        raise Refused(f"{name} must be an integer", BAD_REQUEST)
+    return int(value)
+
+
+def _typed(method: str, params: dict[str, Any]) -> dict[str, Any]:
+    """The parameters that the method takes, of the types it takes them in. The mod ignores others."""
+    out: dict[str, Any] = {}
+    for name, value in params.items():
+        if name not in _TAKES.get(method, ()) or value is None:
+            continue
+        if name in ("use", "skip"):
+            if type(value) is not bool:
+                raise Refused(f"{name} must be true or false", BAD_REQUEST)
+            if not value:  # as good as nothing
+                continue
+        elif name in _LISTS:
+            if not isinstance(value, list):
+                raise Refused(f"{name} must be a list", BAD_REQUEST)
+            value = [_integer(name, i) for i in value]
+        else:
+            value = _integer(name, value)
+        out[name] = value
+    return out
+
+
+def _check_cards(game: Game, cards: list[int] | None) -> list[int]:
     """What the mod asks of the hand cards given to a consumable that takes some."""
-    if not cards or not _indices(cards):
+    if not cards:
         raise Refused("the consumable requires card selection", BAD_REQUEST)
     if len(set(cards)) < len(cards):
         raise Refused("a card index is given twice", BAD_REQUEST)
@@ -145,24 +176,14 @@ _TAKES = {
     "sell": ("joker", "consumable"),
     "use": ("consumable", "cards"),
 }
+_LISTS = ("cards", "targets", "hand", "jokers", "consumables")
 
 
 def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] | None:
     """What a request that 1.5.2 doesn't take does here, or None: jackdaw's port answers it."""
     phase = game.phase.name
     elsewhere = phase in ("BLIND_SELECT", "ROUND_EVAL", "PACK_OPENING")
-    # the mod ignores parameters it doesn't know, and false is as good as nothing
-    known = _TAKES.get(method, ())
-    params = {k: v for k, v in params.items() if k in known and v is not None}
-    for flag in ("use", "skip"):
-        if type(params.get(flag, False)) is not bool:
-            raise Refused(f"{flag} must be true or false", BAD_REQUEST)
-        if params.get(flag) is False:
-            del params[flag]
     given = set(params)
-    for cards in ("cards", "targets"):
-        if cards in given and not _indices(params[cards]):
-            raise Refused(f"{cards} must be a list of card indices", BAD_REQUEST)
     if method == "buy" and "use" in given:
         if given != {"card", "use"}:
             raise Refused("only a card can be used as it is bought", BAD_REQUEST)
@@ -172,6 +193,8 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
             "SPECTRAL",
         ):
             raise Refused("there is no consumable at this index", BAD_REQUEST)
+        if phase == "SHOP":
+            _check_price(game, _card(game, "shop", params["card"]))
     match method, params:
         case "buy", {"card": int(i), "use": True}:
             jokers = game.bot_view()["jokers"]
@@ -187,6 +210,7 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
             and phase == "SHOP"
             and _negative_over(game, "shop", i) == 0
         ):
+            _check_price(game, _card(game, "shop", i))
             return [BuyCard(i)]
         case "pack", {"card": int(i), **rest} if phase == "PACK_OPENING":
             over = _negative_over(game, "pack", i)
@@ -194,9 +218,10 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
                 raise Refused("joker slots are full")
             if over == 0 and not rest.keys() - {"targets"}:
                 return [PickPackCard(i)]
-            # the mod ignores targets given to a card that takes none
-            takes = _card(game, "pack", i).get("set") in ("TAROT", "SPECTRAL")
             targets = rest.get("targets", [])
+            there = 0 <= i < len(game.bot_view()["pack"]["cards"])
+            # the mod ignores targets given to a card that takes none
+            takes = there and consumable_target_info(game, "pack_cards", i)[2]
             if takes and len(set(targets)) < len(targets):
                 raise Refused("a target card index is given twice", BAD_REQUEST)
         case "reroll", _ if phase == "BLIND_SELECT":
@@ -224,18 +249,18 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
             "ROUND_EVAL",
         ):
             held = list(range(game.bot_view()["jokers"]["count"]))
-            if _indices(order) and sorted(order) == held:
+            if sorted(order) == held:
                 return _swaps(order)
     return None
 
 
-def _reorder_consumables(game: Game, order: Any) -> bool:
+def _reorder_consumables(game: Game, order: list[int]) -> bool:
     """Put the consumables in this order. No move of the engine's does, as no rule reads it.
 
     The snapshot leaves out that a joker shakes because it is ready, which no answer shows either."""
     snapshot = game.to_dict()
     held = snapshot["areas"]["consumables"]
-    if not _indices(order) or sorted(order) != list(range(len(held))):
+    if sorted(order) != list(range(len(held))):
         return False
     snapshot["areas"]["consumables"] = [held[i] for i in order]
     game.replace_state(snapshot)
@@ -266,11 +291,12 @@ class Session:
         run = self._inner.game()
         if run is None:
             return None
-        game, asked = Game(run), json.loads(params) or {}
+        game = Game(run)
         try:
+            asked = _typed(method, json.loads(params) or {})
             if (
                 method == "rearrange"
-                and set(asked) & set(_TAKES["rearrange"]) == {"consumables"}
+                and asked.keys() == {"consumables"}
                 and game.phase.name in ("BLIND_SELECT", "ROUND_EVAL")
                 and _reorder_consumables(game, asked["consumables"])
             ):

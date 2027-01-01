@@ -272,43 +272,44 @@ fn nothing_hidden_reaches_the_observation() {
 fn sorted_alike(env: &mut SingleEnv, seed: u64) -> usize {
     let kept = (env.game.clone(), env.visited_orders.clone());
     let rest = (env.names.clone(), env.sorted, env.free_moves_used);
+    let counts = (env.step_count, env.free_moves_charged);
+    let sorts = [ACT_SORT_HAND_SUIT, ACT_SORT_HAND_RANK];
     let (mut seen, mut compared) = (Vec::new(), 0);
     for again in 0..4 {
         if again > 0 {
             env.resample_hidden(seed ^ again);
         }
         let (mut moves, mut states) = (seed, Vec::new());
-        for turn in 0..4 {
+        for _ in 0..6 {
             let mut b = Buffers::new();
             b.write(env);
-            let first = [ACT_SORT_HAND_SUIT, ACT_SORT_HAND_RANK];
             let at = splitmix64(&mut moves) as usize;
-            let id = if turn < 1 {
-                first[at % 2]
-            } else {
-                ACT_SWAP_HAND_RIGHT_START + at % 7
+            let id = match at % 9 {
+                k @ (7 | 8) => sorts[k - 7],
+                k => ACT_SWAP_HAND_RIGHT_START + k,
             };
-            let offered = b.mask[id] != 0;
             states.push((b, id));
-            if !offered || env.step(id).refused {
-                break;
-            }
+            // one that isn't offered changes nothing
+            env.step(id);
         }
         if again == 0 {
             seen = states;
         } else {
-            for ((x, _), (y, _)) in seen.iter().zip(&states) {
+            let mut sorted = false;
+            for ((x, id), (y, _)) in seen.iter().zip(&states) {
                 let (x, y) = (x.all(), y.all());
                 if x.0 != y.0 || x.1 != y.1 {
                     break;
                 }
                 assert!(x.2 == y.2, "the moves tell what a sort did");
-                compared += 1;
+                compared += usize::from(sorted);
+                sorted |= sorts.contains(id);
             }
         }
         env.game = kept.0.clone();
         env.visited_orders = kept.1.clone();
         (env.names, env.sorted, env.free_moves_used) = (rest.0.clone(), rest.1, rest.2);
+        (env.step_count, env.free_moves_charged) = counts;
     }
     compared
 }
@@ -777,7 +778,7 @@ fn a_forced_card_can_always_come_back() {
     for i in forced..10 {
         assert!(!env.step(ACT_SWAP_HAND_RIGHT_START + i).refused);
     }
-    assert_eq!(env.forced_card(), Some(10));
+    assert_eq!(env.forced_cards(), [10]);
     let mut mask = vec![0u8; ACTION_DIM];
     env.write_action_mask(&mut mask);
     assert_eq!(mask[ACT_SWAP_HAND_RIGHT_START + 9], 1);
@@ -790,7 +791,7 @@ fn a_forced_card_can_always_come_back() {
     env.free_moves_used = env.spec.max_free_moves;
     let back = ACT_SWAP_HAND_RIGHT_START + MAX_HAND_TOKENS - 2;
     for at in (HAND_WINDOW..18).rev() {
-        assert_eq!(env.forced_card(), Some(at));
+        assert_eq!(env.forced_cards(), [at]);
         env.write_action_mask(&mut mask);
         let swaps = ACT_SWAP_HAND_RIGHT_START..ACT_SWAP_HAND_RIGHT_START + MAX_HAND_TOKENS;
         let legal: Vec<usize> = swaps.filter(|&i| mask[i] != 0).collect();
@@ -824,6 +825,7 @@ fn a_forced_card_is_always_among_the_targets() {
         .forced_selection = true;
     env.clear_free_moves();
     let used = env.game.gs.areas.consumables().len() - 1;
+    env.free_moves_used = env.spec.max_free_moves;
     let mut mask = [0u8; ACTION_DIM];
     env.write_action_mask(&mut mask);
     assert_eq!(mask[ACT_USE_CONSUMABLE_START + used], 0);
@@ -957,4 +959,94 @@ fn a_joker_can_be_sold_for_wraith_before_the_cash_out() {
     env.write_action_mask(&mut mask);
     assert_eq!(mask[ACT_SELL_JOKER_START], 0);
     assert_eq!(mask[ACT_USE_CONSUMABLE_START], 1);
+}
+
+/// Death leaves a copy of Cerulean Bell's card that is forced too: Balatro keeps both selected.
+#[test]
+fn every_forced_card_is_in_every_play() {
+    let hand = |n: usize, forced: &[usize]| {
+        let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+        env.step(ACT_SELECT_BLIND);
+        for key in ["c_devil", "c_death"] {
+            let op = serde_json::json!({"op": "add", "key": key});
+            env.game.apply_setup_op(&op).unwrap();
+        }
+        while env.game.gs.areas.hand().len() < n {
+            let card = env.game.gs.areas.remove(AreaId::Deck, 0);
+            env.game.gs.areas.push(AreaId::Hand, card);
+        }
+        for &i in forced {
+            let card = env.game.gs.areas.hand_mut().into_at(i);
+            card.ability.forced_selection = true;
+        }
+        env.clear_free_moves();
+        env
+    };
+    let mut b = Buffers::new();
+    let mut env = hand(8, &[1, 3]);
+    b.write(&mut env);
+    for (s, e) in SUBSETS.iter().enumerate().filter(|(_, e)| e.max_idx < 8) {
+        let holds = e.bitmask & 0b1010 == 0b1010;
+        assert_eq!(b.mask[ACT_PLAY_START + s] != 0, holds);
+        assert_eq!(b.mask[ACT_DISCARD_START + s] != 0, holds);
+    }
+    // The Devil takes one card, Death these two
+    let uses = env.game.gs.areas.consumables().len() - 2;
+    assert_eq!(b.mask[ACT_USE_CONSUMABLE_START + uses], 0);
+    assert!(!env.step(ACT_USE_CONSUMABLE_START + uses + 1).refused);
+    b.write(&mut env);
+    assert_eq!(b.mask[ACT_CONFIRM_TARGET], 1);
+    assert!(!env.step(ACT_CONFIRM_TARGET).refused);
+
+    // both past the window, side by side and with one in its last place: neither pushes the other out
+    for forced in [&[12, 13][..], &[9, 10], &[9, 17], &[10, 15, 16]] {
+        let mut env = hand(18, forced);
+        env.free_moves_used = env.spec.max_free_moves;
+        for _ in 0..60 {
+            b.write(&mut env);
+            if b.mask[..2 * NUM_SUBSETS].iter().any(|&m| m != 0) {
+                break;
+            }
+            let swaps = ACT_SWAP_HAND_RIGHT_START..ACT_SWAP_HAND_RIGHT_START + MAX_HAND_SWAPS;
+            let back: Vec<usize> = swaps.filter(|&i| b.mask[i] != 0).collect();
+            assert_eq!(back.len(), 1);
+            assert!(!env.step(back[0]).refused);
+        }
+        assert!(env.forced_cards().iter().all(|&f| f < HAND_WINDOW));
+    }
+}
+
+/// With free moves left, the last swap is the one it says, also with a forced card beyond it.
+#[test]
+fn the_last_swap_is_no_detour_while_moves_are_free() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+    env.step(ACT_SELECT_BLIND);
+    while env.game.gs.areas.hand().len() < 18 {
+        let card = env.game.gs.areas.remove(AreaId::Deck, 0);
+        env.game.gs.areas.push(AreaId::Hand, card);
+    }
+    let card = env.game.gs.areas.hand_mut().into_at(17);
+    card.ability.forced_selection = true;
+    env.clear_free_moves();
+    let before = env.game.gs.areas.ids(AreaId::Hand).to_vec();
+    assert!(!env.step(ACT_SWAP_HAND_RIGHT_START + 14).refused);
+    let now = env.game.gs.areas.ids(AreaId::Hand);
+    assert_eq!(
+        [now[14], now[15], now[17]],
+        [before[15], before[14], before[17]]
+    );
+}
+
+/// A sort gives face-down cards new names, so an order tried before it says nothing of one after it.
+#[test]
+fn a_sort_takes_no_swap_away() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+    env.step(ACT_SELECT_BLIND);
+    for i in 0..env.game.gs.areas.hand().len() {
+        env.game.gs.areas.hand_mut().into_at(i).facing = Facing::Back;
+    }
+    env.clear_free_moves();
+    assert!(!env.step(ACT_SWAP_HAND_RIGHT_START).refused);
+    assert!(!env.step(ACT_SORT_HAND_SUIT).refused);
+    assert!(!env.step(ACT_SWAP_HAND_RIGHT_START).refused);
 }

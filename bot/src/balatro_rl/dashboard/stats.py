@@ -36,10 +36,10 @@ def evaluations(games: list[dict]) -> list[list[dict]]:
     older checkpoint can come to the same version again: then the later evaluation counts."""
     found: dict[tuple, list[dict]] = {}
     for g in games:
-        of_version = found.setdefault((g.get("run"), g.get("version")), [])
-        if of_version and of_version[-1].get("ts") != g.get("ts"):
-            of_version.clear()
-        of_version.append(g)
+        key = (g.get("run"), g.get("version"))
+        if key in found and found[key][-1].get("ts") != g.get("ts"):
+            del found[key]  # so that the later one also comes later
+        found.setdefault(key, []).append(g)
     return list(found.values())
 
 
@@ -112,10 +112,11 @@ def trend(games: list[dict], by_evaluation: bool = False) -> dict | None:
     draws, so how the evaluations scatter says how sure the slope is."""
     games = [g for g in games if g.get("x") is not None]
     if by_evaluation:
+        evals = evaluations(games)
         pts = [
-            (mean(g["x"] for g in e), mean(bool(g["won"]) for g in e))
-            for e in evaluations(games)
+            (mean(g["x"] for g in e), mean(bool(g["won"]) for g in e)) for e in evals
         ]
+        games = [g for e in evals for g in e]
     else:
         pts = [(g["x"], 1.0 if g["won"] else 0.0) for g in games]
     n = len(pts)
@@ -150,11 +151,14 @@ def compare(games: list[dict], k: int | None) -> dict | None:
         return None
     (pa, na), (pb, nb) = ((mean(bool(g["won"]) for g in e), len(e)) for e in ends)
     a, b = ends
-    if k is None and [g.get("seed") for g in a] == [g.get("seed") for g in b]:
-        steps = [bool(y["won"]) - bool(x["won"]) for x, y in zip(a, b, strict=True)]
-        var = sum((s - (pb - pa)) ** 2 for s in steps) / (nb - 1) / nb
-    else:
-        var = pa * (1 - pa) / na + pb * (1 - pb) / nb
+    var = pa * (1 - pa) / na + pb * (1 - pb) / nb
+    if k is None:
+        # what two games on one seed have in common says nothing about the difference
+        before = {g["seed"]: bool(g["won"]) for g in a if g.get("seed")}
+        both = [
+            (before[g["seed"]], bool(g["won"])) for g in b if g.get("seed") in before
+        ]
+        var -= 2 * sum((x - pa) * (y - pb) for x, y in both) / (na * nb)
     half = Z * math.sqrt(var)
     return {
         "k": nb,

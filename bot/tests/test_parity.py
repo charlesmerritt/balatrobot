@@ -289,9 +289,13 @@ def test_refusals_are_the_mod_s():
         ("buy", {"voucher": 0, "use": True}, BAD_REQUEST),
         ("buy", {"card": 0, "use": 1}, BAD_REQUEST),
         ("buy", {"card": 99, "use": True}, BAD_REQUEST),
+        ("buy", {"card": "0", "use": True}, BAD_REQUEST),
+        ("buy", {"card": 0.5}, BAD_REQUEST),
+        ("sell", {"joker": True}, BAD_REQUEST),
         ("next_round", {}, 0),
-        ("rearrange", {"consumables": [True, False]}, None),
-        ("rearrange", {"jokers": [True, False]}, None),
+        ("rearrange", {"consumables": [True, False]}, BAD_REQUEST),
+        ("rearrange", {"jokers": [True, False]}, BAD_REQUEST),
+        ("sell", {"joker": True}, BAD_REQUEST),
         ("rearrange", {"consumables": [1, 0], "note": 1}, 0),
         ("select", {}, 0),
         ("use", {"consumable": 0, "cards": [1, 1]}, BAD_REQUEST),  # Strength
@@ -319,15 +323,35 @@ def test_a_negative_joker_in_a_pack_brings_one_slot():
     jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": case.seed})
     for method, params in case.requests[:-1]:
         jackdaw.handle(method, params)
-    snapshot = jackdaw.game.to_dict()
+    game = jackdaw.game
+    assert game
+    snapshot = game.to_dict()
     for slots, picked in ((4, False), (5, True)):
-        game = jackdaw.game
         snapshot["game"]["joker_slots"] = slots
         game.replace_state(snapshot)
         session = Session.from_game(game._g)
-        for more in ({}, {"skip": False}, {"targets": []}, {"targets": [1, 1]}):
+        for more in (
+            {},
+            {"skip": False},
+            {"targets": []},
+            {"targets": [1, 1]},
+            {"targets": [0.0]},
+        ):
             ok, _ = session.check("pack", json.dumps({"card": 0, **more}))
             assert ok is picked, more
+
+
+def test_a_consumable_that_costs_too_much_is_a_bad_request():
+    jackdaw = Jackdaw()
+    jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": "TEST123"})
+    for method, params in cases._TO_SHOP:
+        jackdaw.handle(method, params)
+    shop = jackdaw.view()["shop"]["cards"]
+    at = next(i for i, c in enumerate(shop) if c["set"] in ("TAROT", "PLANET"))
+    jackdaw.handle("set", {"money": 0})
+    with pytest.raises(RPCError) as e:
+        jackdaw.handle("buy", {"card": at, "use": True})
+    assert e.value.code == BAD_REQUEST
 
 
 def test_cerulean_bell_s_card_must_be_among_those_given():
@@ -337,6 +361,7 @@ def test_cerulean_bell_s_card_must_be_among_those_given():
     for method, params in cases._add("c_aura", "c_strength"):
         jackdaw.handle(method, params)
     game = jackdaw.game
+    assert game
     snapshot = game.to_dict()
     # as after Cryptid: the copy is marked too, and the game selects only the first
     for i in (3, 5):
@@ -376,6 +401,7 @@ _JOKER = """
         '{\n    target = { type = "integer" },' + _JOKER + "\n  }",
         "{" + _JOKER + '\n    target = { type = "integer" },\n  }',
         "{" + _JOKER + '\n    target={type="integer",required=true},\n  }',
+        "{" + _JOKER + '\n     target = { type = "integer" },\n  }',
     ],
 )
 def test_a_schema_that_can_t_be_read_is_an_error(schema):

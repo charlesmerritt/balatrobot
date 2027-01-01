@@ -150,7 +150,7 @@ impl Scratch {
 pub fn compute_play_previews(
     game: &Game,
     scratch: &mut Scratch,
-    forced_card: Option<usize>,
+    forced_cards: &[usize],
     enabled: bool,
     out: &mut [f32],
 ) {
@@ -194,11 +194,10 @@ pub fn compute_play_previews(
         }
     }
 
-    let forced_bit: u16 = match forced_card {
-        Some(f) if f < HAND_WINDOW => 1u16 << f,
-        Some(_) => return, // Forced card is outside window; no window play is legal.
-        None => 0,
-    };
+    if forced_cards.iter().any(|&f| f >= HAND_WINDOW) {
+        return; // no play in the window holds it
+    }
+    let forced = forced_cards.iter().fold(0u16, |bits, f| bits | 1 << f);
 
     let target = game.gs.blind.as_ref().map_or(1.0, |b| b.chips.max(1.0));
     let remaining = (target - game.gs.chips).max(1.0);
@@ -226,7 +225,7 @@ pub fn compute_play_previews(
         if usize::from(entry.max_idx) >= n_hand {
             continue;
         }
-        if forced_bit != 0 && (entry.bitmask & forced_bit) == 0 {
+        if entry.bitmask & forced != forced {
             continue;
         }
 
@@ -348,7 +347,7 @@ mod tests {
     fn previews(game: &Game) -> Vec<f32> {
         let mut scratch = Scratch::new(game);
         let mut out = vec![0.0f32; NUM_SUBSETS * D_PREVIEW];
-        compute_play_previews(game, &mut scratch, None, true, &mut out);
+        compute_play_previews(game, &mut scratch, &[], true, &mut out);
         out
     }
 

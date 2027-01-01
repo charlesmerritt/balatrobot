@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from balatro_rl.dashboard import RunStore, serve_in_thread, stats
+from balatro_rl.dashboard import RunStore, data, serve_in_thread, stats
 from balatro_rl.dashboard.advisor import DEFAULT_MODEL, Advisor, load_key
 from balatro_rl.dashboard.control import Control, resume_args
 from balatro_rl.process import process_born
@@ -142,7 +142,7 @@ def test_snapshot_curve_axis_badges_and_notes(runs):  # noqa: F811
     assert {u["x"] for u in snap["updates"] if u["run"] == "child"} == {192, 240, 288}
 
 
-def test_control_panel(runs):  # noqa: F811
+def test_control_panel(runs, monkeypatch):  # noqa: F811
     launched, killed = [], []
 
     class Proc:
@@ -194,8 +194,10 @@ def test_control_panel(runs):  # noqa: F811
     for says in ({"born": None}, {}):  # nobody can tell whose process it is
         old = {k: v for k, v in live.items() if k != "born"}
         (rd / "status.json").write_text(json.dumps({**old, **says}))
-        with pytest.raises(RuntimeError, match="is not"):
-            ctl.stop("child")
+        with monkeypatch.context() as m:
+            m.setattr(data, "process_born", lambda pid: None)
+            with pytest.raises(RuntimeError, match="is not child's trainer"):
+                ctl.stop("child")
     (rd / "status.json").write_text(json.dumps(live))
     ctl.born = process_born
     ctl.cmdline = lambda pid: ["python", "something_else.py"]
