@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, ClassVar, get_args, get_origin, get_type_hints
@@ -190,18 +190,31 @@ class RewardSpec:
 
     def return_bounds(self) -> tuple[float, float]:
         """The range the return from any state falls in, for a value head with fixed support."""
-        # Hieroglyph and Petroglyph each repeat an ante: 10 antes at most
-        # each of the three blinds of an ante adds its part to one end of the range
-        small, boss = self.blind, self.blind + self.boss_bonus
-        most = 20 * max(small, 0.0) + 10 * max(boss, 0.0)
-        least = 20 * min(small, 0.0) + 10 * min(boss, 0.0)
-        swing = abs(self.potential)
-        fidget = _core.CHARGED_FREE_MOVES * self.free_move
-        lost = [self.loss, self.loss + self.loss_progress]
-        lo = min(0.0, *lost) + least + min(fidget, 0.0) - swing
-        hi = max(self.win, 0.0, *lost) + most + max(fidget, 0.0) + swing
-        pad = 0.05 * (hi - lo)
-        return lo - pad, hi + pad
+        return return_bounds([self])
+
+
+def return_bounds(rewards: list[RewardSpec]) -> tuple[float, float]:
+    """The range of every return where the reward changes from one of these to another, also within a
+    run: each part at its worst, and each at its best."""
+
+    def ends(part: Callable[[RewardSpec], float]) -> tuple[float, float]:
+        # a part that isn't paid adds nothing
+        values = [0.0, *map(part, rewards)]
+        return min(values), max(values)
+
+    # Hieroglyph and Petroglyph each repeat an ante: 10 antes at most
+    # each of the three blinds of an ante adds its part to one end of the range
+    parts = [
+        (20, ends(lambda r: r.blind)),
+        (10, ends(lambda r: r.blind + r.boss_bonus)),
+        (_core.CHARGED_FREE_MOVES, ends(lambda r: r.free_move)),
+    ]
+    swing = max(abs(r.potential) for r in rewards)
+    last = [v for r in rewards for v in (r.win, r.loss, r.loss + r.loss_progress)]
+    lo = min(0.0, *last) + sum(n * worst for n, (worst, _) in parts) - swing
+    hi = max(0.0, *last) + sum(n * best for n, (_, best) in parts) + swing
+    pad = 0.05 * (hi - lo)
+    return lo - pad, hi + pad
 
 
 class RewardTemplate(StrEnum):

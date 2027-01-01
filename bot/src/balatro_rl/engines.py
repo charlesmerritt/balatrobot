@@ -220,16 +220,22 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
                 return [PickPackCard(i)]
             targets = rest.get("targets", [])
             there = 0 <= i < len(game.bot_view()["pack"]["cards"])
-            # the mod ignores targets given to a card that takes none
-            takes = there and consumable_target_info(game, "pack_cards", i)[2]
+            # the mod ignores targets given to a card that takes none, but reads them for Ankh
+            takes = there and (
+                _card(game, "pack", i).get("key") == "c_ankh"
+                or consumable_target_info(game, "pack_cards", i)[2]
+            )
             if takes and len(set(targets)) < len(targets):
                 raise Refused("a target card index is given twice", BAD_REQUEST)
         case "reroll", _ if phase == "BLIND_SELECT":
             return [RerollBoss()]
-        case "sell", {"joker": int(i), **rest} if elsewhere and not rest:
-            return [SellCard("jokers", i)]
-        case "sell", {"consumable": int(i), **rest} if elsewhere and not rest:
-            return [SellCard("consumables", i)]
+        case "sell", {**one} if elsewhere and len(one) == 1:
+            ((kind, i),) = one.items()
+            area = f"{kind}s"
+            held = game.bot_view()[area]["count"]
+            if held and not 0 <= i < held:
+                raise Refused(f"{kind} index out of range", BAD_REQUEST)
+            return [SellCard(area, i)]
         case "use", {"consumable": int(i)}:
             key = _card(game, "consumables", i).get("key")
             if not key:

@@ -733,6 +733,7 @@ class RunStore:
                 # every evaluation plays the same seeds, so none is pooled with another
                 pool = None
                 evals = stats.evaluations(lineage_games)
+                lineage_games = [g for e in evals for g in e]
                 k = len(evals[-1]) if evals else 0
             own = [g for g in lineage_games if g["run"] == name]
             tr_all = stats.trend(lineage_games, in_jackdaw)

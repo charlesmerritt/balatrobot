@@ -296,6 +296,7 @@ def test_refusals_are_the_mod_s():
         ("rearrange", {"consumables": [True, False]}, BAD_REQUEST),
         ("rearrange", {"jokers": [True, False]}, BAD_REQUEST),
         ("sell", {"joker": True}, BAD_REQUEST),
+        ("sell", {"joker": 99}, BAD_REQUEST),
         ("rearrange", {"consumables": [1, 0], "note": 1}, 0),
         ("select", {}, 0),
         ("use", {"consumable": 0, "cards": [1, 1]}, BAD_REQUEST),  # Strength
@@ -402,6 +403,7 @@ _JOKER = """
         "{" + _JOKER + '\n    target = { type = "integer" },\n  }',
         "{" + _JOKER + '\n    target={type="integer",required=true},\n  }',
         "{" + _JOKER + '\n     target = { type = "integer" },\n  }',
+        "{" + _JOKER + '\n    ["target"] = { type = "integer" },\n  }',
     ],
 )
 def test_a_schema_that_can_t_be_read_is_an_error(schema):

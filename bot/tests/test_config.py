@@ -217,6 +217,10 @@ def test_every_return_is_in_the_critics_range():
     sour = {"template": "win_only", "blind": 1.0, "boss_bonus": -3.0}
     lo, hi = build({"reward": sour}).value_range()
     assert lo <= -20.0 and hi >= 20.0
+    # a run can go on from one stage into the next: what one charges adds up with what the other does
+    costly = {"reward": {"template": "win_only", "free_move": -1.0}}
+    stages = [{"until": 10_000_000}, {"reward": {"loss": -300.0, "free_move": 0.0}}]
+    assert build({**costly, "stage": stages}).value_range()[0] <= -600.0
 
 
 def test_the_default_reward_pays_for_blinds_to_the_end():

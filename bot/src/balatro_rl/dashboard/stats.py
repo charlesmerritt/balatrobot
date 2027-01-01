@@ -11,6 +11,7 @@ import math
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from statistics import mean, median
+from typing import Any
 
 Z = 1.96
 BOSS_FREE = ("Small Blind", "Big Blind")
@@ -32,15 +33,20 @@ def wilson(k: int, n: int, z: float = Z) -> tuple[float, float]:
 
 
 def evaluations(games: list[dict]) -> list[list[dict]]:
-    """The games of each evaluation, in order. Its games are written at one time. A run that went on from an
-    older checkpoint can come to the same version again: then the later evaluation counts."""
+    """The games of each evaluation, in the order of `games`. Its games are written at one time. A run that
+    went on from an older checkpoint evaluates the same versions again: what it had played from there on
+    before is of weights that are gone, and doesn't count."""
     found: dict[tuple, list[dict]] = {}
     for g in games:
-        key = (g.get("run"), g.get("version"))
-        if key in found and found[key][-1].get("ts") != g.get("ts"):
-            del found[key]  # so that the later one also comes later
-        found.setdefault(key, []).append(g)
-    return list(found.values())
+        found.setdefault((g.get("run"), g.get("version"), g.get("ts")), []).append(g)
+    first_again: dict[Any, int] = {}
+    gone = set()
+    for run, version, ts in reversed(sorted(found, key=lambda k: k[2] or 0)):
+        if isinstance(version, int):
+            if version >= first_again.get(run, version + 1):
+                gone.add((run, version, ts))
+            first_again[run] = min(version, first_again.get(run, version))
+    return [e for k, e in found.items() if k not in gone]
 
 
 def _pools(games: list[dict], k: int | None) -> list[list[dict]]:
@@ -159,7 +165,7 @@ def compare(games: list[dict], k: int | None) -> dict | None:
             (before[g["seed"]], bool(g["won"])) for g in b if g.get("seed") in before
         ]
         var -= 2 * sum((x - pa) * (y - pb) for x, y in both) / (na * nb)
-    half = Z * math.sqrt(var)
+    half = Z * math.sqrt(max(var, 0.0))  # rounding can take it just below
     return {
         "k": nb,
         "k_first": na,

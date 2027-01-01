@@ -41,6 +41,7 @@ from balatro_rl.templates import (
     UpdateSpec,
     ValueSpec,
     override,
+    return_bounds,
     to_plain,
 )
 
@@ -103,8 +104,7 @@ class Experiment:
 
     def value_range(self) -> tuple[float, float]:
         """The returns any stage can give."""
-        bounds = [s.reward.return_bounds() for s in self.stages]
-        return min(lo for lo, _ in bounds), max(hi for _, hi in bounds)
+        return return_bounds([s.reward for s in self.stages])
 
     def env_spec(self, stage: Stage) -> str:
         """The JSON the environment is built from (`EnvSpec` in rust/src/env.rs)."""

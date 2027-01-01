@@ -412,9 +412,16 @@ def test_two_evaluations_are_compared_game_by_game():
         (100, 1.0),
         (100, 3.0),
     ]
-    # back to version 1 after version 2: the last evaluation is the one of version 1
-    back = stats.evaluations(first + last + played(1, 3.0, lambda i: False))
-    assert [e[0]["version"] for e in back] == [2, 1]
+    # back to version 1 after version 2, whose weights are gone: in any order, as the page sorts by progress
+    back = played(1, 3.0, lambda i: False)
+    for games in (first + last + back, first + back + last):
+        assert [(e[0]["version"], e[0]["ts"]) for e in stats.evaluations(games)] == [
+            (1, 3.0)
+        ]
+    # the same games won twice: no difference, and no error from rounding
+    same = [played(v, v, lambda i: i < 16)[:40] for v in (1, 2)]
+    cmp = stats.compare(same[0] + same[1], None)
+    assert cmp and cmp["lo"] == pytest.approx(0, abs=1e-6) == cmp["hi"]
     # a child that plays on past its parent's seeds: what they share still pairs up
     child = [*last, *({**g, "seed": f"T{g['seed']}"} for g in last)]
     cmp, apart = (

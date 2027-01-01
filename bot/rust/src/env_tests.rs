@@ -12,6 +12,22 @@ const REWARD: RewardSpec = RewardSpec {
     potential: 0.0,
 };
 
+/// Cerulean Bell's hold on a hand card: marked and selected.
+fn force(env: &mut SingleEnv, i: usize) {
+    let card = env.game.gs.areas.hand_mut().into_at(i);
+    card.ability.forced_selection = true;
+    let id = card.sort_id;
+    env.game.rt.highlighted.push(id);
+}
+
+/// Deal from the top of the draw pile until the hand holds `n` cards.
+fn deal_up_to(env: &mut SingleEnv, n: usize) {
+    while env.game.gs.areas.hand().len() < n {
+        let card = env.game.gs.areas.remove(AreaId::Deck, 0);
+        env.game.gs.areas.push(AreaId::Hand, card);
+    }
+}
+
 fn spec(legality: Legality, skip_forced: bool) -> EnvSpec {
     EnvSpec {
         decks: vec!["b_checkered".into(), "b_ghost".into(), "b_red".into()],
@@ -288,22 +304,22 @@ fn sorted_alike(env: &mut SingleEnv, seed: u64) -> usize {
                 k @ (7 | 8) => sorts[k - 7],
                 k => ACT_SWAP_HAND_RIGHT_START + k,
             };
-            states.push((b, id));
             // one that isn't offered changes nothing
-            env.step(id);
+            let sorts = !env.step(id).refused && sorts.contains(&id);
+            states.push((b, sorts));
         }
         if again == 0 {
             seen = states;
         } else {
             let mut sorted = false;
-            for ((x, id), (y, _)) in seen.iter().zip(&states) {
+            for ((x, sorts), (y, _)) in seen.iter().zip(&states) {
                 let (x, y) = (x.all(), y.all());
                 if x.0 != y.0 || x.1 != y.1 {
                     break;
                 }
                 assert!(x.2 == y.2, "the moves tell what a sort did");
                 compared += usize::from(sorted);
-                sorted |= sorts.contains(id);
+                sorted |= sorts;
             }
         }
         env.game = kept.0.clone();
@@ -721,7 +737,7 @@ fn a_sort_does_not_tell_forced_stones_apart() {
             }
             card.base = Some(base);
             card.set_ability(jackdaw_data::centers::M_STONE, 0.0);
-            card.ability.forced_selection = true;
+            force(&mut env, i);
         }
         env.clear_free_moves();
         let ids = env.game.gs.areas.ids(AreaId::Hand).to_vec();
@@ -761,15 +777,12 @@ fn a_forced_card_can_always_come_back() {
     let stones = |n: usize, forced: usize| {
         let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
         env.step(ACT_SELECT_BLIND);
-        while env.game.gs.areas.hand().len() < n {
-            let card = env.game.gs.areas.remove(AreaId::Deck, 0);
-            env.game.gs.areas.push(AreaId::Hand, card);
-        }
+        deal_up_to(&mut env, n);
         for i in 0..n {
             let card = env.game.gs.areas.hand_mut().into_at(i);
             card.set_ability(jackdaw_data::centers::M_STONE, 0.0);
-            card.ability.forced_selection = i == forced;
         }
+        force(&mut env, forced);
         env.clear_free_moves();
         env
     };
@@ -812,17 +825,8 @@ fn a_forced_card_is_always_among_the_targets() {
     env.step(ACT_SELECT_BLIND);
     let op = serde_json::json!({"op": "add", "key": "c_strength"});
     env.game.apply_setup_op(&op).unwrap();
-    while env.game.gs.areas.hand().len() < 17 {
-        let card = env.game.gs.areas.remove(AreaId::Deck, 0);
-        env.game.gs.areas.push(AreaId::Hand, card);
-    }
-    env.game
-        .gs
-        .areas
-        .hand_mut()
-        .into_at(16)
-        .ability
-        .forced_selection = true;
+    deal_up_to(&mut env, 17);
+    force(&mut env, 16);
     env.clear_free_moves();
     let used = env.game.gs.areas.consumables().len() - 1;
     env.free_moves_used = env.spec.max_free_moves;
@@ -853,8 +857,8 @@ fn aura_is_not_offered_for_a_forced_card_it_refuses() {
         (foil, Facing::Front, 0),
         (None, Facing::Back, 0),
     ] {
+        force(&mut env, 2);
         let card = env.game.gs.areas.hand_mut().into_at(2);
-        card.ability.forced_selection = true;
         (card.edition, card.facing) = (edition, facing);
         env.clear_free_moves();
         env.write_action_mask(&mut mask);
@@ -971,13 +975,9 @@ fn every_forced_card_is_in_every_play() {
             let op = serde_json::json!({"op": "add", "key": key});
             env.game.apply_setup_op(&op).unwrap();
         }
-        while env.game.gs.areas.hand().len() < n {
-            let card = env.game.gs.areas.remove(AreaId::Deck, 0);
-            env.game.gs.areas.push(AreaId::Hand, card);
-        }
+        deal_up_to(&mut env, n);
         for &i in forced {
-            let card = env.game.gs.areas.hand_mut().into_at(i);
-            card.ability.forced_selection = true;
+            force(&mut env, i);
         }
         env.clear_free_moves();
         env
@@ -1021,12 +1021,8 @@ fn every_forced_card_is_in_every_play() {
 fn the_last_swap_is_no_detour_while_moves_are_free() {
     let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
     env.step(ACT_SELECT_BLIND);
-    while env.game.gs.areas.hand().len() < 18 {
-        let card = env.game.gs.areas.remove(AreaId::Deck, 0);
-        env.game.gs.areas.push(AreaId::Hand, card);
-    }
-    let card = env.game.gs.areas.hand_mut().into_at(17);
-    card.ability.forced_selection = true;
+    deal_up_to(&mut env, 18);
+    force(&mut env, 17);
     env.clear_free_moves();
     let before = env.game.gs.areas.ids(AreaId::Hand).to_vec();
     assert!(!env.step(ACT_SWAP_HAND_RIGHT_START + 14).refused);
@@ -1049,4 +1045,118 @@ fn a_sort_takes_no_swap_away() {
     assert!(!env.step(ACT_SWAP_HAND_RIGHT_START).refused);
     assert!(!env.step(ACT_SORT_HAND_SUIT).refused);
     assert!(!env.step(ACT_SWAP_HAND_RIGHT_START).refused);
+}
+
+/// Cryptid's copies of Cerulean Bell's card are marked, which the player can't see, and not selected.
+/// A card that looks like them may have had another suit first, which a sort goes by.
+#[test]
+fn a_marked_copy_is_a_card_like_any_other() {
+    let front = |id: u8, suit: Suit| {
+        (0..52)
+            .map(|k| set_base(None, CardId(k), true))
+            .find(|b| b.value.id() == id && b.suit == suit)
+            .unwrap()
+    };
+    let seen = |first: Suit, before: Suit| {
+        let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+        env.step(ACT_SELECT_BLIND);
+        for key in ["c_devil", "c_cryptid"] {
+            let op = serde_json::json!({"op": "add", "key": key});
+            env.game.apply_setup_op(&op).unwrap();
+        }
+        deal_up_to(&mut env, 10);
+        for i in 0..10 {
+            let mut base = front(7 + (i as u8) / 2, [Suit::Hearts, Suit::Spades][i % 2]);
+            if i < 2 {
+                base = front(2, Suit::Clubs);
+                base.suit_nominal_original = front(2, [first, before][i]).suit_nominal_original;
+            }
+            let card = env.game.gs.areas.hand_mut().into_at(i);
+            card.base = Some(base);
+            (card.edition, card.seal) = (None, None);
+        }
+        // the face of every card in the draw pile is the same for both
+        for i in 0..env.game.gs.areas.deck().len() {
+            env.game.gs.areas.deck_mut().into_at(i).base = Some(front(9, Suit::Clubs));
+        }
+        force(&mut env, 0);
+        env.clear_free_moves();
+        let n = env.game.gs.areas.consumables().len();
+        assert!(!env.step(ACT_USE_CONSUMABLE_START + n - 1).refused);
+        assert!(!env.step(ACT_CONFIRM_TARGET).refused);
+        assert_eq!(env.game.gs.areas.hand().len(), 12);
+        assert_eq!(env.forced_cards(), [0]);
+        let mut b = Buffers::new();
+        b.write(&mut env);
+        // its own card alone is a play, and a target for The Devil
+        let alone = SUBSETS.iter().position(|e| e.bitmask == 1).unwrap();
+        assert_eq!(b.mask[ACT_PLAY_START + alone], 1);
+        assert_eq!(b.mask[ACT_USE_CONSUMABLE_START + n - 2], 1);
+
+        assert!(!env.step(ACT_SORT_HAND_RANK).refused);
+        let hand = env.game.gs.areas.hand();
+        let order: Vec<f64> = hand
+            .iter()
+            .map(|c| c.base.unwrap().suit_nominal_original)
+            .collect();
+        b.write(&mut env);
+        (b.all(), order, env.forced_cards())
+    };
+    let (hearts, diamonds) = (
+        seen(Suit::Spades, Suit::Hearts),
+        seen(Suit::Spades, Suit::Diamonds),
+    );
+    let at = |o: &[f64], suit: Suit| o.iter().position(|&x| x == suit.nominal_original());
+    let hearts_at = at(&hearts.1[8..], Suit::Hearts);
+    assert!(
+        hearts_at != at(&diamonds.1[8..], Suit::Diamonds),
+        "the sort did the same to both"
+    );
+    assert!(hearts.0 == diamonds.0 && hearts.2 == [8]);
+    // where the copies come before the card that is held, jackdaw asks for one of them: the first card
+    // that looks like them, which isn't one
+    assert_eq!(seen(Suit::Diamonds, Suit::Hearts).2, [8, 11]);
+}
+
+/// Every other order tried, and the forced card beyond the last swap: that swap brings it back.
+#[test]
+fn a_far_forced_card_comes_back_when_nothing_else_is_left() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+    env.step(ACT_SELECT_BLIND);
+    deal_up_to(&mut env, 18);
+    force(&mut env, 17);
+    env.clear_free_moves();
+    let (jokers, mut names) = env.order_ids();
+    for i in 0..MAX_HAND_SWAPS {
+        names.swap(i, i + 1);
+        env.visited_orders.push(order_hash(&jokers, &names));
+        names.swap(i, i + 1);
+    }
+    let mut mask = [0u8; ACTION_DIM];
+    env.write_action_mask(&mut mask);
+    let last = ACT_SWAP_HAND_RIGHT_START + MAX_HAND_SWAPS - 1;
+    assert_eq!(mask[last], 1);
+    assert!(!env.step(last).refused);
+    assert_eq!(env.forced_cards(), [16]);
+}
+
+/// Only the first cards of a big hand can be chosen, so one past them that Aura takes is no target.
+#[test]
+fn aura_needs_its_card_within_reach() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+    env.step(ACT_SELECT_BLIND);
+    let op = serde_json::json!({"op": "add", "key": "c_aura"});
+    env.game.apply_setup_op(&op).unwrap();
+    let aura = ACT_USE_CONSUMABLE_START + env.game.gs.areas.consumables().len() - 1;
+    deal_up_to(&mut env, 17);
+    let mut mask = [0u8; ACTION_DIM];
+    for (up, offered) in [(16, 0), (15, 1)] {
+        for i in 0..17 {
+            let card = env.game.gs.areas.hand_mut().into_at(i);
+            card.facing = [Facing::Back, Facing::Front][usize::from(i == up)];
+        }
+        env.clear_free_moves();
+        env.write_action_mask(&mut mask);
+        assert_eq!(mask[aura], offered);
+    }
 }
