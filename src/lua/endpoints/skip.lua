@@ -67,14 +67,9 @@ return {
       end,
     }))
 
-    local function tag_lock_held()
-      for k, v in pairs(G.CONTROLLER.locks) do
-        if type(k) == "number" and v then
-          return true
-        end
-      end
-      return false
-    end
+    local pack_opened = BB_BOOSTER.once_settled(function()
+      return BB_BOOSTER.just_opened(nil, nil)
+    end)
 
     -- Not blocking: the events that open a tag's booster are queued after this one.
     G.E_MANAGER:add_event(Event({
@@ -83,12 +78,12 @@ return {
       func = function()
         -- skip_blind itself holds a lock for 2.5 s of game time, in which the game takes no
         -- consumable: a `use` sent before it ends would be refused.
-        if not tags_applied or tag_lock_held() or G.CONTROLLER.locks.skip_blind then
+        if not tags_applied or BB_BOOSTER.tag_applying() or G.CONTROLLER.locks.skip_blind then
           return false
         end
         local done
         if G.STATE == G.STATES.SMODS_BOOSTER_OPENED then
-          done = BB_BOOSTER.just_opened(nil, nil)
+          done = pack_opened()
         else
           local blinds = BB_GAMESTATE.get_blinds_info()
           done = G.STATE == G.STATES.BLIND_SELECT

@@ -72,6 +72,22 @@ def hold_run(runs: Path, name: str) -> IO:
     return lock
 
 
+def _last_time(path: Path) -> float:
+    """When the last record of a file was written; 0 if there is none that says."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, path.stat().st_size - 1_000_000))
+            lines = f.read().splitlines()
+    except OSError:
+        return 0.0
+    for line in reversed(lines):
+        try:
+            return float(json.loads(line)["ts"])
+        except (ValueError, KeyError, TypeError):
+            continue
+    return 0.0
+
+
 class RunLog:
     def __init__(self, runs: Path, exp: Experiment, study: str | None = None) -> None:
         self.name = exp.name
@@ -79,11 +95,14 @@ class RunLog:
         self.games = runs / "eval" / f"rl_{exp.name}_eval.jsonl"
         self.study = study
         self.started, self.born = time.time(), process_born(os.getpid())
-        self._last = 0.0
+        self._last: float | None = None
 
     def _now(self) -> float:
         """The time, to a thousandth and later than every one before: what comes after an event in the
-        files then also does by its time."""
+        files then also does by its time, whatever the clock did while the run stood still."""
+        if self._last is None:
+            files = ("events.jsonl", "metrics.jsonl", "eval.jsonl")
+            self._last = max(_last_time(self.dir / f) for f in files)
         self._last = max(round(time.time(), 3), round(self._last + 0.001, 3))
         return self._last
 

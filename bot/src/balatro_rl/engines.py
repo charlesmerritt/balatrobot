@@ -11,6 +11,7 @@ training (`Legality::Balatrobot` in `rust/src/env.rs`), in play and in the parit
 
 from __future__ import annotations
 
+import itertools
 import json
 import time
 from collections import Counter
@@ -160,18 +161,29 @@ def _marked(game: Game) -> list[int]:
 def _held(game: Game) -> list[int]:
     """The hand cards that Cerulean Bell keeps selected: its card, and a card that Death made a copy of it.
     A Cryptid copy carries the mark without being selected. With none selected, the game selects the first."""
+    return _shown(game) or _marked(game)[:1]
+
+
+def _shown(game: Game) -> list[int]:
+    """The marked cards that jackdaw shows as selected."""
     marked = _marked(game)
-    if not marked:
-        return []
-    shown = game.bot_view()["hand"]["cards"]
-    return [i for i in marked if (shown[i]["state"] or {}).get("highlight")] or marked[
-        :1
-    ]
+    cards = game.bot_view()["hand"]["cards"] if marked else []
+    return [i for i in marked if (cards[i]["state"] or {}).get("highlight")]
 
 
 def _ids(game: Game, which: Callable[[Game], list[int]]) -> set[int]:
     hand = game.to_dict()["areas"]["hand"]
     return {hand[i]["sort_id"] for i in which(game)}
+
+
+def _selected(game: Game, params: str) -> set[int]:
+    """Under Cerulean Bell, the cards selected when a consumable is used: those held, and its targets."""
+    if not _marked(game):
+        return set()
+    cards = (json.loads(params) or {}).get("cards") or []
+    hand = game.to_dict()["areas"]["hand"]
+    given = {i for i in cards if isinstance(i, int) and 0 <= i < len(hand)}
+    return _ids(game, _held) | {hand[i]["sort_id"] for i in given}
 
 
 def _swaps(order: list[int]) -> list[Any]:
@@ -382,7 +394,7 @@ class Session:
 
     def call(self, method: str, params: str) -> tuple[bool, str]:
         run = self._inner.game() if method == "use" else None
-        before = _ids(Game(run), _held) if run is not None else set()
+        before = _selected(Game(run), params) if run is not None else set()
         out = self._added(method, params)
         if out is None:
             ok, text = self._inner.call(method, params)
@@ -391,17 +403,17 @@ class Session:
             ok, text = self._inner.call("gamestate", "{}")
         else:
             return out
-        if ok and len(before) > 1 and self._select_again(before):
+        if ok and before and self._select_again(before):
             return self._inner.call("gamestate", "{}")
         return ok, text
 
     def _select_again(self, before: set[int]) -> bool:
-        """After a consumable without targets jackdaw shows one of two cards that Cerulean Bell holds
-        selected, Balatro both. Replacing the state by itself selects every marked card."""
+        """Cards that Cerulean Bell marked stay selected in Balatro once they are. jackdaw selects the first
+        of them alone for a consumable without targets, and none when that one is destroyed. Replacing the
+        state by itself selects every marked card, so a copy that Cryptid left unselected rules it out."""
         game = Game(self._inner.game())
         marked = _ids(game, _marked)
-        # a copy made by Cryptid carries the mark and isn't selected
-        if not marked <= before or marked == _ids(game, _held):
+        if not marked <= before or marked == _ids(game, _shown):
             return False
         game.replace_state(game.to_dict())
         self._inner = _core.BotSession.from_game(game._g, *self._options)
@@ -471,6 +483,17 @@ def refusal(game: Game, action: Any) -> str | None:
     return None if ok else json.loads(text)["message"]
 
 
+def _with(game: Game, consumable: int, held: list[int]) -> UseConsumable | None:
+    """A use of the consumable on the held cards and as few others as it takes, or None."""
+    others = [i for i in range(len(game.to_dict()["areas"]["hand"])) if i not in held]
+    for more in range(3):  # no consumable takes more than three cards
+        for added in itertools.combinations(others, more):
+            action = UseConsumable(consumable, tuple(sorted([*held, *added])))
+            if refusal(game, action) is None:
+                return action
+    return None
+
+
 def possible_actions(game: Game) -> list[tuple[Any, str | None]]:
     """The moves the game allows here, each with why the API can't make it, or None."""
     known = set(game.legal_actions(Legality.BALATROBOT))
@@ -482,8 +505,8 @@ def possible_actions(game: Game) -> list[tuple[Any, str | None]]:
             held = _held(game) if held is None else held
             if not set(held) <= set(a.target_indices):
                 # jackdaw's example leaves out a card that can't be deselected
-                a, trusted = UseConsumable(a.card_index, tuple(held)), False
-                if refusal(game, a) is not None:
+                a, trusted = _with(game, a.card_index, held), True
+                if a is None:
                     continue
         out.append((a, None if trusted else refusal(game, a)))
     return out

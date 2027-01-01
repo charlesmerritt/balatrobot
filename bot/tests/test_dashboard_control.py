@@ -260,6 +260,9 @@ def test_reasoning_rounds(runs, monkeypatch):  # noqa: F811
         "child"
     )  # the next round sees the previous one, so it can build on it
     assert "buy more mult" in calls[1][2]["messages"][1]["content"]
+    # a game that ended just before a round began is none of the new ones
+    done = adv.rounds("child")[-1]
+    assert done["games_until"] == 0 and done["games_total"] == 10
     # going back to an older checkpoint throws games away: what is played then is new
     now, played = time.time(), runs / "eval" / "rl_child_eval.jsonl"
     before = [json.loads(line) for line in played.read_text().splitlines()]

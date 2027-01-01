@@ -8,6 +8,11 @@
 -- the booster before that event runs crashes the game (card.lua: booster_obj
 -- is nil), so nothing may answer or act on an opened pack before its cards
 -- exist.
+--
+-- The cards and the state are not all: the game sets STATE_COMPLETE before it
+-- deals the hand, other effects of the opening (Hallucination) run beside it,
+-- and a tag can open the next pack as one closes. All of them are events, so
+-- what is ready is answered once the game has run them (`once_settled`).
 
 local M = {}
 
@@ -60,6 +65,57 @@ function M.populated()
     and G.pack_cards ~= nil
     and not G.pack_cards.REMOVED
     and #G.pack_cards.cards > 0
+end
+
+---Whether a tag is being applied: each holds a lock under its number.
+---@return boolean
+function M.tag_applying()
+  for key, held in pairs(G.CONTROLLER.locks) do
+    if type(key) == "number" and held then
+      return true
+    end
+  end
+  return false
+end
+
+---Whether the game has run what it began: no event is left that others wait
+---for, and no tag is being applied.
+---@return boolean
+function M.settled()
+  for _, event in ipairs(G.E_MANAGER.queues.base) do
+    if event.blocking and not event.complete then
+      return false
+    end
+  end
+  return not M.tag_applying()
+end
+
+---A check that holds once `ready` does and the game has settled. Should it
+---never settle, `ready` is enough when it has held for 10 s.
+---@param ready fun(): boolean
+---@return fun(): boolean
+function M.once_settled(ready)
+  local since = nil
+  return function()
+    if not ready() then
+      since = nil
+      return false
+    end
+    since = since or G.TIMERS.REAL
+    return M.settled() or G.TIMERS.REAL - since >= 10
+  end
+end
+
+---An opened booster that can be acted on: its cards are there, and its hand, if
+---it deals one, has been dealt. Immolate may have destroyed some or all of that
+---hand since, which shows if this API opened the booster or a card was picked.
+---@return boolean
+function M.ready()
+  if not M.populated() then
+    return false
+  end
+  local opened = SMODS.OPENED_BOOSTER
+  return not M.draws_hand(opened) or opened.bb_dealt or #G.pack_cards.cards < M.size(opened) or M.hand_dealt()
 end
 
 ---A booster just opened, with all of its cards and, if it deals one, its hand.

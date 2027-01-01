@@ -87,25 +87,25 @@ endpoint = {
     sendDebugMessage("Init pack()", "BB.ENDPOINTS")
 
     -- A booster opened by a tag or a purchase creates its cards ~1.3 s after
-    -- opening; acting on it before then crashes the game (utils/booster.lua).
-    -- Wait for them, then handle the request; after 10 s fall through to the
-    -- checks below, which answer with an error.
-    if not BB_BOOSTER.populated() then
-      local since = waited_since or G.TIMERS.REAL
-      if G.TIMERS.REAL - since < 10 then
-        G.E_MANAGER:add_event(Event({
-          trigger = "condition",
-          blocking = false,
-          func = function()
-            if BB_BOOSTER.populated() or G.TIMERS.REAL - since >= 10 then
-              endpoint.execute(args, send_response, since)
-              return true
-            end
-            return false
-          end,
-        }))
-        return
-      end
+    -- opening, and then deals its hand; acting on it before then crashes the
+    -- game or leaves cards behind (utils/booster.lua). Wait for both, then handle
+    -- the request. After 10 s the cards are enough: a hand that the player dealt
+    -- and destroyed in the game itself looks like one still to come.
+    local since = waited_since or G.TIMERS.REAL
+    local waited = G.TIMERS.REAL - since >= 10
+    if not waited and not (BB_BOOSTER.ready() and BB_BOOSTER.settled()) then
+      G.E_MANAGER:add_event(Event({
+        trigger = "condition",
+        blocking = false,
+        func = function()
+          if (BB_BOOSTER.ready() and BB_BOOSTER.settled()) or G.TIMERS.REAL - since >= 10 then
+            endpoint.execute(args, send_response, since)
+            return true
+          end
+          return false
+        end,
+      }))
+      return
     end
 
     -- Closing the pack returns to the state it was opened from: the shop for a
@@ -123,6 +123,12 @@ endpoint = {
         and G.STATE_COMPLETE
         and (not G.hand or #G.hand.cards == 0)
     end
+
+    -- A tag (Double Tag's copy of a Charm Tag) can open the next pack right after
+    local old_area = G.pack_cards
+    local finished = BB_BOOSTER.once_settled(function()
+      return closed() or BB_BOOSTER.just_opened(nil, old_area)
+    end)
 
     -- Validate that exactly one of card or skip is provided
     local set = 0
@@ -149,8 +155,8 @@ endpoint = {
       return
     end
 
-    -- Validate pack_cards exists
-    if not G.pack_cards or G.pack_cards.REMOVED then
+    -- Validate that the pack and its cards exist
+    if not BB_BOOSTER.populated() then
       send_response({
         message = "No pack is currently open",
         name = BB_ERROR_NAMES.INVALID_STATE,
@@ -316,6 +322,13 @@ endpoint = {
 
       local pack_choices_before = G.GAME.pack_choices or 0
 
+      local stays_open = BB_BOOSTER.once_settled(function()
+        return G.pack_cards ~= nil
+          and not G.pack_cards.REMOVED
+          and G.STATE_COMPLETE
+          and G.STATE == G.STATES.SMODS_BOOSTER_OPENED
+      end)
+
       G.FUNCS.use_card(btn)
 
       -- Wait for action to complete - check pack_choices to determine expected state
@@ -326,19 +339,14 @@ endpoint = {
           -- Check if more selections remain (mega packs decrement pack_choices)
           if pack_choices_before == 2 and G.GAME.pack_choices and G.GAME.pack_choices == 1 then
             -- Pack stays open - wait for stabilization
-            local pack_stable = G.pack_cards
-              and not G.pack_cards.REMOVED
-              and G.STATE_COMPLETE
-              and G.STATE == G.STATES.SMODS_BOOSTER_OPENED
-
-            if pack_stable then
+            if stays_open() then
               sendDebugMessage("Return pack() after selection (more choices remain)", "BB.ENDPOINTS")
               send_response(BB_GAMESTATE.get_gamestate())
               return true
             end
           else
-            -- Pack closes - wait until it is closed (see closed above)
-            if closed() then
+            -- Pack closes - wait until it is closed (see finished above)
+            if finished() then
               sendDebugMessage("Return pack() after selection", "BB.ENDPOINTS")
               send_response(BB_GAMESTATE.get_gamestate())
               return true
@@ -362,7 +370,7 @@ endpoint = {
         trigger = "condition",
         blocking = false,
         func = function()
-          if closed() then
+          if finished() then
             sendDebugMessage("Return pack() after skip", "BB.ENDPOINTS")
             send_response(BB_GAMESTATE.get_gamestate())
             return true
@@ -374,69 +382,20 @@ endpoint = {
       return
     end
 
-    -- Wait for hand cards to load for packs that deal one (Arcana and Spectral).
-    -- That is a property of the booster (SMODS.Booster.draw_hand), not of the
-    -- cards inside it: a Celestial Pack can hold Black Hole, whose set is Spectral.
-    local opened = SMODS.OPENED_BOOSTER
-    local needs_hand = opened and opened.config and opened.config.center and opened.config.center.draw_hand == true
-      or false
-
-    if needs_hand then
-      -- Wait for hand cards to be fully loaded and positioned
-      local asked_at = G.TIMERS.REAL
-      G.E_MANAGER:add_event(Event({
-        trigger = "condition",
-        blocking = false,
-        func = function()
-          -- Wait for state transition to complete (ensures hand is fully dealt)
-          if not G.STATE_COMPLETE then
-            return false
-          end
-
-          if not (G.hand and not G.hand.REMOVED and G.hand.cards and G.hand.T and G.hand.T.x) then
-            return false
-          end
-
-          -- Wait for the hand to be dealt. Immolate, from the pack or from the consumables, may have
-          -- destroyed some or all of its cards since: then the pick has to do with what is left. A hand
-          -- dealt and destroyed before the first request looks like one still to come, so 10 s are enough.
-          local dealt = opened.bb_dealt or #G.pack_cards.cards < BB_BOOSTER.size(opened) or BB_BOOSTER.hand_dealt()
-          local needed = 1
-          for _, target_idx in ipairs(args.targets or {}) do
-            needed = math.max(needed, target_idx + 1) -- 0-based to 1-based
-          end
-          if not dealt and #G.hand.cards < needed and G.TIMERS.REAL - asked_at < 10 then
-            return false
-          end
-
-          -- Cards are positioned a moment after they are dealt
-          local first = G.hand.cards[1]
-          if first and not (first.T and first.T.x) then
-            return false
-          end
-
-          -- Validate target index is in range if targets are provided
-          if args.targets then
-            for _, target_idx in ipairs(args.targets) do
-              local hand_pos = target_idx + 1
-              if not G.hand.cards[hand_pos] then
-                send_response({
-                  message = "Target card index out of range. Index: " .. target_idx .. ", Hand size: " .. #G.hand.cards,
-                  name = BB_ERROR_NAMES.BAD_REQUEST,
-                })
-                return true
-              end
-            end
-          end
-
-          return select_card()
-        end,
-      }))
-      return
-    else
-      -- Handle card selection for packs that don't need hand (e.g., Buffoon, Celestial, Standard)
-      select_card()
+    -- Validate target index is in range if targets are provided
+    local targets = BB_BOOSTER.draws_hand(SMODS.OPENED_BOOSTER) and args.targets or {}
+    for _, target_idx in ipairs(targets) do
+      if not (G.hand and G.hand.cards and G.hand.cards[target_idx + 1]) then
+        local hand_size = G.hand and G.hand.cards and #G.hand.cards or 0
+        send_response({
+          message = "Target card index out of range. Index: " .. target_idx .. ", Hand size: " .. hand_size,
+          name = BB_ERROR_NAMES.BAD_REQUEST,
+        })
+        return
+      end
     end
+
+    select_card()
   end,
 }
 

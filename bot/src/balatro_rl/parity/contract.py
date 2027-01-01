@@ -21,12 +21,13 @@ from balatro_rl.engines import ADDED
 ENDPOINTS = Path(__file__).resolve().parents[4] / "src/lua/endpoints"
 OPENRPC = ENDPOINTS.parent / "utils/openrpc.json"
 
-_NAME = re.compile(r'^  name = "(\w+)"', re.M)
+_NAME = re.compile(r"""^  name = ["'](\w+)["']""", re.M)
 _STATES = re.compile(r"^  requires_state = (nil|\{.*?\})", re.M | re.S)
 _SCHEMA = re.compile(r"^  schema = \{(.*?)^  \},", re.M | re.S)
 _PARAM = re.compile(r"^    (\w+) = \{(.*?)^    \},", re.M | re.S)
 _FIELD = re.compile(r"^      (type|items) = [\"'](\w+)[\"']", re.M)
 _TEXT = re.compile(r'"(?:\\.|[^"\\\n])*"' "|" r"'(?:\\.|[^'\\\n])*'")
+_WORDS = re.compile(_TEXT.pattern + r"|--[^\n]*")
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,8 @@ class Difference:
 
 def read_endpoint(lua: str) -> dict[str, Any]:
     """What an endpoint file declares: name, parameters, and the states it answers in."""
-    code = re.sub(r"--[^\n]*", "", lua)
+    # without comments; two dashes inside a text begin none
+    code = _WORDS.sub(lambda m: "" if m[0].startswith("--") else m[0], lua)
     name = _NAME.search(code)
     states = _STATES.search(code)
     if name is None or states is None:

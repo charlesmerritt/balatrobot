@@ -231,6 +231,9 @@ return {
     -- UI builds a new area, G.pack_cards is the previous pack's.
     local live_pack = args.pack and G.shop_booster.cards[pos] or nil
     local old_pack_area = G.pack_cards
+    local pack_opened = BB_BOOSTER.once_settled(function()
+      return BB_BOOSTER.just_opened(live_pack, old_pack_area)
+    end)
 
     -- Use appropriate function: use_card for vouchers, buy_from_shop for others
     if args.voucher or args.pack then
@@ -322,7 +325,7 @@ return {
           end
         elseif args.pack then
           local money_deducted = (G.GAME.dollars == initial_money - charged())
-          done = money_deducted and BB_BOOSTER.just_opened(live_pack, old_pack_area)
+          done = money_deducted and pack_opened()
         end
 
         if done then

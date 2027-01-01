@@ -9,6 +9,9 @@ from balatro_rl.engines import (
     Jackdaw,
     Lockstep,
     Session,
+    _held,
+    _marked,
+    _shown,
     legal_actions,
     request_for,
 )
@@ -461,6 +464,61 @@ def test_death_s_copy_of_cerulean_bell_s_card_stays_selected():
             assert use(1) == [3, 5]
 
 
+def _under_bell(marked: int, *keys: str) -> Session:
+    """A hand with one card that Cerulean Bell holds selected, and these consumables."""
+    jackdaw = Jackdaw()
+    jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": "TEST123"})
+    jackdaw.handle("select", {})
+    game = jackdaw.game
+    assert game
+    snapshot = game.to_dict()
+    snapshot["game"]["consumable_slots"] = len(keys)
+    snapshot["areas"]["hand"][marked]["ability"]["forced_selection"] = True
+    game.replace_state(snapshot)
+    session = Session.from_game(game._g)
+    for method, params in cases._add(*keys):
+        assert session.call(method, json.dumps(params))[0]
+    return session
+
+
+def _use(session: Session, consumable: int, *cards: int) -> list[int]:
+    """Use a consumable; the hand cards shown as selected after it."""
+    given = {"cards": list(cards)} if cards else {}
+    asked = json.dumps({"consumable": consumable, **given})
+    ok, text = session.call("use", asked)
+    assert ok, text
+    return _shown(Game(session.game()))
+
+
+def test_the_card_that_is_left_of_two_selected_ones_stays_selected():
+    session = _under_bell(5, "c_death", "c_hanged_man", "c_hermit")
+    assert _use(session, 0, 3, 5) == [3, 5]
+    # The Hanged Man takes up to two cards, and both are held: what it leaves is none of them
+    assert not session.check("use", json.dumps({"consumable": 0, "cards": [3]}))[0]
+    game = Game(session.game())
+    snapshot = game.to_dict()
+    del snapshot["areas"]["hand"][3]
+    game.replace_state(snapshot)
+    left = Session.from_game(game._g)
+    assert _use(left, 1) == [4]
+
+
+def test_a_copy_that_cryptid_left_unselected_stays_so():
+    session = _under_bell(3, "c_cryptid", "c_hermit", "c_death")
+    assert _use(session, 0, 3) == [3]
+    run = Game(session.game())
+    assert len(_marked(run)) == 3 and _use(session, 0) == [3]
+    # a copy in front of the selected card: Death still takes that one and another
+    last = len(run.to_dict()["areas"]["hand"]) - 1
+    order = json.dumps({"hand": [last, *range(last)]})
+    assert session.call("rearrange", order)[0]
+    moved = Game(session.game())
+    held = _held(moved)
+    assert held == [4]
+    death = [a for a in legal_actions(moved) if type(a) is UseConsumable]
+    assert death and all(4 in a.target_indices for a in death)
+
+
 def test_an_added_request_keeps_the_session(tmp_path):
     """Where it may save, and the moves it offers."""
     jackdaw = Jackdaw(fs_root=tmp_path)
@@ -501,6 +559,18 @@ def test_a_schema_that_can_t_be_read_is_an_error(schema):
         contract.read_endpoint(lua % schema)
     plain = contract.read_endpoint(lua % ("{" + _JOKER + "\n  }"))
     assert plain["params"] == {"joker": {"type": "integer", "required": False}}
+    quoted = lua.replace('"sell"', "'sell'") % ("{" + _JOKER + "\n  }")
+    assert contract.read_endpoint(quoted)["name"] == "sell"
+    dashes = "      description = 'x -- note', required = true,\n    },"
+    dashed = contract.read_endpoint(
+        lua
+        % (
+            "{"
+            + _JOKER.replace("required = false,", "").replace("    },", dashes)
+            + "\n  }"
+        )
+    )
+    assert dashed["params"]["joker"]["required"]
     told = _JOKER.replace(
         "    },", "      description = '[old] required = true',\n    },"
     )

@@ -256,7 +256,8 @@ class Advisor:
         seen = 0
         if last is not None:
             # a run that went back to an older checkpoint has lost some of the games counted then
-            left = sum(1 for g in games if (g.get("ts") or 0) <= (last.get("ts") or 0))
+            until = last.get("games_until") or last.get("ts") or 0
+            left = sum(1 for g in games if (g.get("ts") or 0) <= until)
             seen = min(last.get("games_total", 0), left)
         with self.lock:
             pend = dict(self.pending[name]) if name in self.pending else None
@@ -334,9 +335,12 @@ class Advisor:
         try:
             snap = self.store.snapshot(name)
             prompt = build_prompt(snap, self.rounds(name))
+            seen = self.store.outcomes(name)
             rec.update(
                 prompt=prompt,
-                games_total=len(self.store.outcomes(name)),
+                games_total=len(seen),
+                # the newest of them: a later one is new, also after a rollback
+                games_until=max((g.get("ts") or 0 for g in seen), default=0),
                 version=snap.get("version"),
                 verdict=(snap.get("learning") or {}).get("verdict", {}).get("text"),
             )
