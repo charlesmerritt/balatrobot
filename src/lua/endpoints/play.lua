@@ -75,6 +75,16 @@ return {
     local card_str = BB_LOGGER.format_playing_cards(G.hand.cards, args.cards)
     sendDebugMessage(string.format("Playing %d cards: %s", #args.cards, card_str), "BB.ENDPOINTS")
 
+    -- cash_out leaves the last round's button behind in G.I.UIBOX: only a new one says that this
+    -- round's rewards are counted.
+    local was_won = G.GAME.won -- in endless play it stays set, and rounds go on as before
+    local old_buttons = {}
+    for _, b in ipairs(G.I.UIBOX) do
+      if b:get_UIE_by_ID("cash_out_button") then
+        old_buttons[b] = true
+      end
+    end
+
     ---@diagnostic disable-next-line: undefined-field
     local play_button = UIBox:get_UIE_by_ID("play_button", G.buttons.UIRoot)
     assert(play_button ~= nil, "play() play button not found")
@@ -122,7 +132,7 @@ return {
           end
 
           -- Game is won
-          if G.GAME.won then
+          if G.GAME.won and not was_won then
             sendDebugMessage("Return play() - won", "BB.ENDPOINTS")
             local state_data = BB_GAMESTATE.get_gamestate()
             send_response(state_data)
@@ -133,10 +143,11 @@ return {
           -- This ensures the main scoring events have started processing
           local has_blind1 = G.round_eval:get_UIE_by_ID("dollar_blind1") ~= nil
 
-          -- Wait for cash_out_button to ensure the last scoring row (bottom) has been processed
+          -- Wait for this round's cash_out_button to ensure the last scoring row (bottom) has been
+          -- processed: it sets the total that cash_out pays
           local has_cash_out_button = false
           for _, b in ipairs(G.I.UIBOX) do
-            if b:get_UIE_by_ID("cash_out_button") then
+            if not old_buttons[b] and b:get_UIE_by_ID("cash_out_button") then
               has_cash_out_button = true
               break
             end

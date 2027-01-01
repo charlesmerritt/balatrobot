@@ -50,6 +50,25 @@ class TestCashOutEndpoint:
         assert gamestate["jokers"]["count"] + gamestate["consumables"]["count"] == 1
 
 
+class TestCashOutPaysThisRound:
+    """Test that a cash_out sent as soon as play answers pays the round just won."""
+
+    def test_cash_out_three_rounds(self, client: httpx.Client) -> None:
+        """play used to answer before a later round's total was set, and the last one's was paid."""
+        load_fixture(client, "cash_out", "state-BLIND_SELECT")
+        blind_reward = {"SMALL": 3, "BIG": 4, "BOSS": 5}
+        for blind in ("SMALL", "BIG", "BOSS"):
+            assert_gamestate_response(api(client, "select", {}))
+            before = assert_gamestate_response(
+                api(client, "set", {"chips": 10000, "money": 0})
+            )
+            hands_left = before["round"]["hands_left"] - 1
+            assert_gamestate_response(api(client, "play", {"cards": [0]}))
+            after = assert_gamestate_response(api(client, "cash_out", {}))
+            assert after["money"] == blind_reward[blind] + hands_left, blind
+            assert_gamestate_response(api(client, "next_round", {}))
+
+
 class TestCashOutEndpointStateRequirements:
     """Test cash_out endpoint state requirements."""
 

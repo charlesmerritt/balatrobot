@@ -153,7 +153,7 @@ Runs inside the game engine and exposes an API.
 Error codes are mapped to JSON-RPC standard and custom ranges:
 
 - `INTERNAL_ERROR` (-32000): Runtime errors
-- `BAD_REQUEST` (-32001): Invalid schema or parameters
+- `BAD_REQUEST` (-32001): Invalid schema or parameters, or a `pack` request whose pack has closed
 - `INVALID_STATE` (-32002): Action not allowed in current game state
 - `NOT_ALLOWED` (-32003): Action prevented by game rules
 

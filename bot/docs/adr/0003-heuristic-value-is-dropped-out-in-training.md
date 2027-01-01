@@ -1,5 +1,7 @@
 # The heuristic value reaches the policy only for scored candidates, and is dropped out in training
 
+> Superseded by [ADR 0004](0004-the-policy-gets-facts-and-no-ratings.md).
+
 Every legal move is now a candidate, but the expert gives a heuristic value to only a few of them (the **scored
 candidates**). The research found that ppo3 leans hard on that value: with value, gap and rank zeroed, its agreement
 with the expert's choice falls from 76% to 19% in the shop and from 96% to 9% at blind select

@@ -1,0 +1,338 @@
+{
+ "add": {
+  "name": "add",
+  "params": {
+   "key": {
+    "type": "string",
+    "required": true
+   },
+   "seal": {
+    "type": "string",
+    "required": false
+   },
+   "edition": {
+    "type": "string",
+    "required": false
+   },
+   "enhancement": {
+    "type": "string",
+    "required": false
+   },
+   "eternal": {
+    "type": "boolean",
+    "required": false
+   },
+   "perishable": {
+    "type": "integer",
+    "required": false
+   },
+   "rental": {
+    "type": "boolean",
+    "required": false
+   }
+  },
+  "states": [
+   "ROUND_EVAL",
+   "SELECTING_HAND",
+   "SHOP"
+  ],
+  "code": "57b572ac2c3510b5"
+ },
+ "buy": {
+  "name": "buy",
+  "params": {
+   "card": {
+    "type": "integer",
+    "required": false
+   },
+   "voucher": {
+    "type": "integer",
+    "required": false
+   },
+   "pack": {
+    "type": "integer",
+    "required": false
+   }
+  },
+  "states": [
+   "SHOP"
+  ],
+  "code": "f49a9957eab73b68"
+ },
+ "cash_out": {
+  "name": "cash_out",
+  "params": {},
+  "states": [
+   "ROUND_EVAL"
+  ],
+  "code": "010a40544b70b571"
+ },
+ "discard": {
+  "name": "discard",
+  "params": {
+   "cards": {
+    "type": "array",
+    "items": "integer",
+    "required": true
+   }
+  },
+  "states": [
+   "SELECTING_HAND"
+  ],
+  "code": "d38ce20d849ab4ae"
+ },
+ "gamestate": {
+  "name": "gamestate",
+  "params": {},
+  "states": [],
+  "code": "d63e4390f4663872"
+ },
+ "health": {
+  "name": "health",
+  "params": {},
+  "states": [],
+  "code": "6d37c346e7b25bc0"
+ },
+ "load": {
+  "name": "load",
+  "params": {
+   "path": {
+    "type": "string",
+    "required": true
+   }
+  },
+  "states": [],
+  "code": "44778675e52108b0"
+ },
+ "menu": {
+  "name": "menu",
+  "params": {},
+  "states": [],
+  "code": "e58763eb1ae2559c"
+ },
+ "next_round": {
+  "name": "next_round",
+  "params": {},
+  "states": [
+   "SHOP"
+  ],
+  "code": "a27ecceadcd268eb"
+ },
+ "pack": {
+  "name": "pack",
+  "params": {
+   "card": {
+    "type": "integer",
+    "required": false
+   },
+   "targets": {
+    "type": "array",
+    "items": "integer",
+    "required": false
+   },
+   "skip": {
+    "type": "boolean",
+    "required": false
+   }
+  },
+  "states": [
+   "SMODS_BOOSTER_OPENED"
+  ],
+  "code": "10a8531b4b5d8719"
+ },
+ "play": {
+  "name": "play",
+  "params": {
+   "cards": {
+    "type": "array",
+    "items": "integer",
+    "required": true
+   }
+  },
+  "states": [
+   "SELECTING_HAND"
+  ],
+  "code": "935bac498a42124a"
+ },
+ "rearrange": {
+  "name": "rearrange",
+  "params": {
+   "hand": {
+    "type": "array",
+    "items": "integer",
+    "required": false
+   },
+   "jokers": {
+    "type": "array",
+    "items": "integer",
+    "required": false
+   },
+   "consumables": {
+    "type": "array",
+    "items": "integer",
+    "required": false
+   }
+  },
+  "states": [
+   "SELECTING_HAND",
+   "SHOP",
+   "SMODS_BOOSTER_OPENED"
+  ],
+  "code": "a8843ffb096fedc2"
+ },
+ "reroll": {
+  "name": "reroll",
+  "params": {},
+  "states": [
+   "SHOP"
+  ],
+  "code": "32940fa57f8a2d24"
+ },
+ "save": {
+  "name": "save",
+  "params": {
+   "path": {
+    "type": "string",
+    "required": true
+   }
+  },
+  "states": [
+   "BLIND_SELECT",
+   "BUFFOON_PACK",
+   "DRAW_TO_HAND",
+   "GAME_OVER",
+   "HAND_PLAYED",
+   "NEW_ROUND",
+   "PLANET_PACK",
+   "PLAY_TAROT",
+   "ROUND_EVAL",
+   "SELECTING_HAND",
+   "SHOP",
+   "SMODS_BOOSTER_OPENED",
+   "SPECTRAL_PACK",
+   "STANDARD_PACK",
+   "TAROT_PACK"
+  ],
+  "code": "41b4d4748314bd98"
+ },
+ "screenshot": {
+  "name": "screenshot",
+  "params": {
+   "path": {
+    "type": "string",
+    "required": true
+   }
+  },
+  "states": [],
+  "code": "9001d88b050c03f8"
+ },
+ "select": {
+  "name": "select",
+  "params": {},
+  "states": [
+   "BLIND_SELECT"
+  ],
+  "code": "2e1b441c81e912c8"
+ },
+ "sell": {
+  "name": "sell",
+  "params": {
+   "joker": {
+    "type": "integer",
+    "required": false
+   },
+   "consumable": {
+    "type": "integer",
+    "required": false
+   }
+  },
+  "states": [
+   "SELECTING_HAND",
+   "SHOP"
+  ],
+  "code": "c205abe6a052c4c3"
+ },
+ "set": {
+  "name": "set",
+  "params": {
+   "money": {
+    "type": "integer",
+    "required": false
+   },
+   "chips": {
+    "type": "integer",
+    "required": false
+   },
+   "ante": {
+    "type": "integer",
+    "required": false
+   },
+   "round": {
+    "type": "integer",
+    "required": false
+   },
+   "hands": {
+    "type": "integer",
+    "required": false
+   },
+   "discards": {
+    "type": "integer",
+    "required": false
+   },
+   "shop": {
+    "type": "boolean",
+    "required": false
+   }
+  },
+  "states": [],
+  "code": "6806ced702448c86"
+ },
+ "skip": {
+  "name": "skip",
+  "params": {},
+  "states": [
+   "BLIND_SELECT"
+  ],
+  "code": "bf779de64f5e0d72"
+ },
+ "start": {
+  "name": "start",
+  "params": {
+   "deck": {
+    "type": "string",
+    "required": true
+   },
+   "stake": {
+    "type": "string",
+    "required": true
+   },
+   "seed": {
+    "type": "string",
+    "required": false
+   }
+  },
+  "states": [
+   "MENU"
+  ],
+  "code": "3efecf4f03afa0f6"
+ },
+ "use": {
+  "name": "use",
+  "params": {
+   "consumable": {
+    "type": "integer",
+    "required": true
+   },
+   "cards": {
+    "type": "array",
+    "items": "integer",
+    "required": false
+   }
+  },
+  "states": [
+   "SELECTING_HAND",
+   "SHOP"
+  ],
+  "code": "885296e12d1219ee"
+ }
+}

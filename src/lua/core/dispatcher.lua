@@ -207,8 +207,13 @@ function BB_DISPATCHER.dispatch(request)
   end
 
   -- TIER 4: Execute Endpoint
+  -- An endpoint may answer much later. By then its client can be gone and another
+  -- one connected, which must not get this answer for its own request.
+  local client = BB_DISPATCHER.Server and BB_DISPATCHER.Server.client_socket
   local function send_response(response)
-    if BB_DISPATCHER.Server then
+    if BB_DISPATCHER.Server and BB_DISPATCHER.Server.client_socket ~= client then
+      sendWarnMessage(request.method .. ": its client is gone, the answer is dropped", "BB.RESPONSE")
+    elseif BB_DISPATCHER.Server then
       -- Log response with timing
       local duration_ms = (socket.gettime() - start_time) * 1000
       local is_error = response.message ~= nil

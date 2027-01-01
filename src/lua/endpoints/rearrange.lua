@@ -41,7 +41,13 @@ return {
     },
   },
 
-  requires_state = { G.STATES.SELECTING_HAND, G.STATES.SHOP, G.STATES.SMODS_BOOSTER_OPENED },
+  requires_state = {
+    G.STATES.SELECTING_HAND,
+    G.STATES.SHOP,
+    G.STATES.BLIND_SELECT,
+    G.STATES.ROUND_EVAL,
+    G.STATES.SMODS_BOOSTER_OPENED,
+  },
 
   ---@param args Request.Endpoint.Rearrange.Params
   ---@param send_response fun(response: Response.Endpoint)
@@ -203,27 +209,21 @@ return {
     end
 
     -- Wait for completion: state should remain stable after rearranging
+    local initial_state = G.STATE
     G.E_MANAGER:add_event(Event({
       trigger = "condition",
       blocking = false,
       func = function()
         -- Check that we're still in a valid state and arrays exist
-        local done = false
+        local area
         if args.hand then
-          done = (G.STATE == G.STATES.SELECTING_HAND or G.STATE == G.STATES.SMODS_BOOSTER_OPENED) and G.hand ~= nil
+          area = G.hand
         elseif args.jokers then
-          done = (
-            G.STATE == G.STATES.SHOP
-            or G.STATE == G.STATES.SELECTING_HAND
-            or G.STATE == G.STATES.SMODS_BOOSTER_OPENED
-          ) and G.jokers ~= nil
+          area = G.jokers
         else -- consumables
-          done = (
-            G.STATE == G.STATES.SHOP
-            or G.STATE == G.STATES.SELECTING_HAND
-            or G.STATE == G.STATES.SMODS_BOOSTER_OPENED
-          ) and G.consumeables ~= nil
+          area = G.consumeables
         end
+        local done = G.STATE == initial_state and area ~= nil
 
         if done then
           sendDebugMessage("Return rearrange()", "BB.ENDPOINTS")

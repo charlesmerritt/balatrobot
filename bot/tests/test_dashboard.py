@@ -7,11 +7,12 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 import pytest
-from balatro_rl.dashboard import RunStore, make_server, serve_in_thread
+from balatro_rl.dashboard import RunStore, make_server, serve_in_thread, stats
 from balatro_rl.dashboard.data import JsonlTail, fill_clock_times, parent_run, wilson
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -308,30 +309,42 @@ def test_status_states(runs: Path):
     assert store.status("child")["state"] == "lost"
 
 
-def test_train_events_and_heartbeat_feed_the_dashboard(runs: Path):
-    from train import hparams_of, log_event, write_status
+def test_the_trainer_s_files_feed_the_dashboard(tmp_path: Path):
+    from balatro_rl.config import build
+    from balatro_rl.evaluate import GameRecord
+    from balatro_rl.runlog import RunLog
+    from balatro_rl.templates import Engine
 
-    rd = runs / "rl" / "child"
-    log_event(
-        rd,
-        "resume",
-        version=3,
-        init="runs/rl/parent/ckpt_final.pt",
-        hparams=hparams_of(
-            {"name": "child", "resume": True, "dashboard": 8765, "lr": 5e-4}
-        ),
+    first = build({"name": "sim"})
+    log = RunLog(tmp_path, first)
+    log.create(first)
+    log.event("start", version=0, hparams={"reward.win": 4.0, "name": "sim"})
+    line = {"version": 1, "decisions": 128, "train_games": 9, "approx_kl": 0.01}
+    log.metrics(line | {"explained_tactics": 0.2, "recent200": {"win_rate": 0.1}})
+    lost = GameRecord("7K2M9QAB", "CHECKERED", "WHITE", Engine.JACKDAW, False, 2, 5, 60)
+    won = GameRecord("7K2M9QAC", "CHECKERED", "WHITE", Engine.JACKDAW, True, 8, 24, 400)
+    log.evaluation([won, won, won], version=0)
+    log.evaluation([lost, won, lost], version=1)
+    log.event("resume", version=1, hparams={"reward.win": 5.0, "name": "sim"})
+    log.event("stop", version=2)
+    log.status("stopped", version=2)
+
+    snap = RunStore(tmp_path).snapshot("sim")
+    assert (snap["deck"], snap["stake"], snap["engine"]) == (
+        "CHECKERED",
+        "WHITE",
+        Engine.JACKDAW,
     )
-    log_event(rd, "stop", version=5)
-    write_status(rd, {"state": "stopped", "pid": os.getpid(), "updated": time.time()})
-    snap = RunStore(runs).snapshot("child")
+    # one evaluation: the next plays the same seeds again
+    assert (snap["headline"]["wins"], snap["headline"]["games"]) == (1, 3)
+    assert snap["baseline"] is None  # the old expert's games were in Balatro
+    assert dict(snap["death_blinds"]) == {"Boss Blind": 2}
+    assert snap["updates"][0]["explained_tactics"] == 0.2
     resume, stop = snap["events"][-2:]
-    assert (
-        resume["label"] == "child resumed at v3"
-        and ["lr", "0.0003", "0.0005"] in resume["changes"]
-    )
-    assert stop["kind"] == "stop" and stop["label"] == "child stopped at v5"
+    assert resume["changes"] == [["reward.win", "4", "5"]]
+    assert stop["label"] == "sim stopped at v2"
     assert snap["status"]["state"] == "stopped"
-    assert not (rd / "status.json.tmp").exists()
+    assert snap["config"]["experiment"]["name"] == "sim"
 
 
 def _post(
@@ -354,119 +367,158 @@ def _post(
         return e.code, json.loads(e.read())
 
 
-def test_watch_a_game_api(runs: Path):
-    """The "Watch a game" button: start / status / stop of one example game (fake launcher, no Balatro)."""
-    from balatro_rl.dashboard.spectate import Spectator
+def test_what_a_record_leaves_out_is_unknown(tmp_path: Path):
+    """No jokers is a finding, no word of them is none. "simulator" is jackdaw's old name."""
+    rd = tmp_path / "rl/old"
+    rd.mkdir(parents=True)
+    (rd / "config.json").write_text(json.dumps({"name": "old", "engine": "simulator"}))
+    games = [game(i, False, version=v) for v in (1, 2) for i in range(150)]
+    games[-1]["jokers"], games[-2]["jokers"] = ["Joker", "Joker"], []
+    write_jsonl(tmp_path / "eval/rl_old_eval.jsonl", games)
+    write_jsonl(rd / "metrics.jsonl", [{"version": v, "ts": 1.0 * v} for v in (1, 2)])
+    snap = RunStore(tmp_path).snapshot("old")
+    assert snap is not None
+    assert snap["failures"]["blinds"][0]["mean_jokers"] == 1.0
+    # an evaluation plays the same seeds every time: the window is one evaluation
+    assert snap["headline"]["games"] == 150
+    learning = snap["learning"]
+    for curve in ("curve", "curve_run", "depth"):
+        assert [p["n"] for p in learning[curve]] == [150, 150]
+    cmp = learning["compare"]
+    assert (cmp["k_first"], cmp["k"], cmp["diff"]) == (150, 150, 0.0)
+    assert (
+        learning["trend"] is None
+    )  # two evaluations make no trend, whatever they hold
+    # and one evaluation says nothing about learning
+    write_jsonl(tmp_path / "eval/rl_old_eval.jsonl", games[:150])
+    snap = RunStore(tmp_path).snapshot("old")
+    assert snap["learning"]["compare"] is None
+    assert snap["learning"]["survival"]["first"] is None
 
+
+def test_two_evaluations_are_compared_game_by_game():
+    def played(version: int, ts: float, won: Callable[[int], bool]) -> list[dict]:
+        shared = {"run": "r", "version": version, "ts": ts, "x": 100.0 * version}
+        return [{**shared, "seed": f"S{i}", "won": won(i)} for i in range(100)]
+
+    first, last = played(1, 1.0, lambda i: i < 42), played(2, 2.0, lambda i: i >= 42)
+    cmp = stats.compare(first + last, None)
+    assert cmp and cmp["diff"] == pytest.approx(0.16)
+    # every game went the other way, so 16 points are nothing: 100 separate games would say more
+    assert cmp["lo"] == pytest.approx(0.16 - 0.194, abs=0.002)
+    # version 2 was reached twice, after a crash: its later evaluation counts
+    again = first + last + played(2, 3.0, lambda i: False)
+    assert [(len(e), e[0]["ts"]) for e in stats.evaluations(again)] == [
+        (100, 1.0),
+        (100, 3.0),
+    ]
+    # back to version 1 after version 2, whose weights are gone: in any order, as the page sorts by progress
+    back = played(1, 3.0, lambda i: False)
+    for games in (first + last + back, first + back + last):
+        assert [(e[0]["version"], e[0]["ts"]) for e in stats.evaluations(games)] == [
+            (1, 3.0)
+        ]
+    # the same games won twice: no difference, and no error from rounding
+    same = [played(v, v, lambda i: i < 16)[:40] for v in (1, 2)]
+    cmp = stats.compare(same[0] + same[1], None)
+    assert cmp and cmp["lo"] == pytest.approx(0, abs=1e-6) == cmp["hi"]
+    # a child that plays on past its parent's seeds: what they share still pairs up
+    child = [*last, *({**g, "seed": f"T{g['seed']}"} for g in last)]
+    cmp, apart = (
+        stats.compare(first + [{**g, "seed": seed(g)} for g in child], None)
+        for seed in (lambda g: g["seed"], lambda g: None)
+    )
+    assert cmp and apart and cmp["diff"] == pytest.approx(apart["diff"])
+    assert cmp["hi"] - cmp["lo"] > apart["hi"] - apart["lo"]  # every pair disagrees
+
+
+def test_a_trend_over_evaluations_is_as_sure_as_they_agree():
+    def played(rates: list[float]) -> list[dict]:
+        return [
+            {"x": 100.0 * v, "version": v, "won": i < 200 * p}
+            for v, p in enumerate(rates)
+            for i in range(200)
+        ]
+
+    steady = stats.trend(played([0.1, 0.15, 0.2, 0.25, 0.3]), by_evaluation=True)
+    assert steady and steady["lo"] > 0 and steady["per_1k"] == pytest.approx(0.5)
+    # it goes up and down more than 200 independent games would
+    games = played([0.1, 0.5, 0.1, 0.5, 0.3])
+    jumpy, naive = stats.trend(games, by_evaluation=True), stats.trend(games)
+    assert jumpy and naive and jumpy["lo"] < 0 < naive["lo"]
+
+
+def test_watch_a_game_api(runs: Path):
+    """The "Watch a game" button: start, status and stop of one example game, played on jackdaw."""
+    import torch
+    from balatro_rl import checkpoint
+    from balatro_rl.dashboard.spectate import Spectator
+    from helpers import tiny
+
+    watch_py = Path(__file__).parents[1] / "scripts/watch.py"
     launched = []
 
-    def fake_launch(run: str, out: Path, seed: str | None) -> subprocess.Popen:
+    def launch(run: str, out: Path, seed: str | None) -> subprocess.Popen:
         out.mkdir(parents=True)
-        (out / "session.json").write_text(
-            json.dumps({"version": 7, "deck": "CHECKERED", "stake": "WHITE"})
-        )
-        write_jsonl(
-            out / "plays.jsonl",
-            [
-                {
-                    "i": 1,
-                    "ante": 1,
-                    "round": 1,
-                    "phase": "BLIND_SELECT",
-                    "money": 4,
-                    "by": "policy",
-                    "p": 0.9,
-                    "label": "select Small Blind",
-                    "n": 2,
-                    "jokers": [],
-                },
-                {
-                    "i": 2,
-                    "ante": 1,
-                    "round": 1,
-                    "phase": "SELECTING_HAND",
-                    "money": 4,
-                    "by": "expert",
-                    "label": "play Flush",
-                    "n": 30,
-                    "jokers": [],
-                    "blind": "Small Blind",
-                    "score": [0, 300],
-                },
-            ],
-        )
         launched.append((run, out))
-        return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        options = {"--run": run, "--out": out, "--runs": runs, "--engine": "jackdaw"}
+        cmd = [str(x) for pair in options.items() for x in pair]
+        # the second game is played to its end
+        delay = "0.05" if len(launched) == 2 else "0.3"
+        with open(out / "watch.log", "w") as log:
+            return subprocess.Popen(
+                [sys.executable, str(watch_py), *cmd, "--delay", delay],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
 
-    (runs / "rl" / "child" / "latest.json").write_text(
-        json.dumps({"version": 7, "path": "policy_v7.npz"})
-    )
-    srv = serve_in_thread(runs, port=0, spectator=Spectator(runs, launch=fake_launch))
+    torch.manual_seed(3)
+    exp = tiny()
+    ckpt = runs / "rl" / "child" / "ckpt.pt"
+    checkpoint.save(ckpt, exp, checkpoint.new_policy(exp), 7, 1000)
+    srv = serve_in_thread(runs, port=0, spectator=Spectator(runs, launch=launch))
     base = f"http://127.0.0.1:{srv.server_port}"
+
+    def status() -> dict:
+        return json.loads(urllib.request.urlopen(base + "/api/watch").read())
+
+    def until(done, seconds: float = 40.0) -> dict:
+        deadline = time.time() + seconds
+        while not done(st := status()) and time.time() < deadline:
+            time.sleep(0.1)
+        log = launched[-1][1] / "watch.log" if launched else None
+        assert done(st), (st, log and log.read_text()[-2000:])
+        return st
+
     try:
-        assert (
-            json.loads(urllib.request.urlopen(base + "/api/runs").read())["watch"]
-            is True
-        )
-        assert json.loads(urllib.request.urlopen(base + "/api/watch").read()) == {
-            "state": "idle"
-        }
+        listing = json.loads(urllib.request.urlopen(base + "/api/runs").read())
+        assert listing["watch"] is True
+        assert status() == {"state": "idle"}
         # another site's page can neither add the header nor (after DNS rebinding) present a loopback Host
-        assert (
-            _post(base, "/api/watch", {"run": "child"}, {"X-Dashboard": "0"})[0] == 403
-        )
-        assert (
-            _post(base, "/api/watch", {"run": "child"}, {"Host": "evil.example:8765"})[
-                0
-            ]
-            == 403
-        )
+        ask = {"run": "child"}
+        assert _post(base, "/api/watch", ask, {"X-Dashboard": "0"})[0] == 403
+        assert _post(base, "/api/watch", ask, {"Host": "evil.example:8765"})[0] == 403
         assert _post(base, "/api/watch", {"run": "../child"})[0] == 404
         code, err = _post(base, "/api/watch", {"run": "parent"})
-        assert code == 409 and "no published policy" in err["error"]
+        assert code == 409 and "no checkpoint" in err["error"]
         assert launched == []
 
-        code, st = _post(base, "/api/watch", {"run": "child"})
-        assert (
-            code == 200
-            and st["state"] == "playing"
-            and st["version"] == 7
-            and st["decisions"] == 2
-        )
-        assert [p["by"] for p in st["plays"]] == ["policy", "expert"]
-        assert (
-            _post(base, "/api/watch", {"run": "child"})[0] == 409
-        )  # one game at a time
+        assert _post(base, "/api/watch", ask)[0] == 200
+        st = until(lambda st: st["state"] == "playing" and st.get("decisions"))
+        assert st["version"] == 7 and st["plays"][0]["by"] in ("strategy", "tactics")
+        assert _post(base, "/api/watch", ask)[0] == 409  # one game at a time
         code, st = _post(base, "/api/watch/stop")
         assert code == 200 and st["state"] in ("stopping", "stopped")
-        deadline = time.time() + 5
-        while st["state"] != "stopped" and time.time() < deadline:
-            st = json.loads(urllib.request.urlopen(base + "/api/watch").read())
-        assert st["state"] == "stopped"
+        until(lambda st: st["state"] == "stopped", 10)
 
-        # a finished game lingering on its result screen is replaced by the next one
-        _post(base, "/api/watch", {"run": "child"})
-        out = launched[-1][1]
-        (out / "result.json").write_text(
-            json.dumps(
-                {
-                    "won": False,
-                    "ante": 6,
-                    "reason": "lost",
-                    "seed": "SECRET01",
-                    "death": {"blind": "The Wall"},
-                    "seconds": 400.0,
-                }
-            )
-        )
-        st = json.loads(urllib.request.urlopen(base + "/api/watch").read())
-        assert (
-            st["state"] == "finished"
-            and st["result"]["blind"] == "The Wall"
-            and "SECRET01" not in json.dumps(st)
-        )
-        code, st = _post(base, "/api/watch", {"run": "child"})
-        assert code == 200 and len(launched) == 3 and st["state"] == "playing"
+        # after a finished game, the next one can start
+        assert _post(base, "/api/watch", ask)[0] == 200
+        st = until(lambda st: st.get("result") is not None)
+        assert st["result"]["won"] is False and st["result"]["ante"] >= 1
+        seed = json.loads((launched[-1][1] / "result.json").read_text())["seed"]
+        assert seed and seed not in json.dumps(st)
+        assert _post(base, "/api/watch", ask)[0] == 200
+        until(lambda st: st["state"] == "playing")
     finally:
         if srv.spectator is not None:
             srv.spectator.stop()
@@ -516,3 +568,53 @@ def test_post_paths_name_every_route():
 
     none = cast(Any, None)
     assert set(_routes(none, none, none)) == set(POST_PATHS)
+
+
+def test_what_a_rollback_threw_away_is_gone_from_the_page(tmp_path: Path):
+    from balatro_rl.config import build
+    from balatro_rl.evaluate import GameRecord
+    from balatro_rl.runlog import RunLog
+    from balatro_rl.templates import Engine
+
+    exp = build({"name": "r"})
+    log = RunLog(tmp_path, exp)
+    log.create(exp)
+    log.event("start", version=0, hparams={})
+    won, lost = (
+        GameRecord(f"7K2M9QA{w}", "RED", "WHITE", Engine.JACKDAW, w, 8, 24, 400)
+        for w in (True, False)
+    )
+
+    def update(version: int, games: int) -> None:
+        calib = {"bins": [[games, 0.5, 1]], "ante": []}
+        line = {"version": version, "decisions": games, "train_games": games}
+        log.metrics({**line, "calib": calib})
+
+    for version, games in ((1, 100), (2, 300), (3, 400)):
+        update(version, games)
+    log.evaluation([lost] * 3, version=1)
+    log.evaluation([won] * 3, version=3)
+    log.event("resume", version=1, hparams={})
+    snap = RunStore(tmp_path).snapshot("r")
+    # before the next evaluation too
+    assert snap["headline"]["versions"] == [1, 1] and snap["headline"]["wins"] == 0
+    assert [g["won"] for g in RunStore(tmp_path).outcomes("r")] == [False] * 3
+    for version, games in ((2, 180), (3, 260)):
+        update(version, games)
+    snap = RunStore(tmp_path).snapshot("r")
+    assert [u["train_games"] for u in snap["updates"]] == [100, 180, 260]
+    assert [e["versions"] for e in snap["evals"]] == [[1, 1]]
+    assert snap["critic"]["decisions"] == 100 + 180 + 260
+    # a clock that was set back while the run stood still
+    late = {"version": 3, "decisions": 300, "train_games": 300}
+    with open(log.dir / "metrics.jsonl", "a") as f:
+        f.write(json.dumps({**late, "ts": time.time() + 3600}) + "\n")
+    # its games were written, and then it died before it wrote the evaluation
+    with open(log.games, "a") as f:
+        game = {"won": True, "version": 3, "ts": time.time() + 7200}
+        f.write(json.dumps(game) + "\n")
+    again = RunLog(tmp_path, exp)
+    again.event("resume", version=2, hparams={})
+    kept = RunStore(tmp_path).snapshot("r")["updates"]
+    assert [u["train_games"] for u in kept] == [100, 180]
+    assert not any(g["won"] for g in RunStore(tmp_path).outcomes("r"))

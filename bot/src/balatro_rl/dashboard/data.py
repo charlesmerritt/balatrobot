@@ -14,7 +14,7 @@ Inputs, all under the runs root (bot/runs):
     rl/<name>/status.json       heartbeat of a live trainer (newer runs)
     rl/<name>/train.log         trainer stdout (log tail; stop detection for older runs)
     eval/rl_<name>_eval.jsonl   per-game greedy eval records (headline win rate)
-    eval_log.jsonl              every evaluation summary (expert baseline)
+    eval_log.jsonl              every evaluation summary (the old expert's give the baseline)
 """
 
 from __future__ import annotations
@@ -31,12 +31,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from balatro_rl.seed_queue import SeedQueue
+from balatro_rl.templates import Engine
 
+from ..process import process_born
 from . import stats
 
-# hyperparameters worth annotating when they change between runs / resumes (not the actor count: the control
-# panel changes it live, like any other operational setting)
+# hyperparameters of the old Balatro trainer worth annotating when they change between runs / resumes
 HPARAMS = (
     "lr",
     "vlr",
@@ -58,6 +58,20 @@ HPARAMS = (
     "shop_cfg",
     "feat_version",
     "phases",
+)
+# what jackdaw's trainer logs beside these (runlog.py, trainer.py)
+TRAINER_FIELDS = (
+    "decisions",
+    "decisions_per_s",
+    "batch_mean_blinds",
+    "explained_strategy",
+    "explained_tactics",
+    "entropy_strategy",
+    "entropy_tactics",
+    "value_loss_strategy",
+    "value_loss_tactics",
+    "progress_scale",
+    "progress_share",
 )
 PHASE_FIELDS = ("steps", "dev_rate", "ent", "kl_bc", "approx_kl")
 CALIB_UPDATES = 25  # the critic's calibration pools this run's last n PPO updates
@@ -207,6 +221,7 @@ def _slim_metrics(m: dict) -> dict:
             "v_mean",
             "ev",
             "pg",
+            *TRAINER_FIELDS,
         )
     }
     out["r200"] = r200.get("win_rate")
@@ -223,7 +238,9 @@ def _slim_metrics(m: dict) -> dict:
 def _slim_calib(m: dict) -> dict | None:
     """The critic's reliability table of one update (kept apart: the page reads only the pooled result)."""
     c = m.get("calib")
-    return {"version": m.get("version"), "calib": c} if isinstance(c, dict) else None
+    if not isinstance(c, dict):
+        return None
+    return {"version": m.get("version"), "ts": m.get("ts"), "calib": c}
 
 
 def _slim_game(r: dict) -> dict:
@@ -250,8 +267,9 @@ def _slim_outcome(r: dict) -> dict:
         "ts": r.get("ts"),
         "seed": r.get("seed"),
         "money": r.get("money"),
-        "jokers": r.get("jokers") or [],
-        "levels": r.get("levels") or {},
+        # None: the record doesn't say
+        "jokers": r.get("jokers"),
+        "levels": r.get("levels"),
         "seeded": r.get("seeded"),
         "mode": r.get("mode"),
         "batch": r.get("batch"),
@@ -302,9 +320,11 @@ def _fmt_value(v) -> str:
 def hparam_changes(old: dict | None, new: dict) -> list[list[str]]:
     if not old:
         return []
+    # jackdaw's trainer names every setting by its section: reward.win, optimizer.lr, ...
+    named = sorted(k for k in new if "." in k)
     return [
         [k, _fmt_value(old.get(k)), _fmt_value(new.get(k))]
-        for k in HPARAMS
+        for k in (*HPARAMS, *named)
         if k in new and k in old and old.get(k) != new.get(k)
     ]
 
@@ -338,6 +358,25 @@ def _tail_lines(path: Path, n: int, max_bytes: int = 64_000) -> list[str]:
         return []
     lines = data.splitlines()[1:] if size > max_bytes else data.splitlines()
     return lines[-n:]
+
+
+def _in_force(events: list[dict]) -> Callable[[Any, Any], bool]:
+    """Whether what a run recorded for a version at a time still holds: where the run went on from an
+    older checkpoint, what had come after that one is of weights that are gone."""
+    back = [
+        (e["ts"], e["version"])
+        for e in events
+        if e.get("kind") == "resume"
+        and isinstance(e.get("ts"), (int, float))
+        and isinstance(e.get("version"), int)
+    ]
+
+    def holds(version: Any, ts: Any) -> bool:
+        if not isinstance(version, int) or not isinstance(ts, (int, float)):
+            return True
+        return not any(ts <= t and version > v for t, v in back)
+
+    return holds
 
 
 class RunStore:
@@ -415,14 +454,21 @@ class RunStore:
         now = time.time()
         if st:
             if st.get("state") in ("running", "stopping"):
-                if not pid_alive(st.get("pid")):
+                pid = st.get("pid")
+                # the number may have gone to another process since
+                gone = (
+                    isinstance(pid, int)
+                    and "born" in st
+                    and st["born"] != process_born(pid)
+                )
+                if gone or not pid_alive(pid):
                     st["state"] = "lost"
                 elif (
                     st["state"] == "running"
                     and now - float(st.get("updated") or 0) > HEARTBEAT_STALE_S
                 ):
                     st["state"] = (
-                        "stalled"  # a stopping trainer joins its actors for minutes without beating
+                        "stalled"  # a stopping trainer finishes its update without beating
                     )
             return st
         last = _tail_lines(rd / "train.log", 1)
@@ -473,6 +519,11 @@ class RunStore:
         )
         updates = [dict(m) for m in self._records(rd / "metrics.jsonl", _slim_metrics)]
         fill_clock_times(updates, t0)
+        holds = _in_force(events)
+        updates = [u for u in updates if holds(u.get("version"), u.get("t"))]
+        evals = [
+            e for e in evals if holds((e.get("versions") or [None])[-1], e.get("t"))
+        ]
         for u in updates:
             u["run"] = name
         if not any(
@@ -495,6 +546,7 @@ class RunStore:
             "config": cfg,
             "t0": t0,
             "evals": evals,
+            "holds": holds,
             "updates": updates,
             "events": events,
         }
@@ -546,7 +598,7 @@ class RunStore:
         return out
 
     def baseline(self, deck: str | None, stake: str | None) -> dict | None:
-        """The largest default-config expert evaluation on this deck and stake."""
+        """The largest evaluation of the old hand-written expert on this deck and stake."""
         best = None
         for s in self._records(self.root / "eval_log.jsonl", _slim_summary):
             if (
@@ -578,11 +630,11 @@ class RunStore:
         for part in parts:
             vt = sorted(
                 {
-                    (u["version"], u["train_games"])
+                    u["version"]: u["train_games"]
                     for u in part["updates"]
                     if isinstance(u.get("version"), int)
                     and isinstance(u.get("train_games"), int)
-                }
+                }.items()
             )
             tables[part["name"]] = (offset, vt)
             offset += vt[-1][1] if vt else 0
@@ -613,7 +665,9 @@ class RunStore:
             tr = self._records(
                 self.root / "eval" / f"rl_{name}_train.jsonl", _slim_outcome
             )
-            return sorted([*ev, *tr], key=lambda g: g.get("ts") or 0)
+            holds = _in_force(self._records(self._run_dir(name) / "events.jsonl"))
+            games = [g for g in (*ev, *tr) if holds(g["version"], g["ts"])]
+            return sorted(games, key=lambda g: g.get("ts") or 0)
 
     def probes(self, name: str, n: int = 40) -> list[dict]:
         """Results of requested seeds: probe games (greedy, not trained on) and seeded training games."""
@@ -684,14 +738,16 @@ class RunStore:
             me = parts[-1]
             cfg = me["config"]
             x_of = self._progress(parts)
-            games = self._records(
-                self.root / "eval" / f"rl_{name}_eval.jsonl", _slim_game
-            )
+
+            def played(part: dict) -> list[dict]:
+                path = self.root / "eval" / f"rl_{part['name']}_eval.jsonl"
+                found = self._records(path, _slim_game)
+                return [g for g in found if part["holds"](g["version"], g["ts"])]
+
+            games = played(me)
             lineage_games = []
             for part in parts:
-                for g in self._records(
-                    self.root / "eval" / f"rl_{part['name']}_eval.jsonl", _slim_game
-                ):
+                for g in played(part):
                     lineage_games.append(
                         {
                             **g,
@@ -701,23 +757,40 @@ class RunStore:
                     )
             lineage_games.sort(key=lambda g: (g["x"], g.get("ts") or 0))
             k = min(2000, max(100, window if window > 0 else 1000))
+            # "simulator" is what the first runs in jackdaw were called
+            in_jackdaw = cfg.get("engine") in (Engine.JACKDAW, "simulator")
+            pool = k
+            if in_jackdaw:
+                # every evaluation plays the same seeds, so none is pooled with another
+                pool = None
+                evals = stats.evaluations(lineage_games)
+                lineage_games = [g for e in evals for g in e]
+                k = len(evals[-1]) if evals else 0
             own = [g for g in lineage_games if g["run"] == name]
-            tr_all, tr_own = stats.trend(lineage_games), stats.trend(own)
-            calib = self._records(self._run_dir(name) / "metrics.jsonl", _slim_calib)
+            tr_all = stats.trend(lineage_games, in_jackdaw)
+            tr_own = stats.trend(own, in_jackdaw)
+            calib = [
+                c
+                for c in self._records(
+                    self._run_dir(name) / "metrics.jsonl", _slim_calib
+                )
+                if me["holds"](c["version"], c["ts"])
+            ]
             learning = {
                 "k": k,
-                "curve": stats.rolling_curve(lineage_games, k),
-                "curve_run": stats.rolling_curve(own, k),
+                "by_evaluation": in_jackdaw,
+                "curve": stats.rolling_curve(lineage_games, pool),
+                "curve_run": stats.rolling_curve(own, pool),
                 "trend": tr_all,
                 "trend_run": tr_own,
                 "verdict": stats.verdict(tr_all, len(lineage_games)),
                 "verdict_run": stats.verdict(tr_own, len(own)),
-                "compare": stats.compare(lineage_games, k),
-                "compare_run": stats.compare(own, k),
-                "survival": stats.compare_survival(lineage_games, k),
-                "survival_run": stats.compare_survival(own, k),
-                "depth": stats.depth_curve(lineage_games, k),
-                "depth_run": stats.depth_curve(own, k),
+                "compare": stats.compare(lineage_games, pool),
+                "compare_run": stats.compare(own, pool),
+                "survival": stats.compare_survival(lineage_games, pool),
+                "survival_run": stats.compare_survival(own, pool),
+                "depth": stats.depth_curve(lineage_games, pool),
+                "depth_run": stats.depth_curve(own, pool),
                 "games": len(lineage_games),
                 "x_now": x_of(name, 10**9),
             }
@@ -747,8 +820,9 @@ class RunStore:
                 xs = [x for t, x in marks if t <= ts]
                 notes.append({**n, "x": xs[-1] if xs else 0.0})
             failures = stats.failure_digest(self.outcomes(name)[-failures_n:])
-            control = _read_json(self._run_dir(name) / "control.json") or {}
             sl = games[-window:] if window > 0 else games
+            if in_jackdaw and games:
+                sl = stats.evaluations(games)[-1]
             n, k = len(sl), sum(1 for g in sl if g["won"])
             lo, hi = wilson(k, n)
             versions = [g["version"] for g in sl if isinstance(g.get("version"), int)]
@@ -778,6 +852,9 @@ class RunStore:
                     "source": "--baseline",
                 }
                 if baseline is not None
+                # recorded in Balatro: no yardstick for wins in jackdaw
+                else None
+                if in_jackdaw
                 else self.baseline(cfg.get("deck"), cfg.get("stake"))
             )
             log = [
@@ -792,7 +869,14 @@ class RunStore:
                 "stake": cfg.get("stake"),
                 "config": {
                     k: cfg.get(k)
-                    for k in ("init", "ref", "instances", "phases", *HPARAMS)
+                    for k in (
+                        "init",
+                        "ref",
+                        "instances",
+                        "phases",
+                        "experiment",
+                        *HPARAMS,
+                    )
                     if k in cfg
                 },
                 "lineage": chain,
@@ -814,11 +898,7 @@ class RunStore:
                 "critic": stats.calibration(calib[-CALIB_UPDATES:]),
                 "failures": failures,
                 "probes": self.probes(name),
-                "seed_queue": SeedQueue(self._run_dir(name)).pending(),
-                "control": {
-                    "instances": control.get("instances"),
-                    "rev": control.get("rev", 0),
-                },
+                "engine": cfg.get("engine", Engine.BALATRO),
                 "ends": ends,
                 "death_blinds": blinds,
                 "recent_games": games[-RECENT_GAMES:],

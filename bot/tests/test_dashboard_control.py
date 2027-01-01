@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from balatro_rl.dashboard import RunStore, serve_in_thread, stats
+from balatro_rl.dashboard import RunStore, data, serve_in_thread, stats
 from balatro_rl.dashboard.advisor import DEFAULT_MODEL, Advisor, load_key
 from balatro_rl.dashboard.control import Control, resume_args
-from balatro_rl.seed_queue import SeedQueue, parse_seeds
+from balatro_rl.process import process_born
 from test_dashboard import _post, runs  # noqa: F401 - `runs` is a fixture
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -142,7 +142,7 @@ def test_snapshot_curve_axis_badges_and_notes(runs):  # noqa: F811
     assert {u["x"] for u in snap["updates"] if u["run"] == "child"} == {192, 240, 288}
 
 
-def test_control_panel(runs):  # noqa: F811
+def test_control_panel(runs, monkeypatch):  # noqa: F811
     launched, killed = [], []
 
     class Proc:
@@ -165,54 +165,41 @@ def test_control_panel(runs):  # noqa: F811
     with pytest.raises(ValueError, match="no checkpoint"):
         ctl.start("child")
     (rd / "ckpt.pt").write_bytes(b"x")
-    ctl.start("child", 4)
+    with pytest.raises(ValueError, match="old trainer"):
+        ctl.start("child")
+    cfg = json.loads((rd / "config.json").read_text())
+    (rd / "config.json").write_text(json.dumps({**cfg, "experiment": {}}))
+    ctl.start("child")
     cmd, log = launched[0]
-    assert (
-        cmd[cmd.index("--name") + 1] == "child"
-        and "--resume" in cmd
-        and "--instances=4" in cmd
-    )
-    assert {"--lr=0.0003", "--epochs=3", "--games-per-update=48"} <= set(
-        cmd
-    )  # saved settings, not the defaults
-    assert not any(a.startswith(("--deck", "--phases", "--dashboard")) for a in cmd)
+    assert cmd[-3:] == resume_args("child") == ["--name", "child", "--resume"]
     assert log == rd / "train.log" and ctl.busy() == ["child"]
     with pytest.raises(RuntimeError, match="one trainer at a time"):
         ctl.start("parent")
-    with pytest.raises(RuntimeError, match="not training"):
-        ctl.scale("child", 3)  # launched, not reporting yet
 
-    (rd / "status.json").write_text(
-        json.dumps({"state": "running", "pid": os.getpid(), "updated": time.time()})
-    )
-    assert not ctl.launching("child")
-    first, second = ctl.scale("child", 6), ctl.scale("child", 3)
-    assert (second["instances"], second["rev"]) == (3, first["rev"] + 1)
-    assert json.loads((rd / "control.json").read_text())["instances"] == 3
-    with pytest.raises(ValueError):
-        ctl.scale("child", 17)
-
-    req = ctl.request_seeds("child", "abcd1234, 7k2m9qab", "train", 10)
-    assert req["seeds"] == [
-        {"seed": "ABCD1234", "n": 10},
-        {"seed": "7K2M9QAB", "n": 10},
-    ]
-    assert req["games"] == 20 and req["live"]
-    with pytest.raises(ValueError, match="OOPS0000"):
-        parse_seeds("OOPS0000")  # no letter O in the game's seed alphabet
-    with pytest.raises(ValueError, match="1..1000"):
-        ctl.request_seeds("child", "ABCD1234", "train", 1001)
-    queued = ctl.request_seeds(
-        "parent", "ABCD1234"
-    )  # not training: kept for its next trainer
-    assert (
-        not queued["live"]
-        and SeedQueue(runs / "rl" / "parent").pending()[0]["left"] == 1
-    )
-    assert ctl.clear_seeds("parent") == {"cleared": 1}
-
+    live: dict[str, Any] = {
+        "state": "running",
+        "pid": os.getpid(),
+        "updated": time.time(),
+    }
+    live["born"] = process_born(os.getpid())
+    (rd / "status.json").write_text(json.dumps(live))
+    assert live["born"] and not ctl.launching("child")
     ctl.stop("child")
     assert killed == [(os.getpid(), signal.SIGTERM)]
+    # the number went to another trainer
+    ctl.born = lambda pid: live["born"] + 1
+    with pytest.raises(RuntimeError, match="is not child's trainer"):
+        ctl.stop("child")
+    ctl.born = lambda pid: None
+    for says in ({"born": None}, {}):  # nobody can tell whose process it is
+        old = {k: v for k, v in live.items() if k != "born"}
+        (rd / "status.json").write_text(json.dumps({**old, **says}))
+        with monkeypatch.context() as m:
+            m.setattr(data, "process_born", lambda pid: None)
+            with pytest.raises(RuntimeError, match="is not child's trainer"):
+                ctl.stop("child")
+    (rd / "status.json").write_text(json.dumps(live))
+    ctl.born = process_born
     ctl.cmdline = lambda pid: ["python", "something_else.py"]
     with pytest.raises(RuntimeError, match="is not child's trainer"):
         ctl.stop("child")
@@ -273,6 +260,32 @@ def test_reasoning_rounds(runs, monkeypatch):  # noqa: F811
         "child"
     )  # the next round sees the previous one, so it can build on it
     assert "buy more mult" in calls[1][2]["messages"][1]["content"]
+    # going back to an older checkpoint throws games away: what is played then is new
+    now, played = time.time(), runs / "eval" / "rl_child_eval.jsonl"
+    before = [json.loads(line) for line in played.read_text().splitlines()]
+    played.write_text("".join(json.dumps({**g, "ts": now + 50}) + "\n" for g in before))
+    # a round has seen the games it read, whenever it began
+    adv = Advisor(RunStore(runs), post=fake_post, autostart=False)
+    adv.run_round("child")
+    assert adv.status("child")["games_since"] == 0
+    # one that ends while the prompt is being written may not be in it
+    page = adv.store.snapshot
+
+    def slow(name):
+        with open(played, "a") as f:
+            f.write(json.dumps({"won": False, "version": 1, "ts": now + 55}) + "\n")
+        return page(name)
+
+    monkeypatch.setattr(adv.store, "snapshot", slow)
+    assert adv.run_round("child")["state"] == "done"
+    assert adv.status("child")["games_since"] == 1
+    with open(runs / "rl" / "child" / "events.jsonl", "a") as f:
+        f.write(json.dumps({"ts": now + 60, "kind": "resume", "version": -1}) + "\n")
+    adv = Advisor(RunStore(runs), post=fake_post, autostart=False)
+    assert [adv.status("child")[k] for k in ("games_total", "games_since")] == [0, 0]
+    with open(played, "a") as f:
+        f.write(json.dumps({"won": False, "version": 1, "ts": now + 70}) + "\n")
+    assert [adv.status("child")[k] for k in ("games_total", "games_since")] == [1, 1]
 
     def failing(url, headers, body, timeout):
         raise urllib.error.HTTPError(url, 500, "boom", email.message.Message(), None)
@@ -323,20 +336,8 @@ def test_control_api(runs):  # noqa: F811
             {"title": "Seeded boss curriculum", "kind": "curriculum"},
         )
         assert code == 200 and note["kind"] == "curriculum"
-        code, req = _post(
-            base,
-            "/api/seeds",
-            {"run": "child", "seeds": "ABCD1234", "mode": "train", "n": 5},
-        )
-        assert code == 200 and req["games"] == 5 and not req["live"]
-        assert get("/api/run?name=child")["seed_queue"][0]["left"] == 5
-        assert _post(base, "/api/seeds/clear", {"run": "child"}) == (
-            200,
-            {"cleared": 5},
-        )
-        assert (
-            _post(base, "/api/train/scale", {"run": "nope", "instances": 3})[0] == 404
-        )
+        assert _post(base, "/api/train/start", {"run": "nope"})[0] == 404
+        assert _post(base, "/api/train/start", {"run": "child"})[0] == 409
         code, st = _post(base, "/api/advisor/settings", {"run": "child", "every": 500})
         assert (
             code == 200
@@ -349,77 +350,3 @@ def test_control_api(runs):  # noqa: F811
     finally:
         srv.shutdown()
         srv.server_close()
-
-
-def test_seed_queue_outlives_the_trainer(tmp_path):
-    q = SeedQueue(tmp_path)
-    a = q.add("BBBB2222 cccc3333 BBBB2222", "train", 3)  # duplicates dropped
-    q.add(["AAAA1111"], "probe")
-    assert [(p["seed"], p["mode"], p["left"]) for p in q.pending()] == [
-        ("BBBB2222", "train", 3),
-        ("CCCC3333", "train", 3),
-        ("AAAA1111", "probe", 1),
-    ]
-    q.record(a["batch"], "BBBB2222")
-    q.record(a["batch"], "BBBB2222")
-    nxt = SeedQueue(tmp_path)  # e.g. the next trainer, after a stop
-    assert (
-        nxt.pending()[0]["seed"],
-        nxt.pending()[0]["done"],
-        nxt.pending()[0]["left"],
-    ) == ("BBBB2222", 2, 1)
-    assert nxt.clear() == 1 + 3 + 1 and nxt.pending() == []
-    with open(nxt.requests_path, "a") as f:
-        f.write(
-            '{"batch": "b9", "mo'
-        )  # a writer that died mid-line does not swallow the next request
-    nxt.add("DDDD4444", "train", 2)
-    assert [(p["seed"], p["left"]) for p in nxt.pending()] == [
-        ("DDDD4444", 2)
-    ]  # a clear drops only earlier ones
-    with pytest.raises(ValueError, match="probe or train"):
-        nxt.add("DDDD4444", "eval")
-
-
-def test_resume_args_pass_the_saved_settings():
-    saved = {
-        "name": "ppo2",
-        "init": "runs/rl/ppo1/ckpt_final.pt",
-        "resume": True,
-        "instances": 12,
-        "deck": "CHECKERED",
-        "stake": "WHITE",
-        "phases": ["SHOP"],
-        "lr": 5e-05,
-        "shaping": -0.5,
-        "ref": "",
-        "kl_bc": 0.05,
-        "dashboard": 8765,
-        "dashboard_host": "127.0.0.1",
-        "watch": False,
-        "watch_speed": 2.0,
-        "expert_cfg": "v5",
-        "shop_cfg": {"x": 1},
-        "budget": None,
-    }
-    args = resume_args("ppo2", saved, 8)
-    assert args[:3] == ["--name", "ppo2", "--resume"]
-    assert set(args[3:]) == {
-        "--init=runs/rl/ppo1/ckpt_final.pt",
-        "--lr=5e-05",
-        "--shaping=-0.5",
-        "--ref=",
-        "--kl-bc=0.05",
-        "--instances=8",
-    }
-    assert "--instances=12" in resume_args("ppo2", saved)
-
-
-def test_trainer_reads_control_files(tmp_path):
-    from train import code_version, read_control
-
-    assert read_control(tmp_path) == {}
-    (tmp_path / "control.json").write_text(json.dumps({"instances": 6, "rev": 2}))
-    assert read_control(tmp_path) == {"instances": 6, "rev": 2}
-    cv = code_version()
-    assert cv is None or (cv["commit"] and isinstance(cv["dirty"], list))

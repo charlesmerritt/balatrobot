@@ -121,7 +121,7 @@
     {
       "name": "buy",
       "summary": "Buy a card from the shop",
-      "description": "Buy a card, voucher, or pack from the shop. Must provide exactly one of: card, voucher, or pack.",
+      "description": "Buy a card, voucher, or pack from the shop. Must provide exactly one of: card, voucher, or pack. With card, use: true uses a consumable at once instead of keeping it.",
       "tags": [
         {
           "$ref": "#/components/tags/shop"
@@ -153,6 +153,14 @@
           "schema": {
             "type": "integer",
             "minimum": 0
+          }
+        },
+        {
+          "name": "use",
+          "description": "With card: use the consumable at once instead of keeping it",
+          "required": false,
+          "schema": {
+            "type": "boolean"
           }
         }
       ],
@@ -519,8 +527,8 @@
     },
     {
       "name": "reroll",
-      "summary": "Reroll shop items",
-      "description": "Reroll to update the cards in the shop area. Costs money.",
+      "summary": "Reroll shop items, or the boss",
+      "description": "Reroll to update the cards in the shop area. At blind selection, reroll this ante's boss for $10 (Retcon, or Director's Cut once an ante). Costs money.",
       "tags": [
         {
           "$ref": "#/components/tags/shop"
@@ -636,7 +644,7 @@
     {
       "name": "sell",
       "summary": "Sell a joker or consumable",
-      "description": "Sell a joker or consumable from player inventory. Must provide exactly one of: joker or consumable.",
+      "description": "Sell a joker or consumable from player inventory. Must provide exactly one of: joker or consumable. Works at blind selection, during a round, after it, in the shop and with a pack open.",
       "tags": [
         {
           "$ref": "#/components/tags/shop"
@@ -853,7 +861,7 @@
     {
       "name": "use",
       "summary": "Use a consumable card",
-      "description": "Use a consumable card with optional target cards. Some consumables require card selection.",
+      "description": "Use a consumable card with optional target cards. Some consumables require card selection. Works at blind selection, during a round, after it, in the shop and with a pack open; card selection needs a hand.",
       "tags": [
         {
           "$ref": "#/components/tags/cards"

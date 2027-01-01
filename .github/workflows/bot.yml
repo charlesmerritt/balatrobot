@@ -1,0 +1,67 @@
+name: Bot
+on:
+  push:
+    branches: [main, dev]
+    paths: ["bot/**", "src/lua/**", ".github/workflows/bot.yml"]
+  pull_request:
+    branches: [main, dev]
+    paths: ["bot/**", "src/lua/**", ".github/workflows/bot.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    name: Rust core
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bot/rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            bot/rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('bot/rust/Cargo.lock') }}
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --release --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --release --locked
+  python:
+    name: Training and parity
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bot
+    env:
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "bot/uv.lock"
+      - name: Install
+        run: uv sync --locked
+      - name: Types
+        working-directory: .
+        run: |
+          uv sync --locked --group dev
+          .venv/bin/ty check --project bot
+      - name: Lua, for the mod's waits
+        run: sudo apt-get update -q && sudo apt-get install -y -q liblua5.4-0
+      - name: Test
+        run: uv run pytest -q
+      - name: Parity report
+        run: uv run scripts/parity.py report --games 100

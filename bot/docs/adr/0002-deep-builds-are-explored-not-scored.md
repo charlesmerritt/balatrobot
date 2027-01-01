@@ -1,5 +1,7 @@
 # Deep builds are reached by exploration levers, not by a hand-written synergy score
 
+> Superseded by [ADR 0004](0004-the-policy-gets-facts-and-no-ratings.md).
+
 The strongest Balatro lines take many coordinated moves across a run: thinning the deck to one suit with tarots,
 copying upgraded cards, finding the xMult jokers and ordering them correctly. Their first steps look useless, so a
 policy exploring at random almost never finds them. We first planned to shape exploration with a hand-written

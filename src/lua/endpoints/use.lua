@@ -36,7 +36,13 @@ return {
     },
   },
 
-  requires_state = { G.STATES.SELECTING_HAND, G.STATES.SHOP },
+  requires_state = {
+    G.STATES.SELECTING_HAND,
+    G.STATES.SHOP,
+    G.STATES.BLIND_SELECT,
+    G.STATES.ROUND_EVAL,
+    G.STATES.SMODS_BOOSTER_OPENED,
+  },
 
   ---@param args Request.Endpoint.Use.Params
   ---@param send_response fun(response: Response.Endpoint)
@@ -55,20 +61,28 @@ return {
     local consumable_card = G.consumeables.cards[args.consumable + 1]
 
     -- Step 2: Determine Card Selection Requirements
-    local requires_cards = consumable_card.ability.consumeable.max_highlighted ~= nil
+    -- Aura takes exactly one card, but its config doesn't say so
+    local is_aura = consumable_card.config.center.key == "c_aura"
+    local requires_cards = is_aura or consumable_card.ability.consumeable.max_highlighted ~= nil
 
     -- Step 3: State Validation for Card-Selecting Consumables
-    if requires_cards and G.STATE ~= G.STATES.SELECTING_HAND then
+    -- An Arcana or Spectral pack deals a hand to choose from, other packs don't
+    local hand_in_pack = G.STATE == G.STATES.SMODS_BOOSTER_OPENED and G.hand and #G.hand.cards > 0
+    if hand_in_pack and SMODS.OPENED_BOOSTER then
+      SMODS.OPENED_BOOSTER.bb_dealt = true -- for `pack`, should Immolate destroy it now
+    end
+    if requires_cards and G.STATE ~= G.STATES.SELECTING_HAND and not hand_in_pack then
       send_response({
         message = "Consumable '"
           .. consumable_card.ability.name
-          .. "' requires card selection and can only be used in SELECTING_HAND state",
+          .. "' requires card selection and can only be used in SELECTING_HAND state or in a pack that deals a hand",
         name = BB_ERROR_NAMES.INVALID_STATE,
       })
       return
     end
 
     -- Step 4: Cards Parameter Validation
+    local given = {}
     if requires_cards then
       if not args.cards or #args.cards == 0 then
         send_response({
@@ -78,8 +92,16 @@ return {
         return
       end
 
-      -- Validate each card index is in range
+      -- Validate each card index is in range and given once: the game would use the card twice
       for _, card_idx in ipairs(args.cards) do
+        if given[card_idx] then
+          send_response({
+            message = "Card index given twice: " .. card_idx,
+            name = BB_ERROR_NAMES.BAD_REQUEST,
+          })
+          return
+        end
+        given[card_idx] = true
         if card_idx < 0 or card_idx >= #G.hand.cards then
           send_response({
             message = "Card index out of range: " .. card_idx,
@@ -90,10 +112,29 @@ return {
       end
     end
 
+    -- What Cerulean Bell selected can't be deselected: its card, and a card that Death made a copy of it. A
+    -- Cryptid copy carries the mark without being selected. With nothing selected, the game selects the first.
+    local forced = {}
+    if requires_cards then
+      local any_selected = #G.hand.highlighted > 0
+      for i, hand_card in ipairs(G.hand.cards) do
+        if hand_card.ability.forced_selection and (hand_card.highlighted or not (any_selected or forced[1])) then
+          forced[#forced + 1] = hand_card
+          if not given[i - 1] then
+            send_response({
+              message = "Card " .. (i - 1) .. " is always selected and must be among the cards",
+              name = BB_ERROR_NAMES.NOT_ALLOWED,
+            })
+            return
+          end
+        end
+      end
+    end
+
     -- Step 5: Explicit Min/Max Card Count Validation
     if requires_cards then
       local min_cards = consumable_card.ability.consumeable.min_highlighted or 1
-      local max_cards = consumable_card.ability.consumeable.max_highlighted
+      local max_cards = is_aura and 1 or consumable_card.ability.consumeable.max_highlighted
       local card_count = #args.cards
 
       -- Check if consumable requires exact number of cards
@@ -157,7 +198,7 @@ return {
 
     -- Log what we're using with target cards
     local cons_name = consumable_card.ability.name
-    if args.cards and #args.cards > 0 then
+    if requires_cards then
       local targets = BB_LOGGER.format_playing_cards(G.hand.cards, args.cards)
       sendDebugMessage(string.format("Using '%s' on: %s", cons_name, targets), "BB.ENDPOINTS")
     else
@@ -165,7 +206,20 @@ return {
     end
 
     -- Step 7: Game-Level Validation (e.g. try to use Familiar Spectral when G.hand is not available)
+    -- A refused request leaves only Cerulean Bell's cards selected
+    local function deselect()
+      if requires_cards then
+        for i = #G.hand.highlighted, 1, -1 do
+          G.hand:remove_from_highlighted(G.hand.highlighted[i], true)
+        end
+        for _, hand_card in ipairs(forced) do
+          G.hand:add_to_highlighted(hand_card, true)
+        end
+      end
+    end
+
     if not consumable_card:can_use_consumeable() then
+      deselect()
       send_response({
         message = "Consumable '" .. consumable_card.ability.name .. "' cannot be used at this time",
         name = BB_ERROR_NAMES.NOT_ALLOWED,
@@ -175,6 +229,7 @@ return {
 
     -- Step 8: Space Check (not tested)
     if consumable_card:check_use() then
+      deselect()
       send_response({
         message = "Cannot use consumable '" .. consumable_card.ability.name .. "': insufficient space",
         name = BB_ERROR_NAMES.NOT_ALLOWED,
@@ -189,6 +244,8 @@ return {
       },
     }
 
+    local initial_state = G.STATE
+
     -- Call game's use_card function
     G.FUNCS.use_card(mock_element, true, true)
 
@@ -198,7 +255,7 @@ return {
       blocking = false,
       func = function()
         -- Condition 1: State restored
-        local state_restored = G.STATE == G.STATES.SELECTING_HAND or G.STATE == G.STATES.SHOP
+        local state_restored = G.STATE == initial_state
 
         -- Condition 2: Controller unlocked
         local controller_unlocked = not G.CONTROLLER.locks.use

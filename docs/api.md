@@ -124,7 +124,7 @@ MENU ──► BLIND_SELECT ──► SELECTING_HAND ──► ROUND_EVAL ──
 - [`buy`](#buy) - Buy a card, voucher, or pack from the shop
 - [`pack`](#pack) - Select a card or skip a pack from an opened booster pack, requires to you select targets for Tarot/Spectral consumables when applicable
 - [`sell`](#sell) - Sell a joker or consumable
-- [`reroll`](#reroll) - Reroll the shop items
+- [`reroll`](#reroll) - Reroll the shop items, or the boss
 - [`cash_out`](#cash_out) - Cash out round rewards and transition to shop
 - [`next_round`](#next_round) - Leave the shop and advance to blind selection
 - [`play`](#play) - Play cards from hand
@@ -321,13 +321,14 @@ curl -X POST http://127.0.0.1:12346 \
 
 Buy a card, voucher, or pack from the shop.
 
-**Parameters:** (exactly one required)
+**Parameters:** (exactly one of `card`, `voucher` and `pack` required)
 
-| Name      | Type    | Required | Description                     |
-| --------- | ------- | -------- | ------------------------------- |
-| `card`    | integer | No       | 0-based index of card to buy    |
-| `voucher` | integer | No       | 0-based index of voucher to buy |
-| `pack`    | integer | No       | 0-based index of pack to buy    |
+| Name      | Type    | Required | Description                                                                   |
+| --------- | ------- | -------- | ----------------------------------------------------------------------------- |
+| `card`    | integer | No       | 0-based index of card to buy                                                  |
+| `voucher` | integer | No       | 0-based index of voucher to buy                                               |
+| `pack`    | integer | No       | 0-based index of pack to buy                                                  |
+| `use`     | boolean | No       | With `card`: use the consumable at once instead of keeping it. Needs no slot. |
 
 **Returns:** [GameState](#gamestate-schema)
 
@@ -408,6 +409,8 @@ Sell a joker or consumable.
 
 **Errors:** `BAD_REQUEST`, `NOT_ALLOWED`
 
+**Required State:** `BLIND_SELECT`, `SELECTING_HAND`, `ROUND_EVAL`, `SHOP`, or `SMODS_BOOSTER_OPENED`
+
 **Example:**
 
 ```bash
@@ -421,13 +424,13 @@ curl -X POST http://127.0.0.1:12346 \
 
 ### `reroll`
 
-Reroll the shop items (costs money).
+Reroll the shop items (costs money). At blind selection, reroll this ante's boss for $10, which takes the Retcon voucher, or Director's Cut once an ante.
 
 **Returns:** [GameState](#gamestate-schema)
 
 **Errors:** `INVALID_STATE`, `NOT_ALLOWED`
 
-**Required State:** `SHOP`
+**Required State:** `SHOP` or `BLIND_SELECT`
 
 **Example:**
 
@@ -549,7 +552,7 @@ Rearrange cards in hand, jokers, or consumables.
 
 **Errors:** `BAD_REQUEST`, `INVALID_STATE`, `NOT_ALLOWED`
 
-**Required State:** Hand cards can be rearranged in `SELECTING_HAND` or `SMODS_BOOSTER_OPENED`. Jokers and consumables can be rearranged in `SHOP`, `SELECTING_HAND`, or `SMODS_BOOSTER_OPENED`.
+**Required State:** Hand cards can be rearranged in `SELECTING_HAND` or `SMODS_BOOSTER_OPENED`. Jokers and consumables can also be rearranged in `BLIND_SELECT`, `ROUND_EVAL` and `SHOP`.
 
 **Example:**
 
@@ -576,6 +579,8 @@ Use a consumable card.
 **Returns:** [GameState](#gamestate-schema)
 
 **Errors:** `BAD_REQUEST`, `INVALID_STATE`, `NOT_ALLOWED`
+
+**Required State:** `BLIND_SELECT`, `SELECTING_HAND`, `ROUND_EVAL`, `SHOP`, or `SMODS_BOOSTER_OPENED`. Consumables that take cards need a hand: `SELECTING_HAND`, or an open Arcana or Spectral pack.
 
 **Example:**
 
@@ -1309,6 +1314,8 @@ Examples: `H_A` (Ace of Hearts), `S_K` (King of Spades), `D_T` (Ten of Diamonds)
 | -32001 | `BAD_REQUEST`    | Invalid parameters or protocol error     |
 | -32002 | `INVALID_STATE`  | Action not allowed in current game state |
 | -32003 | `NOT_ALLOWED`    | Game rules prevent this action           |
+
+A `pack` request whose pack closed before it could be handled also gets `BAD_REQUEST`. Don't send it again: it would be for the next pack.
 
 ---
 

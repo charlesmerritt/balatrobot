@@ -1,9 +1,8 @@
-"""The dashboard's control panel: start / stop / scale training, queue seeds, log procedure changes.
+"""The dashboard's control panel: start and stop training, log procedure changes.
 
-One trainer at a time (every trainer's actor k uses ports 20000 + 125 k). The trainer is started detached
-(`scripts/train.py --name N --resume` plus the run's saved settings, appending to its train.log), so it
-outlives the dashboard; the dashboard talks to a running trainer only through files it polls every ~5 s
-(see scripts/train.py): control.json (actor count) and the seed queue (balatro_rl.seed_queue).
+One trainer at a time (they would share the GPU and the cores). The trainer is started detached
+(`scripts/train.py --name N --resume`, appending to its train.log), so it outlives the dashboard. The
+settings are the run's own, saved in its config.json.
 """
 
 from __future__ import annotations
@@ -17,57 +16,26 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from balatro_rl.seed_queue import SeedQueue
-
+from ..process import process_born
 from .data import RunStore, _read_json
 
 LIVE = ("running", "stalled", "stopping")
-MAX_INSTANCES = 16
 NOTE_KINDS = (
     "procedure",
     "curriculum",
     "reward",
-    "features",
+    "model",
     "code",
     "hyperparameters",
     "evaluation",
     "other",
 )
 Launcher = Callable[[list[str], Path, Path], subprocess.Popen]
-# config.json keys a resume does not pass on: run identity, display options, and what --resume itself
-# restores from config.json (deck / stake / phases / shop config)
-_NOT_PASSED = (
-    "name",
-    "resume",
-    "instances",
-    "dashboard",
-    "dashboard_host",
-    "watch",
-    "watch_speed",
-    "deck",
-    "stake",
-    "phases",
-    "expert_cfg",
-    "shop_cfg",
-)
 
 
-def resume_args(name: str, saved: dict, instances: int | None = None) -> list[str]:
-    """scripts/train.py arguments that resume `name` with its saved settings (config.json).
-
-    A bare `--resume` takes every setting but deck / stake / phases / shop config from the command line, so
-    the saved values are passed explicitly; `instances` replaces the saved actor count.
-    """
-    args = ["--name", name, "--resume"]
-    for k, v in saved.items():
-        if k in _NOT_PASSED or v is None or v is False or isinstance(v, (dict, list)):
-            continue
-        flag = "--" + k.replace("_", "-")
-        args.append(flag if v is True else f"{flag}={v}")
-    n = instances if instances is not None else saved.get("instances")
-    if n is not None:
-        args.append(f"--instances={int(n)}")
-    return args
+def resume_args(name: str) -> list[str]:
+    """scripts/train.py arguments that go on with a run and its saved settings."""
+    return ["--name", name, "--resume"]
 
 
 def _launch(cmd: list[str], cwd: Path, log: Path) -> subprocess.Popen:
@@ -101,12 +69,14 @@ class Control:
         launch: Launcher | None = None,
         kill: Callable[[int, int], None] | None = None,
         cmdline: Callable[[int], list[str]] | None = None,
+        born: Callable[[int], int | None] | None = None,
     ):
         self.store = store
         self.bot = store.root.parent
         self.launch = launch or _launch
         self.kill = kill or os.kill
         self.cmdline = cmdline or _cmdline
+        self.born = born or process_born
         self.launched: dict[str, tuple[subprocess.Popen, float]] = {}
 
     def _dir(self, name: str) -> Path:
@@ -118,7 +88,7 @@ class Control:
         return self.store.status(name).get("state") in LIVE
 
     def launching(self, name: str) -> bool:
-        """Started from here and not reporting yet (loading the checkpoint, starting actors)."""
+        """Started from here and not reporting yet (loading the checkpoint)."""
         p = self.launched.get(name)
         return bool(
             p
@@ -132,24 +102,23 @@ class Control:
 
     # -- trainer ---------------------------------------------------------------------------------------
 
-    def start(self, name: str, instances: int | None = None) -> dict:
+    def start(self, name: str) -> dict:
         rd = self._dir(name)
         busy = self.busy()
         if busy:
-            raise RuntimeError(
-                f"{busy[0]} is already training (one trainer at a time: actors share ports)"
-            )
+            raise RuntimeError(f"{busy[0]} is already training (one trainer at a time)")
         if not (rd / "ckpt.pt").exists():
             raise ValueError(
-                f"{name} has no checkpoint to resume; start a new run with scripts/train.py --init ..."
+                f"{name} has no checkpoint to resume; start a new run with scripts/train.py"
             )
-        if instances is not None and not 1 <= int(instances) <= MAX_INSTANCES:
-            raise ValueError(f"instances must be 1..{MAX_INSTANCES}")
-        saved = _read_json(rd / "config.json") or {}
+        if "experiment" not in (_read_json(rd / "config.json") or {}):
+            raise ValueError(
+                f"{name} was trained by the old trainer and can't be resumed"
+            )
         cmd = [
             sys.executable,
             str(self.bot / "scripts/train.py"),
-            *resume_args(name, saved, instances),
+            *resume_args(name),
         ]
         self.launched[name] = (
             self.launch(cmd, self.bot, rd / "train.log"),
@@ -164,45 +133,12 @@ class Control:
         if st.get("state") not in LIVE or not isinstance(pid, int):
             raise RuntimeError(f"{name} is not training")
         args = self.cmdline(pid)
-        if not any(a.endswith("train.py") for a in args) or name not in args:
+        # the number may have gone to another trainer since: only the run's own was born when it says
+        own = st.get("born") is not None and st["born"] == self.born(pid)
+        if not own or not any(Path(a).name == "train.py" for a in args):
             raise RuntimeError(f"PID {pid} is not {name}'s trainer")
-        self.kill(
-            pid, signal.SIGTERM
-        )  # checkpoint, finish, stop the game instances (~2 min)
+        self.kill(pid, signal.SIGTERM)  # finishes the update and saves
         return {"stopping": name, "pid": pid}
-
-    def scale(self, name: str, instances: int) -> dict:
-        rd = self._dir(name)
-        if not self._live(name):
-            raise RuntimeError(f"{name} is not training")
-        n = int(instances)
-        if not 1 <= n <= MAX_INSTANCES:
-            raise ValueError(f"instances must be 1..{MAX_INSTANCES}")
-        c = _read_json(rd / "control.json") or {}
-        c = {
-            "instances": n,
-            "rev": int(c.get("rev") or 0) + 1,
-            "ts": round(time.time(), 1),
-        }
-        tmp = rd / "control.json.tmp"
-        tmp.write_text(json.dumps(c))
-        tmp.replace(rd / "control.json")
-        return c
-
-    # -- seeds -------------------------------------------------------------------------------------------
-
-    def request_seeds(self, name: str, seeds, mode: str = "probe", n: int = 1) -> dict:
-        """Queue `n` games on each seed; a running trainer starts them within ~5 s, else the next one does."""
-        req = SeedQueue(self._dir(name)).add(seeds, mode, n)
-        return {
-            **req,
-            "games": sum(s["n"] for s in req["seeds"]),
-            "live": self._live(name),
-        }
-
-    def clear_seeds(self, name: str) -> dict:
-        """Drop the queued games not started yet (games in progress finish)."""
-        return {"cleared": SeedQueue(self._dir(name)).clear()}
 
     # -- change log ----------------------------------------------------------------------------------------
 

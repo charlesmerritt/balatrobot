@@ -67,34 +67,31 @@ return {
       end,
     }))
 
-    local function tag_lock_held()
-      for k, v in pairs(G.CONTROLLER.locks) do
-        if type(k) == "number" and v then
-          return true
-        end
+    -- A tag's pack is open, or the next blind is up; what else a tag gives (Skip Tag's
+    -- money) comes after its lock is released.
+    local finished = BB_BOOSTER.once_settled(function()
+      if G.STATE == G.STATES.SMODS_BOOSTER_OPENED then
+        return BB_BOOSTER.just_opened(nil, nil)
       end
-      return false
-    end
+      local blinds = BB_GAMESTATE.get_blinds_info()
+      return G.STATE == G.STATES.BLIND_SELECT
+        and G.STATE_COMPLETE
+        and G.GAME.blind_on_deck ~= nil
+        and G.blind_select_opts ~= nil
+        and blinds[current_blind_key].status == "SKIPPED"
+    end)
 
     -- Not blocking: the events that open a tag's booster are queued after this one.
     G.E_MANAGER:add_event(Event({
       trigger = "condition",
       blocking = false,
       func = function()
-        if not tags_applied or tag_lock_held() then
+        -- skip_blind itself holds a lock for 2.5 s of game time, in which the game takes no
+        -- consumable: a `use` sent before it ends would be refused.
+        if not tags_applied or BB_BOOSTER.tag_applying() or G.CONTROLLER.locks.skip_blind then
           return false
         end
-        local done
-        if G.STATE == G.STATES.SMODS_BOOSTER_OPENED then
-          done = BB_BOOSTER.just_opened(nil, nil)
-        else
-          local blinds = BB_GAMESTATE.get_blinds_info()
-          done = G.STATE == G.STATES.BLIND_SELECT
-            and G.STATE_COMPLETE
-            and G.GAME.blind_on_deck ~= nil
-            and G.blind_select_opts ~= nil
-            and blinds[current_blind_key].status == "SKIPPED"
-        end
+        local done = finished()
         if done then
           sendDebugMessage("Return skip()", "BB.ENDPOINTS")
           send_response(BB_GAMESTATE.get_gamestate())

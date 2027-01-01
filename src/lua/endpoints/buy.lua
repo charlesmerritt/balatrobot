@@ -8,6 +8,7 @@
 ---@field card integer? 0-based index of card to buy
 ---@field voucher integer? 0-based index of voucher to buy
 ---@field pack integer? 0-based index of pack to buy
+---@field use boolean? Use the consumable at once instead of keeping it (with card)
 
 -- ==========================================================================
 -- Buy Endpoint
@@ -35,6 +36,11 @@ return {
       type = "integer",
       required = false,
       description = "0-based index of pack to buy",
+    },
+    use = {
+      type = "boolean",
+      required = false,
+      description = "Use the consumable at once instead of keeping it (with card)",
     },
   },
 
@@ -129,9 +135,33 @@ return {
       return
     end
 
+    -- "Buy and use" needs no slot, but a consumable that can be used right now
+    if args.use then
+      local to_use = args.card and G.shop_jokers.cards[pos]
+      if not (to_use and to_use.ability and to_use.ability.consumeable) then
+        send_response({
+          message = "Only a consumable can be bought with 'use'",
+          name = BB_ERROR_NAMES.BAD_REQUEST,
+        })
+        return
+      end
+      -- check_use: Ankh with full joker slots would be paid for and lost
+      if not to_use:can_use_consumeable() or to_use:check_use() then
+        send_response({
+          message = "Consumable '" .. to_use.ability.name .. "' cannot be used at this time",
+          name = BB_ERROR_NAMES.NOT_ALLOWED,
+        })
+        return
+      end
+    end
+
+    -- A Negative card brings its own slot, which is enough unless there are more cards than slots
+    local shop_card = args.card and G.shop_jokers.cards[pos]
+    local own_slot = shop_card and shop_card.edition and shop_card.edition.negative and 1 or 0
+
     -- Ensure there is space in joker area
-    if card.set == "JOKER" then
-      if gamestate.jokers.count >= gamestate.jokers.limit then
+    if not args.use and card.set == "JOKER" then
+      if gamestate.jokers.count >= gamestate.jokers.limit + own_slot then
         send_response({
           message = "Cannot purchase joker card, joker slots are full. Current: "
             .. gamestate.jokers.count
@@ -144,8 +174,8 @@ return {
     end
 
     -- Ensure there is space in consumable area
-    if card.set == "PLANET" or card.set == "SPECTRAL" or card.set == "TAROT" then
-      if gamestate.consumables.count >= gamestate.consumables.limit then
+    if not args.use and (card.set == "PLANET" or card.set == "SPECTRAL" or card.set == "TAROT") then
+      if gamestate.consumables.count >= gamestate.consumables.limit + own_slot then
         send_response({
           message = "Cannot purchase consumable card, consumable slots are full. Current: "
             .. gamestate.consumables.count
@@ -201,10 +231,16 @@ return {
     -- UI builds a new area, G.pack_cards is the previous pack's.
     local live_pack = args.pack and G.shop_booster.cards[pos] or nil
     local old_pack_area = G.pack_cards
+    local pack_opened = BB_BOOSTER.once_settled(function()
+      return BB_BOOSTER.just_opened(live_pack, old_pack_area)
+    end)
 
     -- Use appropriate function: use_card for vouchers, buy_from_shop for others
     if args.voucher or args.pack then
       G.FUNCS.use_card(btn)
+    elseif args.use then
+      -- the shop's "buy and use" button is told apart by its id
+      G.FUNCS.buy_from_shop({ config = { id = "buy_and_use", ref_table = G.shop_jokers.cards[pos] } })
     else
       G.FUNCS.buy_from_shop(btn)
     end
@@ -236,7 +272,13 @@ return {
       func = function()
         local done = false
 
-        if args.card then
+        if args.use then
+          -- What it did to money, slots or the shop depends on the card: wait until it is out of the
+          -- shop and the game has finished using it
+          local bought = live_card and live_card.area ~= G.shop_jokers
+          local used = not G.CONTROLLER.locks.use and not (G.GAME.STOP_USE and G.GAME.STOP_USE > 0)
+          done = bought and used and G.STATE == G.STATES.SHOP and G.STATE_COMPLETE
+        elseif args.card then
           local shop_count = (G.shop_jokers and G.shop_jokers.config and G.shop_jokers.config.card_count or 0)
           local dest_count = (G.jokers and G.jokers.config and G.jokers.config.card_count or 0)
             + (G.consumeables and G.consumeables.config and G.consumeables.config.card_count or 0)
@@ -283,7 +325,7 @@ return {
           end
         elseif args.pack then
           local money_deducted = (G.GAME.dollars == initial_money - charged())
-          done = money_deducted and BB_BOOSTER.just_opened(live_pack, old_pack_area)
+          done = money_deducted and pack_opened()
         end
 
         if done then
