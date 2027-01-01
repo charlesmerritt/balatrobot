@@ -180,10 +180,22 @@ def _selected(game: Game, params: str) -> set[int]:
     """Under Cerulean Bell, the cards selected when a consumable is used: those held, and its targets."""
     if not _marked(game):
         return set()
-    cards = (json.loads(params) or {}).get("cards") or []
+    asked = json.loads(params) or {}
+    at, cards = asked.get("consumable"), asked.get("cards")
     hand = game.to_dict()["areas"]["hand"]
-    given = {i for i in cards if isinstance(i, int) and 0 <= i < len(hand)}
+    given = set()
+    # what this can't read is refused, and one that takes no cards ignores them
+    if isinstance(at, int) and isinstance(cards, list) and _takes_cards(game, at):
+        given = {i for i in cards if isinstance(i, int) and 0 <= i < len(hand)}
     return _ids(game, _held) | {hand[i]["sort_id"] for i in given}
+
+
+def _takes_cards(game: Game, consumable: int) -> bool:
+    held = game.to_dict()["areas"]["consumables"]
+    if not 0 <= consumable < len(held):
+        return False
+    aura = held[consumable]["center"] == "c_aura"
+    return aura or consumable_target_info(game, "consumables", consumable)[2]
 
 
 def _swaps(order: list[int]) -> list[Any]:

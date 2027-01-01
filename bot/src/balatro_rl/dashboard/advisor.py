@@ -333,9 +333,10 @@ class Advisor:
             "model": s["model"],
         }
         try:
+            # first: what ends meanwhile may be in the prompt, and counts as new all the same
+            seen = self.store.outcomes(name)
             snap = self.store.snapshot(name)
             prompt = build_prompt(snap, self.rounds(name))
-            seen = self.store.outcomes(name)
             rec.update(
                 prompt=prompt,
                 games_total=len(seen),

@@ -606,9 +606,15 @@ def test_what_a_rollback_threw_away_is_gone_from_the_page(tmp_path: Path):
     assert [e["versions"] for e in snap["evals"]] == [[1, 1]]
     assert snap["critic"]["decisions"] == 100 + 180 + 260
     # a clock that was set back while the run stood still
-    with open(log.dir / "events.jsonl", "a") as f:
-        f.write(json.dumps({"ts": time.time() + 3600, "kind": "stop"}) + "\n")
+    late = {"version": 3, "decisions": 300, "train_games": 300}
+    with open(log.dir / "metrics.jsonl", "a") as f:
+        f.write(json.dumps({**late, "ts": time.time() + 3600}) + "\n")
+    # its games were written, and then it died before it wrote the evaluation
+    with open(log.games, "a") as f:
+        game = {"won": True, "version": 3, "ts": time.time() + 7200}
+        f.write(json.dumps(game) + "\n")
     again = RunLog(tmp_path, exp)
     again.event("resume", version=2, hparams={})
     kept = RunStore(tmp_path).snapshot("r")["updates"]
     assert [u["train_games"] for u in kept] == [100, 180]
+    assert not any(g["won"] for g in RunStore(tmp_path).outcomes("r"))

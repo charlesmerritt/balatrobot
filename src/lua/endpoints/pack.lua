@@ -83,26 +83,37 @@ endpoint = {
 
   ---@param args Request.Endpoint.Pack.Params
   ---@param send_response fun(response: Response.Endpoint)
-  execute = function(args, send_response, waited_since)
+  execute = function(args, send_response, waited)
     sendDebugMessage("Init pack()", "BB.ENDPOINTS")
 
     -- A booster opened by a tag or a purchase creates its cards ~1.3 s after
     -- opening, and then deals its hand; acting on it before then crashes the
-    -- game or leaves cards behind (utils/booster.lua). Wait for both, then handle
-    -- the request. After 10 s the cards are enough: a hand that the player dealt
-    -- and destroyed in the game itself looks like one still to come.
-    local since = waited_since or G.TIMERS.REAL
-    local waited = G.TIMERS.REAL - since >= 10
-    if not waited and not (BB_BOOSTER.ready() and BB_BOOSTER.settled()) then
+    -- game or leaves cards behind (utils/booster.lua). Both are done once the
+    -- cards are there and the game has settled. Should it not settle in 10 s,
+    -- nothing is done to a pack whose hand may still be on its way.
+    if not waited then
+      local booster, elapsed = SMODS.OPENED_BOOSTER, BB_BOOSTER.stopwatch()
       G.E_MANAGER:add_event(Event({
         trigger = "condition",
         blocking = false,
         func = function()
-          if (BB_BOOSTER.ready() and BB_BOOSTER.settled()) or G.TIMERS.REAL - since >= 10 then
-            endpoint.execute(args, send_response, since)
-            return true
+          local late = elapsed() >= 10
+          if SMODS.OPENED_BOOSTER ~= booster then
+            send_response({
+              message = "The pack closed before the request was handled",
+              name = BB_ERROR_NAMES.INVALID_STATE,
+            })
+          elseif BB_BOOSTER.populated() and BB_BOOSTER.settled() or late and BB_BOOSTER.ready() then
+            endpoint.execute(args, send_response, true)
+          elseif late then
+            send_response({
+              message = "The pack is not ready: the game is still busy opening it",
+              name = BB_ERROR_NAMES.NOT_ALLOWED,
+            })
+          else
+            return false
           end
-          return false
+          return true
         end,
       }))
       return

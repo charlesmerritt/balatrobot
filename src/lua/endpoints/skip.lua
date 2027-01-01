@@ -67,8 +67,18 @@ return {
       end,
     }))
 
-    local pack_opened = BB_BOOSTER.once_settled(function()
-      return BB_BOOSTER.just_opened(nil, nil)
+    -- A tag's pack is open, or the next blind is up; what else a tag gives (Skip Tag's
+    -- money) comes after its lock is released.
+    local finished = BB_BOOSTER.once_settled(function()
+      if G.STATE == G.STATES.SMODS_BOOSTER_OPENED then
+        return BB_BOOSTER.just_opened(nil, nil)
+      end
+      local blinds = BB_GAMESTATE.get_blinds_info()
+      return G.STATE == G.STATES.BLIND_SELECT
+        and G.STATE_COMPLETE
+        and G.GAME.blind_on_deck ~= nil
+        and G.blind_select_opts ~= nil
+        and blinds[current_blind_key].status == "SKIPPED"
     end)
 
     -- Not blocking: the events that open a tag's booster are queued after this one.
@@ -81,17 +91,7 @@ return {
         if not tags_applied or BB_BOOSTER.tag_applying() or G.CONTROLLER.locks.skip_blind then
           return false
         end
-        local done
-        if G.STATE == G.STATES.SMODS_BOOSTER_OPENED then
-          done = pack_opened()
-        else
-          local blinds = BB_GAMESTATE.get_blinds_info()
-          done = G.STATE == G.STATES.BLIND_SELECT
-            and G.STATE_COMPLETE
-            and G.GAME.blind_on_deck ~= nil
-            and G.blind_select_opts ~= nil
-            and blinds[current_blind_key].status == "SKIPPED"
-        end
+        local done = finished()
         if done then
           sendDebugMessage("Return skip()", "BB.ENDPOINTS")
           send_response(BB_GAMESTATE.get_gamestate())

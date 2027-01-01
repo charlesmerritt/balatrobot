@@ -101,8 +101,9 @@ class RunLog:
         """The time, to a thousandth and later than every one before: what comes after an event in the
         files then also does by its time, whatever the clock did while the run stood still."""
         if self._last is None:
-            files = ("events.jsonl", "metrics.jsonl", "eval.jsonl")
-            self._last = max(_last_time(self.dir / f) for f in files)
+            names = ("events.jsonl", "metrics.jsonl", "eval.jsonl")
+            files = [self.games, *(self.dir / n for n in names)]
+            self._last = max(map(_last_time, files))
         self._last = max(round(time.time(), 3), round(self._last + 0.001, 3))
         return self._last
 

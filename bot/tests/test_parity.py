@@ -464,10 +464,10 @@ def test_death_s_copy_of_cerulean_bell_s_card_stays_selected():
             assert use(1) == [3, 5]
 
 
-def _under_bell(marked: int, *keys: str) -> Session:
+def _under_bell(marked: int, *keys: str, seed: str = "TEST123") -> Session:
     """A hand with one card that Cerulean Bell holds selected, and these consumables."""
     jackdaw = Jackdaw()
-    jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": "TEST123"})
+    jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": seed})
     jackdaw.handle("select", {})
     game = jackdaw.game
     assert game
@@ -491,23 +491,38 @@ def _use(session: Session, consumable: int, *cards: int) -> list[int]:
 
 
 def test_the_card_that_is_left_of_two_selected_ones_stays_selected():
-    session = _under_bell(5, "c_death", "c_hanged_man", "c_hermit")
+    """Immolate destroys five cards at random: here the first of the two, and not the second."""
+    for seed in some_seeds(60):
+        session = _under_bell(5, "c_death", "c_immolate", seed=seed)
+        assert _use(session, 0, 0, 5) == [0, 5]
+        before = Game(session.game()).to_dict()["areas"]["hand"]
+        shown = _use(session, 0)
+        after = Game(session.game()).to_dict()["areas"]["hand"]
+        left = [c["sort_id"] for c in after]
+        if before[0]["sort_id"] not in left and before[5]["sort_id"] in left:
+            assert shown == [left.index(before[5]["sort_id"])]
+            return
+    raise AssertionError("no seed in which only the second card is left")
+
+
+def test_both_selected_cards_have_to_be_given():
+    session = _under_bell(5, "c_death", "c_hanged_man")
     assert _use(session, 0, 3, 5) == [3, 5]
-    # The Hanged Man takes up to two cards, and both are held: what it leaves is none of them
-    assert not session.check("use", json.dumps({"consumable": 0, "cards": [3]}))[0]
-    game = Game(session.game())
-    snapshot = game.to_dict()
-    del snapshot["areas"]["hand"][3]
-    game.replace_state(snapshot)
-    left = Session.from_game(game._g)
-    assert _use(left, 1) == [4]
+    for cards, ok in (([3], False), ([5], False), ([3, 5], True)):
+        asked = json.dumps({"consumable": 0, "cards": cards})
+        assert session.check("use", asked)[0] is ok
 
 
 def test_a_copy_that_cryptid_left_unselected_stays_so():
     session = _under_bell(3, "c_cryptid", "c_hermit", "c_death")
     assert _use(session, 0, 3) == [3]
     run = Game(session.game())
-    assert len(_marked(run)) == 3 and _use(session, 0) == [3]
+    copies = _marked(run)[1:]
+    # The Hermit ignores cards given to it
+    assert len(copies) == 2 and _use(session, 0, *copies) == [3]
+    for odd in (1, [0.5], ["a"], {}):
+        asked = json.dumps({"consumable": 0, "cards": odd})
+        assert session.call("use", asked)[0] is False
     # a copy in front of the selected card: Death still takes that one and another
     last = len(run.to_dict()["areas"]["hand"]) - 1
     order = json.dumps({"hand": [last, *range(last)]})

@@ -90,25 +90,39 @@ function M.settled()
   return not M.tag_applying()
 end
 
+---A clock that stands still while the game is paused, as its events do. To be
+---read on every update.
+---@return fun(): number seconds of G.TIMERS.REAL since this call
+function M.stopwatch()
+  local last, total = G.TIMERS.REAL, 0
+  return function()
+    if not G.SETTINGS.paused then
+      total = total + G.TIMERS.REAL - last
+    end
+    last = G.TIMERS.REAL
+    return total
+  end
+end
+
 ---A check that holds once `ready` does and the game has settled. Should it
 ---never settle, `ready` is enough when it has held for 10 s.
 ---@param ready fun(): boolean
 ---@return fun(): boolean
 function M.once_settled(ready)
-  local since = nil
+  local elapsed = nil
   return function()
     if not ready() then
-      since = nil
+      elapsed = nil
       return false
     end
-    since = since or G.TIMERS.REAL
-    return M.settled() or G.TIMERS.REAL - since >= 10
+    elapsed = elapsed or M.stopwatch()
+    return elapsed() >= 10 or M.settled()
   end
 end
 
----An opened booster that can be acted on: its cards are there, and its hand, if
----it deals one, has been dealt. Immolate may have destroyed some or all of that
----hand since, which shows if this API opened the booster or a card was picked.
+---An opened booster whose cards are there and whose hand, if it deals one, has
+---been dealt for certain. Immolate may have destroyed some or all of that hand
+---since, which shows if this API opened the booster or a card was picked.
 ---@return boolean
 function M.ready()
   if not M.populated() then

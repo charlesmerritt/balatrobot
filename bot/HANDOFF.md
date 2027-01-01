@@ -101,7 +101,9 @@ Known and left, because each is rare and the fix would cost more than it gives:
     selected, which looks like any other card and which the engines ask for all the same. For the same reason
     training doesn't start from a saved state with several marked cards, also where Death made the second one and
     both are selected: a saved state doesn't tell. `restore(same_run=True)` takes such a state, for the game that
-    jackdaw follows, in which no Cryptid is used under Cerulean Bell.
+    jackdaw follows, in which no Cryptid is used under Cerulean Bell. jackdaw's API takes the first marked card for
+    the selected one after a consumable without targets, so with Cryptid's copies in front it shows another card
+    than Balatro.
 - `free_move` counts for the first 300 free moves of a run (`reward.free_moves_charged`), so that every return
     stays in the critics' range. Later ones cost nothing.
 - Checkpoints saved before `checkpoint.FORMAT` last changed can be neither resumed nor played.
