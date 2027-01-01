@@ -358,6 +358,17 @@ def _tail_lines(path: Path, n: int, max_bytes: int = 64_000) -> list[str]:
     return lines[-n:]
 
 
+def _in_force(records: list[dict], version: Callable[[dict], Any]) -> list[dict]:
+    """Without the records of later versions than one that was written after them."""
+    out: list[dict] = []
+    for r in records:
+        v = version(r)
+        while isinstance(v, int) and out and (version(out[-1]) or 0) > v:
+            out.pop()
+        out.append(r)
+    return out
+
+
 class RunStore:
     """Snapshots of the runs under `root` (bot/runs), with parsed JSONL cached between requests."""
 
@@ -498,6 +509,9 @@ class RunStore:
         )
         updates = [dict(m) for m in self._records(rd / "metrics.jsonl", _slim_metrics)]
         fill_clock_times(updates, t0)
+        # a run that went on from an older checkpoint has left what came after it
+        updates = _in_force(updates, lambda u: u.get("version"))
+        evals = _in_force(evals, lambda e: (e.get("versions") or [None])[-1])
         for u in updates:
             u["run"] = name
         if not any(
@@ -603,11 +617,11 @@ class RunStore:
         for part in parts:
             vt = sorted(
                 {
-                    (u["version"], u["train_games"])
+                    u["version"]: u["train_games"]
                     for u in part["updates"]
                     if isinstance(u.get("version"), int)
                     and isinstance(u.get("train_games"), int)
-                }
+                }.items()
             )
             tables[part["name"]] = (offset, vt)
             offset += vt[-1][1] if vt else 0

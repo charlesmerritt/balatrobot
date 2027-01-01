@@ -21,8 +21,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, ClassVar, get_args, get_origin, get_type_hints
 
-from balatro_rl import _core
-
 
 class ConfigError(ValueError):
     """An experiment config that cannot be used, and why."""
@@ -155,6 +153,8 @@ class RewardSpec:
     boss_bonus: float = 0.0
     loss_progress: float = 0.0
     free_move: float = 0.0
+    # the most free moves of a run that count, about as many as a long one makes
+    free_moves_charged: int = 300
     # c * blinds passed / 24, taken back when the run ends: never changes which strategy is best, as long
     # as it neither fades nor is discounted
     potential: float = 0.0
@@ -168,6 +168,11 @@ class RewardSpec:
     def validate(self) -> None:
         if self.win <= self.loss:
             raise ConfigError("reward.win must be more than reward.loss")
+        amounts = [v for v in dataclasses.asdict(self).values() if isinstance(v, float)]
+        if max(map(abs, amounts)) > 1e6:
+            raise ConfigError("reward: no part can be more than a million")
+        if self.free_moves_charged < 0:
+            raise ConfigError("reward.free_moves_charged can't be negative")
         if self.fade_end and not 0 <= self.fade_start < self.fade_end <= 1:
             raise ConfigError("reward needs 0 <= fade_start < fade_end <= 1")
         if self.fade_start and not self.fade_end:
@@ -177,7 +182,7 @@ class RewardSpec:
                 "reward.potential is taken back at the end, which works only if it doesn't fade"
             )
 
-    def engine(self) -> dict[str, float]:
+    def engine(self) -> dict[str, float | int]:
         """The part the environment computes."""
         d = dataclasses.asdict(self)
         return {k: v for k, v in d.items() if k not in self._TRAINING_ONLY}
@@ -187,10 +192,6 @@ class RewardSpec:
         if not self.fade_end or share <= self.fade_start:
             return 1.0
         return max(0.0, (self.fade_end - share) / (self.fade_end - self.fade_start))
-
-    def return_bounds(self) -> tuple[float, float]:
-        """The range the return from any state falls in, for a value head with fixed support."""
-        return return_bounds([self])
 
 
 def return_bounds(rewards: list[RewardSpec]) -> tuple[float, float]:
@@ -207,7 +208,10 @@ def return_bounds(rewards: list[RewardSpec]) -> tuple[float, float]:
     parts = [
         (20, ends(lambda r: r.blind)),
         (10, ends(lambda r: r.blind + r.boss_bonus)),
-        (_core.CHARGED_FREE_MOVES, ends(lambda r: r.free_move)),
+        (
+            max(r.free_moves_charged for r in rewards),
+            ends(lambda r: r.free_move),
+        ),
     ]
     swing = max(abs(r.potential) for r in rewards)
     last = [v for r in rewards for v in (r.win, r.loss, r.loss + r.loss_progress)]
@@ -310,8 +314,9 @@ class ValueSpec:
     sigma: float = 0.75
 
     def validate(self) -> None:
-        if self.bins < 2 or self.sigma <= 0:
-            raise ConfigError("value needs at least 2 bins and sigma > 0")
+        # an estimate lies between the middles of the outer bins: with few, far from the ends of the range
+        if self.bins < 16 or self.sigma <= 0:
+            raise ConfigError("value needs at least 16 bins and sigma > 0")
 
 
 class ValueTemplate(StrEnum):

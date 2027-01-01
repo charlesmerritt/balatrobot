@@ -5,7 +5,6 @@ from typing import Any
 import numpy as np
 
 HAND_WINDOW: int
-CHARGED_FREE_MOVES: int
 NUM_SUBSETS: int
 ACTION_DIM: int
 MAX_TOKENS: int

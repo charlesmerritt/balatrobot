@@ -11,9 +11,9 @@ import torch
 from balatro_rl.config import ConfigError, Experiment, from_plain
 from balatro_rl.model import EntityPolicy
 
-FORMAT = (
-    4  # earlier ones have no record of the games they were trained on, or of the stage
-)
+# 4: the games it was trained on, and the stage
+# 5: the critics' range goes over every stage at once, so what their bins stand for has changed
+FORMAT = 5
 
 
 @dataclass

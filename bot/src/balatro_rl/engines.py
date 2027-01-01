@@ -220,10 +220,11 @@ def added_actions(game: Game, method: str, params: dict[str, Any]) -> list[Any] 
                 return [PickPackCard(i)]
             targets = rest.get("targets", [])
             there = 0 <= i < len(game.bot_view()["pack"]["cards"])
-            # the mod ignores targets given to a card that takes none, but reads them for Ankh
-            takes = there and (
-                _card(game, "pack", i).get("key") == "c_ankh"
-                or consumable_target_info(game, "pack_cards", i)[2]
+            # the mod ignores targets given to a card that takes none, but reads them for Ankh, after
+            # asking for a joker
+            ankh = _card(game, "pack", i).get("key") == "c_ankh"
+            takes = (ankh and game.bot_view()["jokers"]["count"] > 0) or (
+                there and consumable_target_info(game, "pack_cards", i)[2]
             )
             if takes and len(set(targets)) < len(targets):
                 raise Refused("a target card index is given twice", BAD_REQUEST)

@@ -9,6 +9,7 @@ const REWARD: RewardSpec = RewardSpec {
     boss_bonus: 0.15,
     loss_progress: 0.02,
     free_move: -0.001,
+    free_moves_charged: 300,
     potential: 0.0,
 };
 
@@ -305,20 +306,20 @@ fn sorted_alike(env: &mut SingleEnv, seed: u64) -> usize {
                 k => ACT_SWAP_HAND_RIGHT_START + k,
             };
             // one that isn't offered changes nothing
-            let sorts = !env.step(id).refused && sorts.contains(&id);
-            states.push((b, sorts));
+            let taken = !env.step(id).refused;
+            states.push((b, taken, taken && sorts.contains(&id)));
         }
         if again == 0 {
             seen = states;
         } else {
             let mut sorted = false;
-            for ((x, sorts), (y, _)) in seen.iter().zip(&states) {
+            for ((x, taken, sorts), (y, ..)) in seen.iter().zip(&states) {
                 let (x, y) = (x.all(), y.all());
                 if x.0 != y.0 || x.1 != y.1 {
                     break;
                 }
                 assert!(x.2 == y.2, "the moves tell what a sort did");
-                compared += usize::from(sorted);
+                compared += usize::from(sorted && *taken);
                 sorted |= sorts;
             }
         }
@@ -405,7 +406,7 @@ fn what_a_boss_turns_over_stays_hidden() {
             }
         }
     }
-    assert!(followed > 300, "{followed} moves after a sort");
+    assert!(followed > 200, "{followed} moves after a sort");
     assert!(aimed > 5, "Aura was chosen {aimed} times");
     assert!(cards > 40 && jokers > 10, "{cards} {jokers}");
 }
@@ -471,7 +472,7 @@ fn a_restored_run_plays_on_as_the_original() {
 fn bad_specs_are_refused() {
     let good = r#"{"decks":["b_red"],"stakes":[1],"max_steps":10,"max_free_moves":1,
         "legality":"balatrobot","previews":true,"skip_forced":true,
-        "reward":{"win":1,"loss":0,"blind":0,"boss_bonus":0,"loss_progress":0,"free_move":0,"potential":0}}"#;
+        "reward":{"win":1,"loss":0,"blind":0,"boss_bonus":0,"loss_progress":0,"free_move":0,"free_moves_charged":300,"potential":0}}"#;
     assert!(EnvSpec::from_json(good).is_ok());
     for (from, to) in [
         ("b_red", "j_joker"),
@@ -871,7 +872,7 @@ fn aura_is_not_offered_for_a_forced_card_it_refuses() {
 fn only_so_many_free_moves_are_charged() {
     let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
     env.step(ACT_SELECT_BLIND);
-    env.free_moves_charged = CHARGED_FREE_MOVES - 1;
+    env.free_moves_charged = REWARD.free_moves_charged - 1;
     let paid = |r: StepResult| r.reward.progress;
     assert_eq!(paid(env.step(ACT_SWAP_HAND_RIGHT_START)), -0.001);
     assert_eq!(paid(env.step(ACT_SWAP_HAND_RIGHT_START + 1)), 0.0);
@@ -1047,75 +1048,79 @@ fn a_sort_takes_no_swap_away() {
     assert!(!env.step(ACT_SWAP_HAND_RIGHT_START).refused);
 }
 
-/// Cryptid's copies of Cerulean Bell's card are marked, which the player can't see, and not selected.
-/// A card that looks like them may have had another suit first, which a sort goes by.
+/// Cryptid and DNA would copy the mark of Cerulean Bell's card onto a card that isn't selected.
 #[test]
-fn a_marked_copy_is_a_card_like_any_other() {
-    let front = |id: u8, suit: Suit| {
-        (0..52)
-            .map(|k| set_base(None, CardId(k), true))
-            .find(|b| b.value.id() == id && b.suit == suit)
-            .unwrap()
+fn a_forced_card_is_not_to_be_copied() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+    env.step(ACT_SELECT_BLIND);
+    for key in ["c_cryptid", "j_dna"] {
+        let op = serde_json::json!({"op": "add", "key": key});
+        env.game.apply_setup_op(&op).unwrap();
+    }
+    let cryptid = ACT_USE_CONSUMABLE_START + env.game.gs.areas.consumables().len() - 1;
+    let play = |bits: u16| {
+        let at = SUBSETS.iter().position(|e| e.bitmask == bits).unwrap();
+        ACT_PLAY_START + at
     };
-    let seen = |first: Suit, before: Suit| {
+    let mut mask = [0u8; ACTION_DIM];
+    env.write_action_mask(&mut mask);
+    assert_eq!([cryptid, play(1), play(3)].map(|a| mask[a]), [1, 1, 1]);
+    force(&mut env, 0);
+    env.clear_free_moves();
+    env.write_action_mask(&mut mask);
+    assert_eq!([cryptid, play(1), play(3)].map(|a| mask[a]), [0, 0, 1]);
+    // DNA copies only from the first hand of a round
+    env.game.gs.current_round.hands_played = 1.0;
+    env.write_action_mask(&mut mask);
+    assert_eq!([cryptid, play(1), play(3)].map(|a| mask[a]), [0, 1, 1]);
+}
+
+/// Immolate can take the last cards of the hand that a Spectral pack dealt. What is left in the pack may
+/// all need one, and without a hand the pack can't be skipped.
+#[test]
+fn a_pack_that_leaves_no_move_loses_the_run() {
+    for (left, lost) in [
+        (["c_aura", "c_cryptid"], true),
+        (["c_aura", "c_black_hole"], false),
+    ] {
         let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
         env.step(ACT_SELECT_BLIND);
-        for key in ["c_devil", "c_cryptid"] {
-            let op = serde_json::json!({"op": "add", "key": key});
-            env.game.apply_setup_op(&op).unwrap();
+        let set = serde_json::json!({"op": "set", "chips": 1e6, "dollars": 100});
+        env.game.apply_setup_op(&set).unwrap();
+        env.step(ACT_PLAY_START);
+        env.step(ACT_CASH_OUT);
+        let center = |key: &str| jackdaw_data::center_by_key(key).unwrap();
+        let booster = env.game.gs.areas.shop_booster_mut().into_at(0);
+        booster.set_ability(center("p_spectral_mega_1"), 0.0);
+        assert!(!env.step(ACT_OPEN_BOOSTER_START).refused);
+        for (i, key) in ["c_immolate", left[0], left[1]].into_iter().enumerate() {
+            let card = env.game.gs.areas.pack_cards_mut().into_at(i);
+            card.set_ability(center(key), 0.0);
         }
-        deal_up_to(&mut env, 10);
-        for i in 0..10 {
-            let mut base = front(7 + (i as u8) / 2, [Suit::Hearts, Suit::Spades][i % 2]);
-            if i < 2 {
-                base = front(2, Suit::Clubs);
-                base.suit_nominal_original = front(2, [first, before][i]).suit_nominal_original;
-            }
-            let card = env.game.gs.areas.hand_mut().into_at(i);
-            card.base = Some(base);
-            (card.edition, card.seal) = (None, None);
+        // nothing to sell or use
+        while !env.game.gs.areas.consumables().is_empty() {
+            env.game.gs.areas.remove(AreaId::Consumables, 0);
         }
-        // the face of every card in the draw pile is the same for both
-        for i in 0..env.game.gs.areas.deck().len() {
-            env.game.gs.areas.deck_mut().into_at(i).base = Some(front(9, Suit::Clubs));
+        while env.game.gs.areas.pack_cards().len() > 3 {
+            env.game.gs.areas.remove(AreaId::PackCards, 3);
         }
-        force(&mut env, 0);
+        while env.game.gs.areas.hand().len() > 5 {
+            let card = env.game.gs.areas.remove(AreaId::Hand, 5);
+            env.game.gs.areas.push(AreaId::Deck, card);
+        }
         env.clear_free_moves();
-        let n = env.game.gs.areas.consumables().len();
-        assert!(!env.step(ACT_USE_CONSUMABLE_START + n - 1).refused);
-        assert!(!env.step(ACT_CONFIRM_TARGET).refused);
-        assert_eq!(env.game.gs.areas.hand().len(), 12);
-        assert_eq!(env.forced_cards(), [0]);
-        let mut b = Buffers::new();
-        b.write(&mut env);
-        // its own card alone is a play, and a target for The Devil
-        let alone = SUBSETS.iter().position(|e| e.bitmask == 1).unwrap();
-        assert_eq!(b.mask[ACT_PLAY_START + alone], 1);
-        assert_eq!(b.mask[ACT_USE_CONSUMABLE_START + n - 2], 1);
-
-        assert!(!env.step(ACT_SORT_HAND_RANK).refused);
-        let hand = env.game.gs.areas.hand();
-        let order: Vec<f64> = hand
-            .iter()
-            .map(|c| c.base.unwrap().suit_nominal_original)
-            .collect();
-        b.write(&mut env);
-        (b.all(), order, env.forced_cards())
-    };
-    let (hearts, diamonds) = (
-        seen(Suit::Spades, Suit::Hearts),
-        seen(Suit::Spades, Suit::Diamonds),
-    );
-    let at = |o: &[f64], suit: Suit| o.iter().position(|&x| x == suit.nominal_original());
-    let hearts_at = at(&hearts.1[8..], Suit::Hearts);
-    assert!(
-        hearts_at != at(&diamonds.1[8..], Suit::Diamonds),
-        "the sort did the same to both"
-    );
-    assert!(hearts.0 == diamonds.0 && hearts.2 == [8]);
-    // where the copies come before the card that is held, jackdaw asks for one of them: the first card
-    // that looks like them, which isn't one
-    assert_eq!(seen(Suit::Diamonds, Suit::Hearts).2, [8, 11]);
+        let mut mask = [0u8; ACTION_DIM];
+        env.write_action_mask(&mut mask);
+        assert_eq!(mask[ACT_PICK_PACK_START], 1);
+        let res = env.step(ACT_PICK_PACK_START);
+        assert!(env.game.gs.areas.hand().is_empty());
+        assert_eq!(
+            (res.refused, res.terminated, res.ep_won),
+            (false, lost, false)
+        );
+        env.write_action_mask(&mut mask);
+        assert_eq!(mask.contains(&1), !lost);
+    }
 }
 
 /// Every other order tried, and the forced card beyond the last swap: that swap brings it back.

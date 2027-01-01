@@ -114,7 +114,11 @@ fn encode_card_token(
     let face_down = card.facing == Facing::Back;
     // Publicly visible even when face down (matches jackdaw_core::player_view):
     feats[0] = if face_down { 1.0 } else { 0.0 };
-    // feats[1]: a hand card that is in every play (`encode_obs`)
+    feats[1] = if card.ability.forced_selection {
+        1.0
+    } else {
+        0.0
+    };
     feats[2] = if can_sell(card, area) { 1.0 } else { 0.0 };
     feats[3] = if card.juice { 1.0 } else { 0.0 };
     feats[4] = if selected_for_target { 1.0 } else { 0.0 };
@@ -240,7 +244,6 @@ fn encode_card_token(
 pub fn encode_obs(
     game: &Game,
     target_view: TargetSelectView,
-    forced_cards: &[usize],
     free_moves_used: u8,
     max_free_moves: u8,
     out: &mut ObsOut<'_>,
@@ -604,7 +607,6 @@ pub fn encode_obs(
             &mut out.tok_slot[t],
             &mut out.tok_feats[t * D_TOKEN..(t + 1) * D_TOKEN],
         );
-        out.tok_feats[t * D_TOKEN + 1] = f32::from(u8::from(forced_cards.contains(&i)));
     }
 
     // 2) Jokers [16..28] — ORDERED zone (slot_pos = 0..11).

@@ -404,6 +404,7 @@ _JOKER = """
         "{" + _JOKER + '\n    target={type="integer",required=true},\n  }',
         "{" + _JOKER + '\n     target = { type = "integer" },\n  }',
         "{" + _JOKER + '\n    ["target"] = { type = "integer" },\n  }',
+        "{" + _JOKER.replace("required", '["required"]') + "\n  }",
     ],
 )
 def test_a_schema_that_can_t_be_read_is_an_error(schema):

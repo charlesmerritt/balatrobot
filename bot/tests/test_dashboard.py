@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from balatro_rl.dashboard import RunStore, make_server, serve_in_thread, stats
+from balatro_rl.dashboard import RunStore, data, make_server, serve_in_thread, stats
 from balatro_rl.dashboard.data import JsonlTail, fill_clock_times, parent_run, wilson
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -568,3 +568,14 @@ def test_post_paths_name_every_route():
 
     none = cast(Any, None)
     assert set(_routes(none, none, none)) == set(POST_PATHS)
+
+
+def test_progress_after_going_back_to_an_older_checkpoint():
+    def update(version: int, games: int) -> dict:
+        return {"version": version, "train_games": games}
+
+    tries = [update(1, 100), update(2, 300), update(3, 400), update(2, 180)]
+    kept = data._in_force([*tries, update(3, 260)], lambda u: u["version"])
+    x = RunStore._progress([{"name": "r", "updates": kept}])
+    assert [x("r", v) for v in (1, 2, 3)] == [100, 180, 260]
+    assert tries[2] not in kept

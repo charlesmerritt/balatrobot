@@ -12,14 +12,14 @@ use jackdaw_core::game::Game;
 use jackdaw_core::rng::Rng;
 use jackdaw_core::run::RunSpec;
 use jackdaw_core::state::{BlindSlot, GameState, HandSort, Phase};
-use jackdaw_data::{CardId, CenterId, CenterSet, blinds, center_by_key};
+use jackdaw_data::{CardId, CenterId, CenterSet, blinds, center_by_key, centers};
 use serde::Deserialize;
 
 use crate::constants::*;
 use crate::moves::{CardUse, Move, decode};
 use crate::obs::{ObsOut, TargetSelectView, encode_obs};
 use crate::preview::{Scratch, compute_play_previews};
-use crate::reward::{CHARGED_FREE_MOVES, Outcome, Reward, RewardSpec, StepEvents, reward};
+use crate::reward::{Outcome, Reward, RewardSpec, StepEvents, reward};
 
 /// Vanilla's seed alphabet: digits 1-9 and A-Z without O.
 const SEED_ALPHABET: &[u8] = b"123456789ABCDEFGHIJKLMNPQRSTUVWXYZ";
@@ -178,18 +178,17 @@ fn order_hash(joker_ids: &[u32], hand_names: &[u64]) -> u64 {
 }
 
 /// What the player sees of a playing card. Two cards with the same look can't be told apart: any two
-/// face-down cards, Stone Cards whatever they were before, or a card and its copy. `selected`:
-/// Cerulean Bell holds it selected.
-fn look(c: &Card, selected: bool) -> u64 {
-    let selected = u64::from(selected);
+/// face-down cards, Stone Cards whatever they were before, or a card and its copy.
+fn look(c: &Card) -> u64 {
+    let forced = u64::from(c.ability.forced_selection);
     if c.facing == Facing::Back {
-        return selected;
+        return forced;
     }
     let front = face(c).map_or(0, |f| 1 + u64::from(f.0));
     let edition = c.edition.map_or(0, |e| 1 + e.kind as u64);
     let seal = c.seal.map_or(0, |s| 1 + s as u64);
     let bonus = u64::from(c.ability.perma_bonus as u16);
-    2 | selected
+    2 | forced
         | u64::from(c.debuff) << 2
         | edition << 3
         | seal << 6
@@ -433,53 +432,18 @@ impl SingleEnv {
     /// hold no more than the player sees. It can follow a card that it moves itself, but not through a
     /// sort, which knows more of a card than it shows: the names are given again then.
     fn name_hand(&mut self) {
-        self.settle_marks();
-        let looks = self.looks();
         let hand = self.game.gs.areas.hand();
         self.names.clear();
-        for (i, c) in hand.iter().enumerate() {
-            let number = looks[..i].iter().filter(|&&l| l == looks[i]).count() as u64;
-            self.names.push((c.sort_id, looks[i] << 8 | number));
-        }
-    }
-
-    fn looks(&self) -> Vec<u64> {
-        let hand = self.game.gs.areas.hand();
-        hand.iter().map(|c| look(c, self.is_selected(c))).collect()
-    }
-
-    /// Whether Cerulean Bell holds this card selected. A copy that Cryptid or DNA makes of its card has
-    /// the mark and isn't selected.
-    fn is_selected(&self, c: &Card) -> bool {
-        c.ability.forced_selection && self.game.rt.highlighted.contains(&c.sort_id)
-    }
-
-    /// A mark that the player can't see goes to the first of the cards that look like the one it is on:
-    /// where a sort has put that one among them says which suit they had first.
-    fn settle_marks(&mut self) {
-        let hand = self.game.gs.areas.hand();
-        let marked = |c: &Card| c.ability.forced_selection;
-        if !hand.iter().any(|c| marked(c) && !self.is_selected(c)) {
-            return;
-        }
-        let looks = self.looks();
-        for i in 0..looks.len() {
-            let hand = self.game.gs.areas.hand();
-            if !marked(hand.at(i)) || self.is_selected(hand.at(i)) {
-                continue;
-            }
-            if let Some(j) = (0..i).find(|&j| looks[j] == looks[i] && !marked(hand.at(j))) {
-                let hand = self.game.gs.areas.hand_mut();
-                hand.into_at(i).ability.forced_selection = false;
-                let hand = self.game.gs.areas.hand_mut();
-                hand.into_at(j).ability.forced_selection = true;
-            }
+        for c in hand.iter() {
+            let before = hand.iter().take(self.names.len());
+            let number = before.filter(|&b| look(b) == look(c)).count() as u64;
+            self.names.push((c.sort_id, look(c) << 8 | number));
         }
     }
 
     fn name_of(&self, c: &Card) -> u64 {
         let known = self.names.iter().find(|(id, _)| *id == c.sort_id);
-        known.map_or_else(|| look(c, self.is_selected(c)) << 8, |&(_, name)| name)
+        known.map_or(look(c) << 8, |&(_, name)| name)
     }
 
     /// The order of the jokers and of the hand, as far as the player can tell the cards apart.
@@ -525,19 +489,18 @@ impl SingleEnv {
     }
 
     fn mark_hand_swaps(&self, mask: &mut [u8]) {
-        for i in 0..MAX_HAND_SWAPS {
-            mask[ACT_SWAP_HAND_RIGHT_START + i] = u8::from(self.can_swap(i));
+        let (jokers, mut ids) = self.order_ids();
+        for i in 0..ids.len().saturating_sub(1).min(MAX_HAND_SWAPS) {
+            mask[ACT_SWAP_HAND_RIGHT_START + i] = u8::from(self.can_swap(&jokers, &mut ids, i));
         }
     }
 
-    /// Whether the hand card at `i` and the next one can change places, for an order not tried yet.
-    fn can_swap(&self, i: usize) -> bool {
-        let (jokers, mut ids) = self.order_ids();
-        if i + 1 >= ids.len() {
-            return false;
-        }
+    /// Whether the card at `i` of this hand and the next one can change places: in an order not tried yet.
+    fn can_swap(&self, jokers: &[u32], ids: &mut [u64], i: usize) -> bool {
         ids.swap(i, i + 1);
-        !self.visited_orders.contains(&order_hash(&jokers, &ids))
+        let new = !self.visited_orders.contains(&order_hash(jokers, ids));
+        ids.swap(i, i + 1);
+        new
     }
 
     /// Cerulean Bell's card past the window blocks every play, so its way back is always open, one place
@@ -582,15 +545,13 @@ impl SingleEnv {
 
     // ---- Legal moves ------------------------------------------------------------------------
 
-    /// The cards that are in every play and discard, and among the targets of every consumable: those
-    /// that Cerulean Bell holds selected, its own and the copies that Death makes of it. And the first
-    /// with its mark, as jackdaw asks for that one, selected or not. No more than a play holds.
+    /// The cards that are in every play and discard, and among the targets of every consumable: the one
+    /// that Cerulean Bell holds selected, and the copies that Death makes of it, which stay selected
+    /// too. No more than a play holds.
     fn forced_cards(&self) -> Vec<usize> {
-        let hand = self.game.gs.areas.hand();
-        let marked = |c: &Card| c.ability.forced_selection;
-        let first = hand.iter().position(marked);
-        let forced = (0..hand.len()).filter(|&i| Some(i) == first || self.is_selected(hand.at(i)));
-        forced.take(5).collect()
+        let hand = self.game.gs.areas.hand().iter().enumerate();
+        let forced = hand.filter(|(_, c)| c.ability.forced_selection);
+        forced.map(|(i, _)| i).take(5).collect()
     }
 
     fn has_free_move(&self) -> bool {
@@ -812,12 +773,20 @@ impl SingleEnv {
         let window = n_hand.min(HAND_WINDOW);
         let forced = self.forced_cards();
         let can_play = u8::from(gs.current_round.hands_left > 0.0);
+        // DNA copies a first card played alone: Cerulean Bell's isn't to be copied (see `can_aim`)
+        let first = gs.current_round.hands_played == 0.0;
+        let copied = first && window > 1 && self.game.has_joker_center(centers::J_DNA);
+        let alone = if copied && !forced.is_empty() {
+            0
+        } else {
+            can_play
+        };
         let can_discard = u8::from(gs.current_round.discards_left > 0.0);
         if forced.iter().all(|&f| f < HAND_WINDOW) {
             let forced = forced.iter().fold(0u16, |bits, f| bits | 1 << f);
             for (s, e) in SUBSETS.iter().enumerate() {
                 if usize::from(e.max_idx) < window && e.bitmask & forced == forced {
-                    mask[ACT_PLAY_START + s] = can_play;
+                    mask[ACT_PLAY_START + s] = if e.len == 1 { alone } else { can_play };
                     mask[ACT_DISCARD_START + s] = can_discard;
                 }
             }
@@ -867,7 +836,8 @@ impl SingleEnv {
 
     /// Whether a consumable that needs hand cards can be given some that the player knows it takes.
     /// The forced cards are always among them. Past the last card that can be chosen, they have to come
-    /// back first.
+    /// back first. Cryptid would copy Cerulean Bell's card with its mark, but not selected: nothing on
+    /// the table tells that copy from another card, yet the engines ask for it. So it has to wait.
     fn can_aim(&self, c: &Card) -> bool {
         let hand = self.game.gs.areas.hand();
         let takes = |h: &Card| h.facing == Facing::Front && h.edition.is_none();
@@ -879,7 +849,7 @@ impl SingleEnv {
             return !is_aura(c.center) || hand.iter().take(MAX_HAND_TOKENS).any(takes);
         }
         let fits = |&f: &usize| f < MAX_HAND_TOKENS && (!is_aura(c.center) || takes(hand.at(f)));
-        forced.len() <= most && forced.iter().all(fits)
+        c.center != centers::C_CRYPTID && forced.len() <= most && forced.iter().all(fits)
     }
 
     /// How many hand cards a consumable takes, at least and at most. None if it takes none.
@@ -910,15 +880,14 @@ impl SingleEnv {
                 source_center: Some(pt.center),
                 source: Some(pt.kind.source()),
             });
-        let forced = self.forced_cards();
         encode_obs(
             &self.game,
             view,
-            &forced,
             self.free_moves_used,
             self.spec.max_free_moves,
             obs,
         );
+        let forced = self.forced_cards();
         compute_play_previews(
             &self.game,
             &mut self.scratch,
@@ -985,8 +954,10 @@ impl SingleEnv {
             },
             (None, Move::Reorder(Action::SwapHandRight(i))) => {
                 let far = self.way_back().filter(|&far| {
-                    let itself = self.has_free_move() && self.can_swap(i);
-                    i == MAX_HAND_SWAPS - 1 && far > i && !itself
+                    let (jokers, mut ids) = self.order_ids();
+                    i == MAX_HAND_SWAPS - 1
+                        && far > i
+                        && !(self.has_free_move() && self.can_swap(&jokers, &mut ids, i))
                 });
                 let at = far.unwrap_or(i);
                 Resolved::Engine {
@@ -1076,7 +1047,7 @@ impl SingleEnv {
             }
             Resolved::Refused => unreachable!("legal move {id} means nothing"),
         }
-        let charged = free_move && self.free_moves_charged < CHARGED_FREE_MOVES;
+        let charged = free_move && self.free_moves_charged < self.spec.reward.free_moves_charged;
         if free_move {
             self.free_moves_charged += u32::from(charged);
             self.free_moves_used = self.free_moves_used.saturating_add(1);
@@ -1087,7 +1058,13 @@ impl SingleEnv {
 
         let gs = &self.game.gs;
         let won = is_run_won(gs);
-        let over = won || gs.phase == Phase::GameOver;
+        // A Spectral pack can't be skipped with no card in hand, and one destroyed by Immolate may leave
+        // only cards that need some: Balatro hangs there too. The run is lost.
+        let stuck = gs.phase == Phase::PackOpening
+            && gs.areas.hand().is_empty()
+            && self.pending.is_none()
+            && !self.has_move();
+        let over = won || stuck || gs.phase == Phase::GameOver;
         let cleared = phase_before == Phase::SelectingHand && (gs.phase == Phase::RoundEval || won);
         let skipped = phase_before == Phase::BlindSelect && id == ACT_SKIP_BLIND;
         self.blinds_cleared += u32::from(cleared);
@@ -1122,6 +1099,12 @@ impl SingleEnv {
             ep_passed: self.blinds_passed as f32,
             ep_steps: self.step_count,
         }
+    }
+
+    fn has_move(&self) -> bool {
+        let mut mask = [0u8; ACTION_DIM];
+        self.write_action_mask(&mut mask);
+        mask.contains(&1)
     }
 
     /// The only legal move, if there is exactly one.

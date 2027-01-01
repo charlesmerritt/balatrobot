@@ -22,7 +22,7 @@ use crate::constants::*;
 use crate::credit::{CreditSpec, Rollout, advantages};
 use crate::env::{EnvSpec, SingleEnv, StepResult};
 use crate::obs::ObsOut;
-use crate::reward::{CHARGED_FREE_MOVES, RewardSpec};
+use crate::reward::RewardSpec;
 
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
@@ -548,7 +548,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         ("D_PREVIEW", D_PREVIEW),
         ("D_CONTENT", D_CONTENT),
         ("CONTENT_ROWS", CONTENT_ROWS),
-        ("CHARGED_FREE_MOVES", CHARGED_FREE_MOVES as usize),
     ] {
         m.add(name, v)?;
     }

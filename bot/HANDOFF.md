@@ -97,6 +97,11 @@ Known and left, because each is rare and the fix would cost more than it gives:
 - A score preview leaves out what cards held face down would add, so it can be too low. The policy sees that the
     cards are face down.
 - No Lua test covers `play` and `cash_out` in endless play, after the run is won. The bot stops at the win.
+- Under Cerulean Bell, Cryptid waits, and so does a lone first hand with DNA. Their copies of the boss's card
+    would carry its mark without being selected, which looks like any other card and which the engines ask for
+    all the same.
+- `free_move` counts for the first 300 free moves of a run (`reward.free_moves_charged`), so that every return
+    stays in the critics' range. Later ones cost nothing.
 - Checkpoints saved before `checkpoint.FORMAT` last changed can be neither resumed nor played.
 - If Steamodded refills a hand after a hand-size joker is sold inside an Arcana or Spectral pack, Balatro and
     jackdaw differ there. The lockstep session would report it.

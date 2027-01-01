@@ -49,7 +49,8 @@ def read_endpoint(lua: str) -> dict[str, Any]:
     schema = _SCHEMA.search(code)
     params = {}
     for param, body in _PARAM.findall(schema.group(1) if schema else ""):
-        required = bool(re.search(r"\brequired\s*=\s*true\b", body))
+        said = re.sub(r'"[^"\n]*"', "", body)  # a description may speak of it
+        required = bool(re.search(r"\brequired\s*=\s*true\b", said))
         params[param] = {**dict(_FIELD.findall(body)), "required": required}
     declared = re.search(r"\bschema\s*=\s*\{\s*(\}?)", code)
     # every parameter there is, however it is indented: what is left without the tables in it
@@ -57,7 +58,8 @@ def read_endpoint(lua: str) -> dict[str, Any]:
     while nested:
         written, nested = re.subn(r"\{[^{}]*\}", "", written)
     unread = declared and not declared.group(1) and not params
-    if unread or len(re.findall(r"[\w\]]\s*=", written)) != len(params):
+    quoted = re.search(r"\[\s*[\"']", schema.group(1) if schema else "")
+    if unread or quoted or len(re.findall(r"\w\s*=", written)) != len(params):
         raise ValueError(f"{name.group(1)}: a schema this reader doesn't understand")
     return {
         "name": name.group(1),

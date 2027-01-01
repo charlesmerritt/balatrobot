@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 
 import pytest
-from balatro_rl import _core
 from balatro_rl.config import build, from_plain, load
 from balatro_rl.env import VecEnv
 from balatro_rl.templates import (
@@ -178,6 +177,9 @@ def test_the_configs_in_the_repository_load(path):
     [
         ({"model": {"subset_width": 0}}, "sizes"),
         ({"value": {"template": "scalar", "bins": 0}}, "bins"),
+        ({"value": {"bins": 2}}, "bins"),
+        ({"reward": {"free_move": 3e35}}, "a million"),
+        ({"reward": {"free_moves_charged": -1}}, "negative"),
         ({"evaluation": {"games": 1001}}, "at most"),
         ({"credit": {"template": "two_timescale", "gamma": 0.9}}, "single_chain"),
         (
@@ -208,7 +210,7 @@ def test_settings_that_can_t_work_are_refused_before_training(raw, why):
 
 def test_every_return_is_in_the_critics_range():
     fidget = build({"reward": {"template": "win_only", "free_move": -0.1}})
-    assert fidget.value_range()[0] <= -0.1 * _core.CHARGED_FREE_MOVES
+    assert fidget.value_range()[0] <= -0.1 * 300
     lossy = build({"reward": {"template": "win_only", "loss_progress": -2.0}})
     assert lossy.value_range()[0] <= -2.0
     long = build({"reward": {"template": "milestone"}}).value_range()
