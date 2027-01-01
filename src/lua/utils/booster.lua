@@ -60,6 +60,7 @@ function M.populated()
 end
 
 ---A booster just opened, with all of its cards and, if it deals one, its hand.
+---Remembered on the booster (bb_dealt): Immolate can destroy that hand later.
 ---@param booster table? the booster Card expected to be open (nil: any)
 ---@param old_area table? G.pack_cards from before it was opened
 ---@return boolean
@@ -74,7 +75,11 @@ function M.just_opened(booster, old_area)
   if #G.pack_cards.cards < M.size(opened) then
     return false
   end
-  return not M.draws_hand(opened) or M.hand_dealt()
+  if M.draws_hand(opened) and not M.hand_dealt() then
+    return false
+  end
+  opened.bb_dealt = true
+  return true
 end
 
 return M

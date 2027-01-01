@@ -342,7 +342,13 @@ impl SingleEnv {
                 c.juice = before.card(c.sort_id).is_some_and(|b| b.juice);
             });
         }
-        self.game = game;
+        let before = std::mem::replace(&mut self.game, game);
+        let pending = self.pending.take();
+        if !same_run && self.stuck() {
+            (self.game, self.pending) = (before, pending);
+            return Err("no move is left in this state".into());
+        }
+        self.pending = pending;
         if let Some(seed) = resample {
             self.resample_hidden(seed);
         }
@@ -1062,13 +1068,7 @@ impl SingleEnv {
 
         let gs = &self.game.gs;
         let won = is_run_won(gs);
-        // Immolate can destroy the hand of a Spectral pack and leave only cards that need one. Without
-        // Steamodded, Balatro hangs there: the run is lost.
-        let stuck = gs.phase == Phase::PackOpening
-            && gs.areas.hand().is_empty()
-            && self.pending.is_none()
-            && !self.has_move();
-        let over = won || stuck || gs.phase == Phase::GameOver;
+        let over = won || self.stuck() || gs.phase == Phase::GameOver;
         let cleared = phase_before == Phase::SelectingHand && (gs.phase == Phase::RoundEval || won);
         let skipped = phase_before == Phase::BlindSelect && id == ACT_SKIP_BLIND;
         self.blinds_cleared += u32::from(cleared);
@@ -1116,6 +1116,15 @@ impl SingleEnv {
             )
             && areas.hand().is_empty()
             && !areas.pack_cards().is_empty()
+    }
+
+    /// Immolate can destroy the hand of a Spectral pack and leave only cards that need one. Without
+    /// Steamodded, Balatro hangs there: the run is lost.
+    fn stuck(&self) -> bool {
+        self.game.gs.phase == Phase::PackOpening
+            && self.game.gs.areas.hand().is_empty()
+            && self.pending.is_none()
+            && !self.has_move()
     }
 
     fn has_move(&self) -> bool {

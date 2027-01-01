@@ -141,6 +141,10 @@ def test_a_saved_experiment_of_another_version_is_refused():
     del d["credit"]
     with pytest.raises(ConfigError, match="credit"):
         from_plain(d)
+    d = build({"reward": {"template": "win_only"}}).to_plain()
+    d["stages"][0]["reward"]["win"] = 1e-9
+    with pytest.raises(ConfigError, match="tell"):
+        from_plain(d)
 
 
 def test_the_fingerprint_is_the_experiment_s_and_not_the_name_s():
@@ -182,6 +186,7 @@ def test_the_configs_in_the_repository_load(path):
         ({"reward": {"free_moves_charged": -1}}, "10,000"),
         ({"reward": {"free_moves_charged": 2**32}}, "10,000"),
         ({"reward": {"template": "win_only", "win": 1e-9, "blind": 1.0}}, "tell"),
+        ({"reward": {"template": "win_only", "win": 1e-50}}, "tell"),
         ({"evaluation": {"games": 1001}}, "at most"),
         ({"credit": {"template": "two_timescale", "gamma": 0.9}}, "single_chain"),
         (
@@ -225,6 +230,17 @@ def test_every_return_is_in_the_critics_range():
     costly = {"reward": {"template": "win_only", "free_move": -1.0}}
     stages = [{"until": 10_000_000}, {"reward": {"loss": -300.0, "free_move": 0.0}}]
     assert build({**costly, "stage": stages}).value_range()[0] <= -600.0
+    # what no stage charges doesn't count
+    dear = {"template": "win_only", "free_move": 1e6, "free_moves_charged": 0}
+    free = {"free_move": 0.0, "free_moves_charged": 300}
+    stages = [{"until": 10_000_000}, {"reward": free}]
+    assert build({"reward": dear, "stage": stages}).value_range()[1] < 2.0
+    # two cheap hundreds after a dear one
+    first = {"template": "win_only", "free_move": -2.0, "free_moves_charged": 100}
+    then = {"free_move": -1.0, "free_moves_charged": 300}
+    stages = [{"until": 10_000_000}, {"reward": then}]
+    lo, _ = build({"reward": first, "stage": stages}).value_range()
+    assert -450.0 < lo <= -400.0
 
 
 def test_the_default_reward_pays_for_blinds_to_the_end():

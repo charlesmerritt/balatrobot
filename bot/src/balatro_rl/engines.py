@@ -19,7 +19,7 @@ from typing import Any, Protocol, cast
 from jackdaw import _core  # ty: ignore[unresolved-import]
 from jackdaw.bridge import live
 from jackdaw.bridge.backend import BAD_REQUEST, NOT_ALLOWED, RPCError, SimBackend
-from jackdaw.bridge.deviations import CATALOG
+from jackdaw.bridge.deviations import CATALOG, Deviation, Mode, StepContext
 from jackdaw.core import Game, IllegalActionError, Legality
 from jackdaw.engine.actions import (
     BuyAndUse,
@@ -145,9 +145,12 @@ def _check_cards(game: Game, cards: list[int] | None) -> list[int]:
     hand = game.to_dict()["areas"]["hand"]
     if min(cards) < 0 or max(cards) >= len(hand):
         raise Refused("a card index is out of range", BAD_REQUEST)
-    forced = [i for i, c in enumerate(hand) if c["ability"]["forced_selection"]]
-    if forced and forced[0] not in cards:
-        raise Refused(f"card {forced[0]} is always selected")
+    marked = [i for i, c in enumerate(hand) if c["ability"]["forced_selection"]]
+    shown = game.bot_view()["hand"]["cards"]
+    forced = [i for i in marked if (shown[i]["state"] or {}).get("highlight")]
+    for i in forced or marked[:1]:
+        if i not in cards:
+            raise Refused(f"card {i} is always selected")
     return cards
 
 
@@ -275,17 +278,30 @@ def _reorder_consumables(game: Game, order: list[int]) -> bool:
     return True
 
 
-def _skip_without_hand(game: Game) -> bool:
-    """Skip a pack whose hand is gone. Steamodded lets the player, jackdaw doesn't."""
-    snapshot = game.to_dict()
+def _without_hand(snapshot: dict[str, Any]) -> bool:
+    """A pack is open and the hand it dealt is gone. Steamodded lets the player skip it, jackdaw doesn't."""
     areas, pack = snapshot["areas"], snapshot["pack"]
     dealt = pack and pack["kind"] in ("Arcana", "Spectral")
-    if not (dealt and areas["pack_cards"] and areas["deck"]) or areas["hand"]:
+    return bool(dealt and areas["pack_cards"] and not areas["hand"])
+
+
+def skip_without_hand(game: Game) -> bool:
+    """Skip such a pack, or return False."""
+    snapshot = game.to_dict()
+    if not _without_hand(snapshot):
         return False
-    # held for the skip, the deck's bottom card goes back to the bottom
-    areas["hand"].append(areas["deck"].pop(0))
+    areas, run, size = snapshot["areas"], snapshot["game"], None
+    if areas["deck"]:
+        # held for the skip, the deck's bottom card goes back to the bottom
+        areas["hand"].append(areas["deck"].pop(0))
+    else:
+        size, run["hand_size"] = run["hand_size"], 0
     game.replace_state(snapshot)
     game.step(SkipPack())
+    if size is not None:
+        snapshot = game.to_dict()
+        snapshot["game"]["hand_size"] = size
+        game.replace_state(snapshot)
     return True
 
 
@@ -323,11 +339,7 @@ class Session:
                 and _reorder_consumables(game, asked["consumables"])
             ):
                 return True, _core.BotSession.from_game(game._g, *self._options)
-            if (
-                method == "pack"
-                and asked == {"skip": True}
-                and _skip_without_hand(game)
-            ):
+            if method == "pack" and asked == {"skip": True} and skip_without_hand(game):
                 return True, _core.BotSession.from_game(game._g, *self._options)
             actions = added_actions(game, method, asked)
             if actions is None:
@@ -420,17 +432,41 @@ def refusal(game: Game, action: Any) -> str | None:
 def legal_actions(game: Game) -> list[Any]:
     """The moves the API can make here."""
     known = set(game.legal_actions(Legality.BALATROBOT))
-    return [
+    out = [
         a
         for a in game.legal_actions(Legality.VANILLA)
         if a in known or refusal(game, a) is None
     ]
+    if game.phase.name == "PACK_OPENING" and SkipPack() not in out:
+        out += [SkipPack()] if _without_hand(game.to_dict()) else []
+    return out
 
 
 # Differences in jackdaw's catalogue that this repository's mod no longer has: `skip` waits for a tag's
 # pack, and `play` for the round's total. One that comes back is a new difference.
 FIXED_HERE = frozenset({"BB-SKIP-PACK", "BB-CASHOUT-RACE"})
-KNOWN_DIFFERENCES = tuple(d for d in CATALOG if d.id not in FIXED_HERE)
+
+
+def _several_marked(ctx: StepContext) -> bool:
+    hand = ctx.post_snapshot["areas"]["hand"]
+    return sum(bool(c["ability"]["forced_selection"]) for c in hand) > 1
+
+
+# Death can turn a selected card into a copy of Cerulean Bell's. Balatro keeps both selected. After a
+# consumable without targets jackdaw shows the first only. Which cards must be played goes by the marks.
+DEATH_UNDER_BELL = Deviation(
+    "DEATH-UNDER-BELL",
+    "Cerulean Bell's card and Death's copy of it: both stay selected, jackdaw shows one",
+    "bot/HANDOFF.md",
+    Mode.IGNORE,
+    paths=("hand.cards[*].state.highlight",),
+    trigger=_several_marked,
+    accepts=lambda diff, _: diff.live is True,
+)
+KNOWN_DIFFERENCES = (
+    *(d for d in CATALOG if d.id not in FIXED_HERE),
+    DEATH_UNDER_BELL,
+)
 
 
 class Lockstep(live.LiveAdapter):

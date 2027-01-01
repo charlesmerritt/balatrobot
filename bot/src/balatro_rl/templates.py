@@ -203,15 +203,19 @@ def return_bounds(rewards: list[RewardSpec]) -> tuple[float, float]:
         values = [0.0, *map(part, rewards)]
         return min(values), max(values)
 
+    # the n-th free move costs something only under a reward that charges that many
+    free, counted = [], 0
+    for n in sorted({r.free_moves_charged for r in rewards}):
+        pays = ends(lambda r, n=n: r.free_move if r.free_moves_charged >= n else 0.0)
+        free.append((n - counted, pays))
+        counted = n
+
     # Hieroglyph and Petroglyph each repeat an ante: 10 antes at most
     # each of the three blinds of an ante adds its part to one end of the range
     parts = [
         (20, ends(lambda r: r.blind)),
         (10, ends(lambda r: r.blind + r.boss_bonus)),
-        (
-            max(r.free_moves_charged for r in rewards),
-            ends(lambda r: r.free_move),
-        ),
+        *free,
     ]
     swing = max(abs(r.potential) for r in rewards)
     last = [v for r in rewards for v in (r.win, r.loss, r.loss + r.loss_progress)]

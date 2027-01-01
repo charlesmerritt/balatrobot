@@ -238,7 +238,9 @@ def _slim_metrics(m: dict) -> dict:
 def _slim_calib(m: dict) -> dict | None:
     """The critic's reliability table of one update (kept apart: the page reads only the pooled result)."""
     c = m.get("calib")
-    return {"version": m.get("version"), "calib": c} if isinstance(c, dict) else None
+    if not isinstance(c, dict):
+        return None
+    return {"version": m.get("version"), "ts": m.get("ts"), "calib": c}
 
 
 def _slim_game(r: dict) -> dict:
@@ -663,7 +665,9 @@ class RunStore:
             tr = self._records(
                 self.root / "eval" / f"rl_{name}_train.jsonl", _slim_outcome
             )
-            return sorted([*ev, *tr], key=lambda g: g.get("ts") or 0)
+            holds = _in_force(self._records(self._run_dir(name) / "events.jsonl"))
+            games = [g for g in (*ev, *tr) if holds(g["version"], g["ts"])]
+            return sorted(games, key=lambda g: g.get("ts") or 0)
 
     def probes(self, name: str, n: int = 40) -> list[dict]:
         """Results of requested seeds: probe games (greedy, not trained on) and seeded training games."""
@@ -765,7 +769,13 @@ class RunStore:
             own = [g for g in lineage_games if g["run"] == name]
             tr_all = stats.trend(lineage_games, in_jackdaw)
             tr_own = stats.trend(own, in_jackdaw)
-            calib = self._records(self._run_dir(name) / "metrics.jsonl", _slim_calib)
+            calib = [
+                c
+                for c in self._records(
+                    self._run_dir(name) / "metrics.jsonl", _slim_calib
+                )
+                if me["holds"](c["version"], c["ts"])
+            ]
             learning = {
                 "k": k,
                 "by_evaluation": in_jackdaw,

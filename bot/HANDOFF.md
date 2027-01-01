@@ -99,7 +99,12 @@ Known and left, because each is rare and the fix would cost more than it gives:
 - No Lua test covers `play` and `cash_out` in endless play, after the run is won. The bot stops at the win.
 - Under Cerulean Bell, Cryptid waits. Its copies of the boss's card would carry the mark without being
     selected, which looks like any other card and which the engines ask for all the same. For the same reason
-    training doesn't start from a saved state with several marked cards.
+    training doesn't start from a saved state with several marked cards, also where Death made the second one and
+    both are selected: a saved state doesn't tell. `restore(same_run=True)` takes such a state, for the game that
+    jackdaw follows, in which no Cryptid is used under Cerulean Bell.
+- After Death copied Cerulean Bell's card onto another selected one, Balatro keeps both selected, and so do the
+    legal moves. jackdaw shows one after a consumable without targets. The comparison allows for that
+    (`DEATH_UNDER_BELL` in `engines.py`).
 - `free_move` counts for the first 300 free moves of a run (`reward.free_moves_charged`), so that every return
     stays in the critics' range. Later ones cost nothing.
 - Checkpoints saved before `checkpoint.FORMAT` last changed can be neither resumed nor played.

@@ -99,20 +99,20 @@ class RunLog:
         (self.dir / "config.json").write_text(json.dumps(config, indent=1))
 
     def event(self, kind: str, **fields: Any) -> None:
-        line = {"ts": round(time.time(), 1), "kind": kind, **fields}
+        line = {"ts": round(time.time(), 3), "kind": kind, **fields}
         _append(self.dir / "events.jsonl", line)
 
     def metrics(self, line: dict[str, Any]) -> None:
         now = time.time()
         stamp = {
-            "ts": round(now, 1),
+            "ts": round(now, 3),
             "time": time.strftime("%H:%M:%S"),
             "hours": round((now - self.started) / 3600, 3),
         }
         _append(self.dir / "metrics.jsonl", {**stamp, **line})
 
     def evaluation(self, records: Sequence[GameRecord], version: int) -> dict[str, Any]:
-        now = round(time.time(), 1)
+        now = round(time.time(), 3)
         with open(self.games, "a") as f:
             for i, r in enumerate(records):
                 line = {**r.to_json(), "game_id": f"v{version}-{i}", "seeds": "dev"}

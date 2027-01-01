@@ -109,11 +109,14 @@ return {
       end
     end
 
-    -- Cerulean Bell's card can't be deselected. A Cryptid copy of it carries the mark too, but the game
-    -- selects only the first.
+    -- What Cerulean Bell selected can't be deselected: its card, and a card that Death made a copy of it. A
+    -- Cryptid copy carries the mark without being selected. With nothing selected, the game selects the first.
+    local forced = {}
     if requires_cards then
+      local any_selected = #G.hand.highlighted > 0
       for i, hand_card in ipairs(G.hand.cards) do
-        if hand_card.ability.forced_selection then
+        if hand_card.ability.forced_selection and (hand_card.highlighted or not (any_selected or forced[1])) then
+          forced[#forced + 1] = hand_card
           if not given[i - 1] then
             send_response({
               message = "Card " .. (i - 1) .. " is always selected and must be among the cards",
@@ -121,7 +124,6 @@ return {
             })
             return
           end
-          break
         end
       end
     end
@@ -201,11 +203,14 @@ return {
     end
 
     -- Step 7: Game-Level Validation (e.g. try to use Familiar Spectral when G.hand is not available)
-    -- A refused request leaves no card selected
+    -- A refused request leaves only Cerulean Bell's cards selected
     local function deselect()
       if requires_cards then
         for i = #G.hand.highlighted, 1, -1 do
           G.hand:remove_from_highlighted(G.hand.highlighted[i], true)
+        end
+        for _, hand_card in ipairs(forced) do
+          G.hand:add_to_highlighted(hand_card, true)
         end
       end
     end

@@ -1138,6 +1138,12 @@ fn a_pack_without_a_hand_can_be_skipped() {
         );
         env.write_action_mask(&mut mask);
         assert_eq!(mask.contains(&1), !lost);
+        if lost {
+            let mut fresh = SingleEnv::new(0, 1, spec(legality, false), false);
+            let held = fresh.snapshot_json();
+            assert!(fresh.restore(&env.snapshot_json(), None, false).is_err());
+            assert_eq!(fresh.snapshot_json(), held);
+        }
         let skips = legality != Legality::Vanilla;
         assert_eq!(mask[ACT_SKIP_PACK] != 0, skips);
         if skips {

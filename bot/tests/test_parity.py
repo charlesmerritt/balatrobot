@@ -5,7 +5,9 @@ import random
 
 import pytest
 from balatro_rl.engines import (
+    DEATH_UNDER_BELL,
     FIXED_HERE,
+    KNOWN_DIFFERENCES,
     Jackdaw,
     Lockstep,
     Session,
@@ -17,10 +19,11 @@ from balatro_rl.parity.coverage import probe
 from balatro_rl.templates import Deck, Stake
 from helpers import Faulty, some_seeds
 from jackdaw.bridge.backend import BAD_REQUEST, RPCError, SimBackend
-from jackdaw.bridge.deviations import CATALOG
+from jackdaw.bridge.deviations import CATALOG, StepContext
 from jackdaw.bridge.lockstep import Job
+from jackdaw.bridge.viewdiff import FieldDiff
 from jackdaw.core import Game, Legality
-from jackdaw.engine.actions import BuyAndUse
+from jackdaw.engine.actions import BuyAndUse, SkipPack
 
 SEEDS = ["7K2M9QAB", "ZWCPL4NX", "AAAA1111", "Q8Q8Q8Q8"]
 
@@ -352,18 +355,20 @@ def test_a_pack_whose_hand_is_gone_can_be_skipped():
     game = jackdaw.game
     assert game
     snapshot = game.to_dict()
-    hand = snapshot["areas"]["hand"]
-    assert hand and snapshot["pack"]["kind"] == "Arcana"
-    snapshot["areas"]["deck"] += hand
-    snapshot["areas"]["hand"] = []
-    game.replace_state(snapshot)
-    session = Session.from_game(game._g)
-    assert session.check("pack", json.dumps({"skip": True}))[0]
-    ok, view = session.call("pack", json.dumps({"skip": True}))
-    assert ok and json.loads(view)["state"] == "SHOP"
-    left = Game(session.game()).to_dict()
-    assert left["pack"] is None
-    assert left["areas"]["deck"] == snapshot["areas"]["deck"]
+    areas = snapshot["areas"]
+    assert areas["hand"] and snapshot["pack"]["kind"] == "Arcana"
+    for deck in ([*areas["deck"], *areas["hand"]], []):
+        areas["deck"], areas["hand"] = deck, []
+        game.replace_state(snapshot)
+        assert legal_actions(game).count(SkipPack()) == 1
+        session = Session.from_game(game._g)
+        assert session.check("pack", json.dumps({"skip": True}))[0]
+        ok, view = session.call("pack", json.dumps({"skip": True}))
+        assert ok and json.loads(view)["state"] == "SHOP"
+        left = Game(session.game()).to_dict()
+        assert left["pack"] is None
+        assert left["areas"]["deck"] == deck
+        assert left["game"]["hand_size"] == snapshot["game"]["hand_size"]
 
 
 def test_a_consumable_that_costs_too_much_is_a_bad_request():
@@ -388,15 +393,68 @@ def test_cerulean_bell_s_card_must_be_among_those_given():
     game = jackdaw.game
     assert game
     snapshot = game.to_dict()
-    # as after Cryptid: the copy is marked too, and the game selects only the first
+    snapshot["game"]["consumable_slots"] = 3
+    snapshot["areas"]["hand"][3]["ability"]["forced_selection"] = True
+    game.replace_state(snapshot)
+    marked = Session.from_game(game._g)
+    for method, params in cases._add("c_cryptid"):
+        assert marked.call(method, json.dumps(params))[0]
     for i in (3, 5):
         snapshot["areas"]["hand"][i]["ability"]["forced_selection"] = True
     game.replace_state(snapshot)
+
+    def refused(session: Session, cards: list[int]) -> list[bool]:
+        asked = [json.dumps({"consumable": i, "cards": cards}) for i in (0, 1)]
+        return [not session.check("use", a)[0] for a in asked]
+
+    # Cryptid's copies carry the mark and are not selected
+    assert marked.call("use", json.dumps({"consumable": 2, "cards": [3]}))[0]
+    run = Game(marked.game()).to_dict()
+    held = [bool(c["ability"]["forced_selection"]) for c in run["areas"]["hand"]]
+    assert sum(held) == 3
+    chosen, copy = held.index(True), len(held) - 1 - held[::-1].index(True)
+    assert refused(marked, [chosen]) == [False, False]
+    assert refused(marked, [copy]) == [True, True]
+    # Death's copy is selected like the card itself: Strength takes two cards, Aura one
+    both = Session.from_game(game._g)
+    for cards in ([2], [3], [5]):
+        assert refused(both, cards) == [True, True]
+    assert refused(both, [3, 5]) == [True, False]
+
+
+def test_death_s_copy_of_cerulean_bell_s_card_is_a_known_difference():
+    jackdaw = Jackdaw()
+    jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": "TEST123"})
+    jackdaw.handle("select", {})
+    for method, params in cases._add("c_death", "c_hermit"):
+        jackdaw.handle(method, params)
+    game = jackdaw.game
+    assert game
+    snapshot = game.to_dict()
+    snapshot["areas"]["hand"][5]["ability"]["forced_selection"] = True
+    game.replace_state(snapshot)
     session = Session.from_game(game._g)
-    for consumable in (0, 1):
-        for cards, ok in (([2], False), ([5], False), ([3], True)):
-            asked = json.dumps({"consumable": consumable, "cards": cards})
-            assert session.check("use", asked)[0] is ok, (consumable, cards)
+
+    def use(**params) -> tuple[list[int], StepContext]:
+        ok, text = session.call("use", json.dumps({"consumable": 0, **params}))
+        assert ok, text
+        view = json.loads(text)
+        shown = [(c["state"] or {}).get("highlight") for c in view["hand"]["cards"]]
+        ctx = StepContext("use", params, post=Game(session.game()), post_view=view)
+        return [i for i, on in enumerate(shown) if on], ctx
+
+    path = "hand.cards[5].state.highlight"
+    both, _ = use(cards=[3, 5])
+    assert both == [3, 5]
+    one, ctx = use()
+    assert one == [3], "jackdaw shows both now: DEATH_UNDER_BELL can go"
+    assert DEATH_UNDER_BELL in KNOWN_DIFFERENCES and DEATH_UNDER_BELL.active(ctx)
+    assert DEATH_UNDER_BELL.accepts
+    for live in (True, False):
+        diff = FieldDiff(path, sim=not live, live=live)
+        assert DEATH_UNDER_BELL.accepts(diff, ctx) is live
+    ctx.post_snapshot["areas"]["hand"][5]["ability"]["forced_selection"] = None
+    assert not DEATH_UNDER_BELL.active(ctx)
 
 
 def test_an_added_request_keeps_the_session(tmp_path):
@@ -430,6 +488,7 @@ _JOKER = """
         "{" + _JOKER + '\n    ["target"] = { type = "integer" },\n  }',
         "{" + _JOKER.replace("required", '["required"]') + "\n  }",
         "{" + _JOKER + '\n    [("target")] = { type = "integer" },\n  }',
+        "{" + _JOKER.replace("required", 'description = \'"\', ["required"]') + "\n  }",
     ],
 )
 def test_a_schema_that_can_t_be_read_is_an_error(schema):

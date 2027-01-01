@@ -16,8 +16,9 @@ from typing import Any
 
 from jackdaw.bridge.lockstep import RandomPolicy
 from jackdaw.core import Game, IllegalActionError, Legality
+from jackdaw.engine.actions import SkipPack
 
-from balatro_rl.engines import legal_actions, refusal
+from balatro_rl.engines import legal_actions, refusal, skip_without_hand
 from balatro_rl.seeds import random_seed
 from balatro_rl.templates import Deck, Stake
 
@@ -112,7 +113,9 @@ def probe(
             if not legal:
                 break
             try:
-                game.step(driver.choose(game, legal, rng))
+                action = driver.choose(game, legal, rng)
+                if not (action == SkipPack() and skip_without_hand(game)):
+                    game.step(action)
             except IllegalActionError:
                 continue  # a random selection the rules refuse
         cov.antes[int(game.ante)] += 1

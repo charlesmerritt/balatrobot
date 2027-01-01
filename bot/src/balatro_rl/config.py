@@ -200,11 +200,18 @@ def build(raw: Mapping[str, Any]) -> Experiment:
             )
         start = stage.until
     exp = Experiment(**scalars, **specs, evaluation=evaluation, stages=tuple(stages))
+    return _learnable(exp)
+
+
+def _learnable(exp: Experiment) -> Experiment:
+    """Refuses rewards in which a critic, with its 32-bit numbers, can't tell a win from a loss."""
     lo, hi = exp.value_range()
-    if any(hi - lo > 1e5 * (s.reward.win - s.reward.loss) for s in stages):
-        raise ConfigError(
-            "reward: winning is worth too little beside the rest for a critic to tell it"
-        )
+    for stage in exp.stages:
+        gain = stage.reward.win - stage.reward.loss
+        if gain < 1e-3 or hi - lo > 1e5 * gain:
+            raise ConfigError(
+                "reward: winning is worth too little for a critic to tell it from losing"
+            )
     return exp
 
 
@@ -263,7 +270,7 @@ def from_plain(d: Mapping[str, Any]) -> Experiment:
             )
             for s in d["stages"]
         )
-        return Experiment(
+        exp = Experiment(
             name=d["name"],
             seed=d["seed"],
             decisions=d["decisions"],
@@ -277,3 +284,4 @@ def from_plain(d: Mapping[str, Any]) -> Experiment:
         )
     except KeyError as e:
         raise ConfigError(f"the saved experiment has no {e}") from None
+    return _learnable(exp)

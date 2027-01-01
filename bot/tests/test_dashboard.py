@@ -586,20 +586,24 @@ def test_what_a_rollback_threw_away_is_gone_from_the_page(tmp_path: Path):
     )
 
     def update(version: int, games: int) -> None:
-        log.metrics({"version": version, "decisions": games, "train_games": games})
+        calib = {"bins": [[games, 0.5, 1]], "ante": []}
+        line = {"version": version, "decisions": games, "train_games": games}
+        log.metrics({**line, "calib": calib})
 
     for version, games in ((1, 100), (2, 300), (3, 400)):
         update(version, games)
     log.evaluation([lost] * 3, version=1)
     log.evaluation([won] * 3, version=3)
-    time.sleep(0.11)  # times are to a tenth
+    time.sleep(0.002)  # times are to a thousandth
     log.event("resume", version=1, hparams={})
     snap = RunStore(tmp_path).snapshot("r")
     # before the next evaluation too
     assert snap["headline"]["versions"] == [1, 1] and snap["headline"]["wins"] == 0
-    time.sleep(0.11)
+    assert [g["won"] for g in RunStore(tmp_path).outcomes("r")] == [False] * 3
+    time.sleep(0.002)
     for version, games in ((2, 180), (3, 260)):
         update(version, games)
     snap = RunStore(tmp_path).snapshot("r")
     assert [u["train_games"] for u in snap["updates"]] == [100, 180, 260]
     assert [e["versions"] for e in snap["evals"]] == [[1, 1]]
+    assert snap["critic"]["decisions"] == 100 + 180 + 260

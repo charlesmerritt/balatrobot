@@ -401,9 +401,10 @@ endpoint = {
           local expected_hand_size = math.min(deck_size, hand_limit)
 
           -- Calculate minimum required cards based on target indices
-          -- No card is needed for a pick without targets once one was made: Immolate may have destroyed them all
-          local picked = #G.pack_cards.cards < BB_BOOSTER.size(opened)
-          local min_required = picked and 0 or 1
+          -- No card is needed for a pick without targets once the hand was dealt: Immolate, from the pack or
+          -- from the consumables, may have destroyed them all
+          local dealt = opened.bb_dealt or #G.pack_cards.cards < BB_BOOSTER.size(opened)
+          local min_required = dealt and 0 or 1
           if args.targets and #args.targets > 0 then
             for _, target_idx in ipairs(args.targets) do
               local required = target_idx + 1 -- 0-based to 1-based
