@@ -59,6 +59,8 @@ jobs:
         run: |
           uv sync --locked --group dev
           .venv/bin/ty check --project bot
+      - name: Lua, for the mod's waits
+        run: sudo apt-get update -q && sudo apt-get install -y -q liblua5.4-0
       - name: Test
         run: uv run pytest -q
       - name: Parity report

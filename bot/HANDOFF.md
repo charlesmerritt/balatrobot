@@ -103,9 +103,13 @@ Known and left, because each is rare and the fix would cost more than it gives:
     both are selected: a saved state doesn't tell. `restore(same_run=True)` takes such a state, for the game that
     jackdaw follows, in which no Cryptid is used under Cerulean Bell. jackdaw's API takes the first marked card for
     the selected one when a consumable is used, so with Cryptid's copies in front it shows another card than
-    Balatro, and Strength would change one card more.
-- A request to BalatroBot that waits for the game goes on waiting when its client disconnects, and gets no answer
-    when someone leaves for the main menu. That holds for every endpoint.
+    Balatro, Strength would change one card more, and Death with two cards given is refused as three. The policy
+    never gets there; `scripts/parity.py` can, and would report it.
+- A request to BalatroBot that waits for the game goes on waiting when its client disconnects or times out, and
+    still does in the game what it was waiting to do. Its answer is dropped: the next client doesn't get it. After
+    a timeout, read `gamestate` before the next move. A wait has no limit of its own when what it waits for never
+    comes (someone closes the pack that was just bought). When someone leaves for the main menu, every request but
+    `menu`, `start` and `load` is forgotten, without an answer.
 - `free_move` counts for the first 300 free moves of a run (`reward.free_moves_charged`), so that every return
     stays in the critics' range. Later ones cost nothing.
 - Checkpoints saved before `checkpoint.FORMAT` last changed can be neither resumed nor played.

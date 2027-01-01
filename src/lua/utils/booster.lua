@@ -93,7 +93,9 @@ end
 
 ---A clock for an event that reads it on every update, and that leaves pauses
 ---out. An event from before a pause doesn't run in it, so its next reading comes
----after the whole pause: no reading adds more than a long update does.
+---after the whole pause: no reading adds more than a long update does. So a
+---pause adds up to 0.1 s, and updates skipped behind a blocking event are
+---counted short: good enough for a limit on a wait, not for timing.
 ---@return fun(): number seconds of G.TIMERS.REAL since this call
 function M.stopwatch()
   local last, total = G.TIMERS.REAL, 0
@@ -107,7 +109,8 @@ function M.stopwatch()
 end
 
 ---A check that holds once `ready` does and the game has settled. Should it
----never settle, `ready` is enough when it has held for 10 s.
+---never settle, `ready` is enough when it has held for 10 s. There is no limit
+---on `ready` itself: like every endpoint's wait, it ends with the client's.
 ---@param ready fun(): boolean
 ---@return fun(): boolean
 function M.once_settled(ready)

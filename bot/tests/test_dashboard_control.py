@@ -277,7 +277,7 @@ def test_reasoning_rounds(runs, monkeypatch):  # noqa: F811
         return page(name)
 
     monkeypatch.setattr(adv.store, "snapshot", slow)
-    adv.run_round("child")
+    assert adv.run_round("child")["state"] == "done"
     assert adv.status("child")["games_since"] == 1
     with open(runs / "rl" / "child" / "events.jsonl", "a") as f:
         f.write(json.dumps({"ts": now + 60, "kind": "resume", "version": -1}) + "\n")

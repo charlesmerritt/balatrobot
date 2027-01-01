@@ -1262,6 +1262,8 @@ Examples: `H_A` (Ace of Hearts), `S_K` (King of Spades), `D_T` (Ten of Diamonds)
 | -32002 | `INVALID_STATE`  | Action not allowed in current game state |
 | -32003 | `NOT_ALLOWED`    | Game rules prevent this action           |
 
+A `pack` request whose pack closed before it could be handled also gets `BAD_REQUEST`. Don't send it again: it would be for the next pack.
+
 ---
 
 ## OpenRPC Specification

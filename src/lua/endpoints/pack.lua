@@ -98,7 +98,8 @@ endpoint = {
         blocking = false,
         func = function()
           local late = elapsed() >= 10
-          if SMODS.OPENED_BOOSTER ~= booster then
+          -- closing a pack leaves OPENED_BOOSTER as it was, until the next one opens
+          if SMODS.OPENED_BOOSTER ~= booster or G.STATE ~= G.STATES.SMODS_BOOSTER_OPENED then
             -- not INVALID_STATE, which clients answer by asking again: that would be for the next pack
             send_response({
               message = "The pack closed before the request was handled",
