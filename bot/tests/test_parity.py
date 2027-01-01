@@ -359,10 +359,9 @@ def test_a_pack_whose_hand_is_gone_can_be_skipped():
         game.replace_state(snapshot)
         assert legal_actions(game).count(SkipPack()) == 1
         session = Session.from_game(game._g)
-        for more in ({}, {"targets": []}):
-            asked = json.dumps({"skip": True, **more})
-            assert session.check("pack", asked)[0]
-        ok, view = session.call("pack", json.dumps({"skip": True}))
+        assert session.check("pack", json.dumps({"skip": True}))[0]
+        # an empty list says nothing
+        ok, view = session.call("pack", json.dumps({"skip": True, "targets": []}))
         assert ok and json.loads(view)["state"] == "SHOP"
         left = Game(session.game()).to_dict()
         assert left["pack"] is None

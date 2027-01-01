@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import time
 from collections import Counter
+from collections.abc import Callable
 from typing import Any, Protocol, cast
 
 from jackdaw import _core  # ty: ignore[unresolved-import]
@@ -166,6 +167,11 @@ def _held(game: Game) -> list[int]:
     return [i for i in marked if (shown[i]["state"] or {}).get("highlight")] or marked[
         :1
     ]
+
+
+def _ids(game: Game, which: Callable[[Game], list[int]]) -> set[int]:
+    hand = game.to_dict()["areas"]["hand"]
+    return {hand[i]["sort_id"] for i in which(game)}
 
 
 def _swaps(order: list[int]) -> list[Any]:
@@ -376,7 +382,7 @@ class Session:
 
     def call(self, method: str, params: str) -> tuple[bool, str]:
         run = self._inner.game() if method == "use" else None
-        held = _held(Game(run)) if run is not None else []
+        before = _ids(Game(run), _held) if run is not None else set()
         out = self._added(method, params)
         if out is None:
             ok, text = self._inner.call(method, params)
@@ -385,15 +391,17 @@ class Session:
             ok, text = self._inner.call("gamestate", "{}")
         else:
             return out
-        if ok and len(held) > 1 and self._select_again(len(held)):
+        if ok and len(before) > 1 and self._select_again(before):
             return self._inner.call("gamestate", "{}")
         return ok, text
 
-    def _select_again(self, held: int) -> bool:
+    def _select_again(self, before: set[int]) -> bool:
         """After a consumable without targets jackdaw shows one of two cards that Cerulean Bell holds
         selected, Balatro both. Replacing the state by itself selects every marked card."""
         game = Game(self._inner.game())
-        if not len(_held(game)) < len(_marked(game)) == held:
+        marked = _ids(game, _marked)
+        # a copy made by Cryptid carries the mark and isn't selected
+        if not marked <= before or marked == _ids(game, _held):
             return False
         game.replace_state(game.to_dict())
         self._inner = _core.BotSession.from_game(game._g, *self._options)

@@ -1158,12 +1158,16 @@ fn a_pack_without_a_hand_can_be_skipped() {
             assert_eq!(fresh.snapshot_json(), held);
             // with jokers to swap there is a move, whatever this environment did before
             for key in ["j_joker", "j_greedy_joker"] {
-                let op = serde_json::json!({"op": "add", "key": key, "eternal": true});
+                let op = serde_json::json!({"op": "add", "key": key});
                 env.game.apply_setup_op(&op).unwrap();
             }
+            let jokers = env.game.gs.areas.jokers_mut();
+            jokers.for_each(|c| c.set_eternal(true)); // not for sale
             fresh.free_moves_used = fresh.spec.max_free_moves;
             fresh.restore(&env.snapshot_json(), None, false).unwrap();
             assert!(fresh.has_move());
+            fresh.free_moves_used = fresh.spec.max_free_moves;
+            assert!(!fresh.has_move(), "a swap isn't the only move");
         }
         let skips = legality != Legality::Vanilla;
         assert_eq!(mask[ACT_SKIP_PACK] != 0, skips);
