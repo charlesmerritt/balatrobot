@@ -110,7 +110,7 @@ end
 
 ---A check that holds once `ready` does and the game has settled. Should it
 ---never settle, `ready` is enough when it has held for 10 s. There is no limit
----on `ready` itself: like every endpoint's wait, it ends with the client's.
+---on `ready` itself, as in every endpoint: the client's timeout is the limit.
 ---@param ready fun(): boolean
 ---@return fun(): boolean
 function M.once_settled(ready)
