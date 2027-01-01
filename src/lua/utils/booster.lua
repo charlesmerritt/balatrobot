@@ -67,7 +67,8 @@ function M.populated()
     and #G.pack_cards.cards > 0
 end
 
----Whether a tag is being applied: each holds a lock under its number.
+---Whether a tag is being applied: each holds a lock under its number, and a Boss
+---Tag's reroll one of its own.
 ---@return boolean
 function M.tag_applying()
   for key, held in pairs(G.CONTROLLER.locks) do
@@ -75,7 +76,7 @@ function M.tag_applying()
       return true
     end
   end
-  return false
+  return G.CONTROLLER.locks.boss_reroll and true or false
 end
 
 ---Whether the game has run what it began: no event is left that others wait
@@ -90,14 +91,15 @@ function M.settled()
   return not M.tag_applying()
 end
 
----A clock that stands still while the game is paused, as its events do. To be
----read on every update.
+---A clock for an event that reads it on every update, and that leaves pauses
+---out. An event from before a pause doesn't run in it, so its next reading comes
+---after the whole pause: no reading adds more than a long update does.
 ---@return fun(): number seconds of G.TIMERS.REAL since this call
 function M.stopwatch()
   local last, total = G.TIMERS.REAL, 0
   return function()
     if not G.SETTINGS.paused then
-      total = total + G.TIMERS.REAL - last
+      total = total + math.min(G.TIMERS.REAL - last, 0.1)
     end
     last = G.TIMERS.REAL
     return total

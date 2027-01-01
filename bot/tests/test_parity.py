@@ -522,7 +522,8 @@ def test_a_copy_that_cryptid_left_unselected_stays_so():
     assert len(copies) == 2 and _use(session, 0, *copies) == [3]
     for odd in (1, [0.5], ["a"], {}):
         asked = json.dumps({"consumable": 0, "cards": odd})
-        assert session.call("use", asked)[0] is False
+        ok, error = session.call("use", asked)
+        assert not ok and json.loads(error)["code"] == BAD_REQUEST
     # a copy in front of the selected card: Death still takes that one and another
     last = len(run.to_dict()["areas"]["hand"]) - 1
     order = json.dumps({"hand": [last, *range(last)]})

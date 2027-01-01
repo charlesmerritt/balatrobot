@@ -268,6 +268,17 @@ def test_reasoning_rounds(runs, monkeypatch):  # noqa: F811
     adv = Advisor(RunStore(runs), post=fake_post, autostart=False)
     adv.run_round("child")
     assert adv.status("child")["games_since"] == 0
+    # one that ends while the prompt is being written may not be in it
+    page = adv.store.snapshot
+
+    def slow(name):
+        with open(played, "a") as f:
+            f.write(json.dumps({"won": False, "version": 1, "ts": now + 55}) + "\n")
+        return page(name)
+
+    monkeypatch.setattr(adv.store, "snapshot", slow)
+    adv.run_round("child")
+    assert adv.status("child")["games_since"] == 1
     with open(runs / "rl" / "child" / "events.jsonl", "a") as f:
         f.write(json.dumps({"ts": now + 60, "kind": "resume", "version": -1}) + "\n")
     adv = Advisor(RunStore(runs), post=fake_post, autostart=False)

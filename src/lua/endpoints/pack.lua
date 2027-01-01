@@ -99,9 +99,10 @@ endpoint = {
         func = function()
           local late = elapsed() >= 10
           if SMODS.OPENED_BOOSTER ~= booster then
+            -- not INVALID_STATE, which clients answer by asking again: that would be for the next pack
             send_response({
               message = "The pack closed before the request was handled",
-              name = BB_ERROR_NAMES.INVALID_STATE,
+              name = BB_ERROR_NAMES.BAD_REQUEST,
             })
           elseif BB_BOOSTER.populated() and BB_BOOSTER.settled() or late and BB_BOOSTER.ready() then
             endpoint.execute(args, send_response, true)
