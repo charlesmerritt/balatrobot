@@ -260,6 +260,17 @@ def test_reasoning_rounds(runs, monkeypatch):  # noqa: F811
         "child"
     )  # the next round sees the previous one, so it can build on it
     assert "buy more mult" in calls[1][2]["messages"][1]["content"]
+    # going back to an older checkpoint throws games away: what is played then is new
+    now, played = time.time(), runs / "eval" / "rl_child_eval.jsonl"
+    before = [json.loads(line) for line in played.read_text().splitlines()]
+    played.write_text("".join(json.dumps({**g, "ts": now - 99}) + "\n" for g in before))
+    with open(runs / "rl" / "child" / "events.jsonl", "a") as f:
+        f.write(json.dumps({"ts": now + 1, "kind": "resume", "version": -1}) + "\n")
+    adv = Advisor(RunStore(runs), post=fake_post, autostart=False)
+    assert [adv.status("child")[k] for k in ("games_total", "games_since")] == [0, 0]
+    with open(played, "a") as f:
+        f.write(json.dumps({"won": False, "version": 1, "ts": now + 2}) + "\n")
+    assert [adv.status("child")[k] for k in ("games_total", "games_since")] == [1, 1]
 
     def failing(url, headers, body, timeout):
         raise urllib.error.HTTPError(url, 500, "boom", email.message.Message(), None)

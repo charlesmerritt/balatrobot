@@ -25,7 +25,8 @@ _NAME = re.compile(r'^  name = "(\w+)"', re.M)
 _STATES = re.compile(r"^  requires_state = (nil|\{.*?\})", re.M | re.S)
 _SCHEMA = re.compile(r"^  schema = \{(.*?)^  \},", re.M | re.S)
 _PARAM = re.compile(r"^    (\w+) = \{(.*?)^    \},", re.M | re.S)
-_FIELD = re.compile(r"^      (type|items) = \"(\w+)\"", re.M)
+_FIELD = re.compile(r"^      (type|items) = [\"'](\w+)[\"']", re.M)
+_TEXT = re.compile(r'"(?:\\.|[^"\\\n])*"' "|" r"'(?:\\.|[^'\\\n])*'")
 
 
 @dataclass(frozen=True)
@@ -49,15 +50,14 @@ def read_endpoint(lua: str) -> dict[str, Any]:
     schema = _SCHEMA.search(code)
     params = {}
     for param, body in _PARAM.findall(schema.group(1) if schema else ""):
-        said = re.sub(r'"[^"\n]*"', "", body)  # a description may speak of it
+        said = _TEXT.sub("", body)  # a description may speak of it
         required = bool(re.search(r"\brequired\s*=\s*true\b", said))
         params[param] = {**dict(_FIELD.findall(body)), "required": required}
     declared = re.search(r"\bschema\s*=\s*\{\s*(\}?)", code)
     # every parameter there is, however it is indented: what is left without the tables in it
     written, nested = schema.group(1) if schema else "", 1
     # a key can also be written ["name"], which nothing here reads
-    text = r'"(?:\\.|[^"\\\n])*"' "|" r"'(?:\\.|[^'\\\n])*'"
-    bracketed = "[" in re.sub(text, "", written)
+    bracketed = "[" in _TEXT.sub("", written)
     while nested:
         written, nested = re.subn(r"\{[^{}]*\}", "", written)
     unread = declared and not declared.group(1) and not params

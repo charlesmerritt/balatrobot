@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 import torch
 from balatro_rl import checkpoint
+from balatro_rl.config import build
 from balatro_rl.env import VecEnv
 from balatro_rl.learner import (
     Batch,
@@ -306,6 +307,17 @@ def test_a_run_can_start_from_another_s_weights(tmp_path):
     bigger = tiny(name="bigger", model={"template": "entity_small"})
     with pytest.raises(ConfigError, match="another network"):
         Trainer(bigger, tmp_path, device="cpu", init=path, echo=quiet)
+
+
+def test_a_checkpoint_whose_critics_have_another_range_is_refused(tmp_path):
+    """What their bins stand for isn't in the weights."""
+    exp, path = build({}), tmp_path / "ckpt.pt"
+    checkpoint.save(path, exp, checkpoint.new_policy(exp), 7, 1000)
+    assert checkpoint.load(path).version == 7
+    saved = torch.load(path, weights_only=True)
+    torch.save({**saved, "value_range": [-1.0, 1.0]}, path)
+    with pytest.raises(ConfigError, match="range"):
+        checkpoint.load(path)
 
 
 def test_broken_weights_never_replace_the_checkpoint(tmp_path):

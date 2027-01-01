@@ -182,6 +182,7 @@ def test_the_configs_in_the_repository_load(path):
         ({"model": {"subset_width": 0}}, "sizes"),
         ({"value": {"template": "scalar", "bins": 0}}, "bins"),
         ({"value": {"bins": 2}}, "bins"),
+        ({"value": {"sigma": 0.001}}, "sigma"),
         ({"reward": {"free_move": 3e35}}, "a million"),
         ({"reward": {"free_moves_charged": -1}}, "10,000"),
         ({"reward": {"free_moves_charged": 2**32}}, "10,000"),

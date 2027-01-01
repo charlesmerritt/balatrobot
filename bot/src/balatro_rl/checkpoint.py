@@ -13,7 +13,8 @@ from balatro_rl.model import EntityPolicy
 
 # 4: the games it was trained on, and the stage
 # 5: the critics' range goes over every stage at once, so what their bins stand for has changed
-FORMAT = 5
+# 6: free moves count in it only as far as a stage charges them; the range is saved too
+FORMAT = 6
 
 
 @dataclass
@@ -44,6 +45,7 @@ def save(
         {
             "format": FORMAT,
             "experiment": exp.to_plain(),
+            "value_range": list(exp.value_range()),
             "policy": policy.state_dict(),
             "training": training or {},
             "version": version,
@@ -63,6 +65,10 @@ def load(path: str | Path, device: torch.device | str = "cpu") -> Checkpoint:
             "trained with (for ppo1 to ppo4, see bot/docs/adr/0004)"
         )
     exp = from_plain(d["experiment"])
+    if d["value_range"] != list(exp.value_range()):
+        raise ConfigError(
+            f"{path}: this version gives the critics another range, so their estimates would be wrong"
+        )
     policy = new_policy(exp).to(device)
     policy.load_state_dict(d["policy"])
     policy.eval()

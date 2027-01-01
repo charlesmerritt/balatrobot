@@ -1090,6 +1090,19 @@ fn a_saved_state_with_several_marked_cards_is_refused() {
     }
 }
 
+#[test]
+fn a_run_that_is_over_is_no_start() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+    env.step(ACT_SELECT_BLIND);
+    while env.game.gs.phase != Phase::GameOver {
+        env.step(ACT_PLAY_START);
+    }
+    let over = env.snapshot_json();
+    let mut fresh = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+    assert!(fresh.restore(&over, None, false).is_err());
+    fresh.restore(&over, None, true).unwrap();
+}
+
 /// Immolate can take the last cards of the hand that a Spectral pack dealt. What is left in the pack may
 /// all need one. Steamodded lets the player skip it. Balatro alone doesn't, and hangs.
 #[test]
@@ -1143,6 +1156,14 @@ fn a_pack_without_a_hand_can_be_skipped() {
             let held = fresh.snapshot_json();
             assert!(fresh.restore(&env.snapshot_json(), None, false).is_err());
             assert_eq!(fresh.snapshot_json(), held);
+            // with jokers to swap there is a move, whatever this environment did before
+            for key in ["j_joker", "j_greedy_joker"] {
+                let op = serde_json::json!({"op": "add", "key": key, "eternal": true});
+                env.game.apply_setup_op(&op).unwrap();
+            }
+            fresh.free_moves_used = fresh.spec.max_free_moves;
+            fresh.restore(&env.snapshot_json(), None, false).unwrap();
+            assert!(fresh.has_move());
         }
         let skips = legality != Legality::Vanilla;
         assert_eq!(mask[ACT_SKIP_PACK] != 0, skips);

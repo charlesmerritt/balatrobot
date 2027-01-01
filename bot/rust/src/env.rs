@@ -342,13 +342,15 @@ impl SingleEnv {
                 c.juice = before.card(c.sort_id).is_some_and(|b| b.juice);
             });
         }
-        let before = std::mem::replace(&mut self.game, game);
-        let pending = self.pending.take();
-        if !same_run && self.stuck() {
-            (self.game, self.pending) = (before, pending);
-            return Err("no move is left in this state".into());
+        if !same_run {
+            let mut fresh = Self::new(0, 0, self.spec.clone(), false);
+            fresh.game = Game::from_snapshot(&val).map_err(|e| format!("invalid snapshot: {e}"))?;
+            fresh.begin_episode();
+            if !fresh.has_move() {
+                return Err("no move is left in this state".into());
+            }
         }
-        self.pending = pending;
+        self.game = game;
         if let Some(seed) = resample {
             self.resample_hidden(seed);
         }

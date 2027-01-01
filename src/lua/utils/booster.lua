@@ -31,7 +31,7 @@ function M.draws_hand(booster)
 end
 
 ---Whether the hand a booster deals is in place. A deck smaller than the hand
----size deals every card it has.
+---size deals every card it has, which can be none.
 ---@return boolean
 function M.hand_dealt()
   if not (G.hand and not G.hand.REMOVED and G.hand.cards and G.hand.T and G.hand.T.x) then
@@ -40,8 +40,11 @@ function M.hand_dealt()
   local n = #G.hand.cards
   local limit = G.hand.config and G.hand.config.card_limit or 8
   local deck_left = G.deck and G.deck.cards and #G.deck.cards or 0
-  if not (n == limit or (n > 0 and deck_left == 0)) then
+  if n < limit and deck_left > 0 then
     return false
+  end
+  if n == 0 then
+    return true
   end
   local first = G.hand.cards[1]
   return first ~= nil and first.T ~= nil and first.T.x ~= nil

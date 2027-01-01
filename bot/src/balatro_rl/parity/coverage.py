@@ -15,10 +15,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from jackdaw.bridge.lockstep import RandomPolicy
-from jackdaw.core import Game, IllegalActionError, Legality
+from jackdaw.core import Game, IllegalActionError
 from jackdaw.engine.actions import SkipPack
 
-from balatro_rl.engines import legal_actions, refusal, skip_without_hand
+from balatro_rl.engines import legal_actions, possible_actions, skip_without_hand
 from balatro_rl.seeds import random_seed
 from balatro_rl.templates import Deck, Stake
 
@@ -74,9 +74,7 @@ def _kind(action: Any) -> str:
 def missing(game: Game) -> dict[Gap, dict[str, Any]]:
     """The moves the game allows here that the API can't make, with an example of each kind."""
     out: dict[Gap, dict[str, Any]] = {}
-    known = set(game.legal_actions(Legality.BALATROBOT))
-    for action in game.legal_actions(Legality.VANILLA):
-        why = None if action in known else refusal(game, action)
+    for action, why in possible_actions(game):
         if why is None:
             continue
         # one reason, whatever the card or number in it

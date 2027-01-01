@@ -208,7 +208,7 @@ def _learnable(exp: Experiment) -> Experiment:
     lo, hi = exp.value_range()
     for stage in exp.stages:
         gain = stage.reward.win - stage.reward.loss
-        if gain < 1e-3 or hi - lo > 1e5 * gain:
+        if gain < 1e-3 - 1e-9 or hi - lo > 1e5 * gain:
             raise ConfigError(
                 "reward: winning is worth too little for a critic to tell it from losing"
             )

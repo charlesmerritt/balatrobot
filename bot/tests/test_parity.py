@@ -5,9 +5,7 @@ import random
 
 import pytest
 from balatro_rl.engines import (
-    DEATH_UNDER_BELL,
     FIXED_HERE,
-    KNOWN_DIFFERENCES,
     Jackdaw,
     Lockstep,
     Session,
@@ -19,11 +17,10 @@ from balatro_rl.parity.coverage import probe
 from balatro_rl.templates import Deck, Stake
 from helpers import Faulty, some_seeds
 from jackdaw.bridge.backend import BAD_REQUEST, RPCError, SimBackend
-from jackdaw.bridge.deviations import CATALOG, StepContext
+from jackdaw.bridge.deviations import CATALOG
 from jackdaw.bridge.lockstep import Job
-from jackdaw.bridge.viewdiff import FieldDiff
 from jackdaw.core import Game, Legality
-from jackdaw.engine.actions import BuyAndUse, SkipPack
+from jackdaw.engine.actions import BuyAndUse, SkipPack, UseConsumable
 
 SEEDS = ["7K2M9QAB", "ZWCPL4NX", "AAAA1111", "Q8Q8Q8Q8"]
 
@@ -362,7 +359,9 @@ def test_a_pack_whose_hand_is_gone_can_be_skipped():
         game.replace_state(snapshot)
         assert legal_actions(game).count(SkipPack()) == 1
         session = Session.from_game(game._g)
-        assert session.check("pack", json.dumps({"skip": True}))[0]
+        for more in ({}, {"targets": []}):
+            asked = json.dumps({"skip": True, **more})
+            assert session.check("pack", asked)[0]
         ok, view = session.call("pack", json.dumps({"skip": True}))
         assert ok and json.loads(view)["state"] == "SHOP"
         left = Game(session.game()).to_dict()
@@ -422,39 +421,45 @@ def test_cerulean_bell_s_card_must_be_among_those_given():
     assert refused(both, [3, 5]) == [True, False]
 
 
-def test_death_s_copy_of_cerulean_bell_s_card_is_a_known_difference():
+def test_death_s_copy_of_cerulean_bell_s_card_stays_selected():
     jackdaw = Jackdaw()
     jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": "TEST123"})
     jackdaw.handle("select", {})
-    for method, params in cases._add("c_death", "c_hermit"):
+    for method, params in cases._add("c_death", "c_devil"):
         jackdaw.handle(method, params)
     game = jackdaw.game
     assert game
     snapshot = game.to_dict()
+    snapshot["game"]["consumable_slots"] = 3
     snapshot["areas"]["hand"][5]["ability"]["forced_selection"] = True
     game.replace_state(snapshot)
     session = Session.from_game(game._g)
+    for method, params in cases._add("c_hermit"):
+        assert session.call(method, json.dumps(params))[0]
 
-    def use(**params) -> tuple[list[int], StepContext]:
-        ok, text = session.call("use", json.dumps({"consumable": 0, **params}))
+    def use(at: int = 0, **params) -> list[int]:
+        ok, text = session.call("use", json.dumps({"consumable": at, **params}))
         assert ok, text
-        view = json.loads(text)
-        shown = [(c["state"] or {}).get("highlight") for c in view["hand"]["cards"]]
-        ctx = StepContext("use", params, post=Game(session.game()), post_view=view)
-        return [i for i, on in enumerate(shown) if on], ctx
+        cards = json.loads(text)["hand"]["cards"]
+        return [i for i, c in enumerate(cards) if (c["state"] or {}).get("highlight")]
 
-    path = "hand.cards[5].state.highlight"
-    both, _ = use(cards=[3, 5])
-    assert both == [3, 5]
-    one, ctx = use()
-    assert one == [3], "jackdaw shows both now: DEATH_UNDER_BELL can go"
-    assert DEATH_UNDER_BELL in KNOWN_DIFFERENCES and DEATH_UNDER_BELL.active(ctx)
-    assert DEATH_UNDER_BELL.accepts
-    for live in (True, False):
-        diff = FieldDiff(path, sim=not live, live=live)
-        assert DEATH_UNDER_BELL.accepts(diff, ctx) is live
-    ctx.post_snapshot["areas"]["hand"][5]["ability"]["forced_selection"] = None
-    assert not DEATH_UNDER_BELL.active(ctx)
+    def devil_s_targets(at: int) -> set[tuple[int, ...]]:
+        """What the moves offered would do with The Devil, which takes one card."""
+        offered = legal_actions(Game(session.game()))
+        devil = [a for a in offered if getattr(a, "card_index", None) == at]
+        return {a.target_indices for a in devil if type(a) is UseConsumable}
+
+    assert devil_s_targets(1) == {(5,)}
+    assert use(cards=[3, 5]) == [3, 5]
+    for _ in range(2):
+        one = json.dumps({"consumable": 0, "cards": [3]})
+        assert not session.check("use", one)[0] and devil_s_targets(0) == set()
+        if (
+            len(json.loads(session.call("gamestate", "{}")[1])["consumables"]["cards"])
+            > 1
+        ):
+            # jackdaw by itself would show the first only
+            assert use(1) == [3, 5]
 
 
 def test_an_added_request_keeps_the_session(tmp_path):
@@ -497,6 +502,13 @@ def test_a_schema_that_can_t_be_read_is_an_error(schema):
         contract.read_endpoint(lua % schema)
     plain = contract.read_endpoint(lua % ("{" + _JOKER + "\n  }"))
     assert plain["params"] == {"joker": {"type": "integer", "required": False}}
+    told = _JOKER.replace(
+        "    },", "      description = '[old] required = true',\n    },"
+    )
+    assert (
+        contract.read_endpoint(lua % ("{" + told + "\n  }"))["params"]
+        == plain["params"]
+    )
 
 
 def test_what_is_fixed_here_is_no_known_difference():

@@ -383,8 +383,7 @@ endpoint = {
 
     if needs_hand then
       -- Wait for hand cards to be fully loaded and positioned
-      local selection_executed = false -- Flag to ensure we only execute once
-
+      local asked_at = G.TIMERS.REAL
       G.E_MANAGER:add_event(Event({
         trigger = "condition",
         blocking = false,
@@ -394,42 +393,25 @@ endpoint = {
             return false
           end
 
-          -- Calculate expected hand size for initial load
-          -- After cards are destroyed (mega packs), hand may have fewer cards
-          local hand_limit = G.hand.config and G.hand.config.card_limit or 8
-          local deck_size = G.deck and G.deck.config and G.deck.config.card_count or 52
-          local expected_hand_size = math.min(deck_size, hand_limit)
-
-          -- Calculate minimum required cards based on target indices
-          -- No card is needed for a pick without targets once the hand was dealt: Immolate, from the pack or
-          -- from the consumables, may have destroyed them all
-          local dealt = opened.bb_dealt or #G.pack_cards.cards < BB_BOOSTER.size(opened)
-          local min_required = dealt and 0 or 1
-          if args.targets and #args.targets > 0 then
-            for _, target_idx in ipairs(args.targets) do
-              local required = target_idx + 1 -- 0-based to 1-based
-              if required > min_required then
-                min_required = required
-              end
-            end
+          if not (G.hand and not G.hand.REMOVED and G.hand.cards and G.hand.T and G.hand.T.x) then
+            return false
           end
 
-          -- Wait for hand to be ready:
-          -- - At least expected_hand_size cards (initial load), OR
-          -- - At least min_required cards (for mega packs after cards destroyed)
-          local hand_ready = G.hand
-            and not G.hand.REMOVED
-            and G.hand.cards
-            and (#G.hand.cards >= expected_hand_size or #G.hand.cards >= min_required)
-            and G.hand.T -- Table area exists
-            and G.hand.T.x -- Positioned
+          -- Wait for the hand to be dealt. Immolate, from the pack or from the consumables, may have
+          -- destroyed some or all of its cards since: then the pick has to do with what is left. A hand
+          -- dealt and destroyed before the first request looks like one still to come, so 10 s are enough.
+          local dealt = opened.bb_dealt or #G.pack_cards.cards < BB_BOOSTER.size(opened) or BB_BOOSTER.hand_dealt()
+          local needed = 1
+          for _, target_idx in ipairs(args.targets or {}) do
+            needed = math.max(needed, target_idx + 1) -- 0-based to 1-based
+          end
+          if not dealt and #G.hand.cards < needed and G.TIMERS.REAL - asked_at < 10 then
+            return false
+          end
 
-          -- Also check that cards are actually positioned in the hand
-          local first = hand_ready and G.hand.cards[1]
-          local cards_positioned = first and first.T and first.T.x or hand_ready and min_required == 0
-
-          -- Early return to ensure hand is ready before target index validation
-          if not hand_ready or not cards_positioned then
+          -- Cards are positioned a moment after they are dealt
+          local first = G.hand.cards[1]
+          if first and not (first.T and first.T.x) then
             return false
           end
 
@@ -442,29 +424,12 @@ endpoint = {
                   message = "Target card index out of range. Index: " .. target_idx .. ", Hand size: " .. #G.hand.cards,
                   name = BB_ERROR_NAMES.BAD_REQUEST,
                 })
-                return
+                return true
               end
             end
           end
 
-          -- Validate that all target card indices exist in hand
-          local all_targets_exist = true
-          if args.targets and #args.targets > 0 then
-            for _, target_idx in ipairs(args.targets) do
-              local hand_pos = target_idx + 1 -- Convert 0-based to 1-based
-              if not G.hand.cards[hand_pos] then
-                all_targets_exist = false
-                break
-              end
-            end
-          end
-
-          if all_targets_exist and not selection_executed then
-            selection_executed = true -- Mark as executed to prevent re-running
-            return select_card()
-          end
-
-          return false
+          return select_card()
         end,
       }))
       return

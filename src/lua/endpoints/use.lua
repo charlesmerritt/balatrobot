@@ -68,6 +68,9 @@ return {
     -- Step 3: State Validation for Card-Selecting Consumables
     -- An Arcana or Spectral pack deals a hand to choose from, other packs don't
     local hand_in_pack = G.STATE == G.STATES.SMODS_BOOSTER_OPENED and G.hand and #G.hand.cards > 0
+    if hand_in_pack and SMODS.OPENED_BOOSTER then
+      SMODS.OPENED_BOOSTER.bb_dealt = true -- for `pack`, should Immolate destroy it now
+    end
     if requires_cards and G.STATE ~= G.STATES.SELECTING_HAND and not hand_in_pack then
       send_response({
         message = "Consumable '"

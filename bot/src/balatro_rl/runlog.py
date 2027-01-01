@@ -79,6 +79,13 @@ class RunLog:
         self.games = runs / "eval" / f"rl_{exp.name}_eval.jsonl"
         self.study = study
         self.started, self.born = time.time(), process_born(os.getpid())
+        self._last = 0.0
+
+    def _now(self) -> float:
+        """The time, to a thousandth and later than every one before: what comes after an event in the
+        files then also does by its time."""
+        self._last = max(round(time.time(), 3), round(self._last + 0.001, 3))
+        return self._last
 
     def create(self, exp: Experiment) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -99,20 +106,20 @@ class RunLog:
         (self.dir / "config.json").write_text(json.dumps(config, indent=1))
 
     def event(self, kind: str, **fields: Any) -> None:
-        line = {"ts": round(time.time(), 3), "kind": kind, **fields}
+        line = {"ts": self._now(), "kind": kind, **fields}
         _append(self.dir / "events.jsonl", line)
 
     def metrics(self, line: dict[str, Any]) -> None:
-        now = time.time()
+        now = self._now()
         stamp = {
-            "ts": round(now, 3),
+            "ts": now,
             "time": time.strftime("%H:%M:%S"),
             "hours": round((now - self.started) / 3600, 3),
         }
         _append(self.dir / "metrics.jsonl", {**stamp, **line})
 
     def evaluation(self, records: Sequence[GameRecord], version: int) -> dict[str, Any]:
-        now = round(time.time(), 3)
+        now = self._now()
         with open(self.games, "a") as f:
             for i, r in enumerate(records):
                 line = {**r.to_json(), "game_id": f"v{version}-{i}", "seeds": "dev"}

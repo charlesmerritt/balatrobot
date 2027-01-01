@@ -319,8 +319,9 @@ class ValueSpec:
 
     def validate(self) -> None:
         # an estimate lies between the middles of the outer bins: with few, far from the ends of the range
-        if self.bins < 16 or self.sigma <= 0:
-            raise ConfigError("value needs at least 16 bins and sigma > 0")
+        # a narrow bump is the same for every return inside a bin, and a wide one for all
+        if self.bins < 16 or not 0.25 <= self.sigma <= 8:
+            raise ConfigError("value needs at least 16 bins and a sigma from 0.25 to 8")
 
 
 class ValueTemplate(StrEnum):

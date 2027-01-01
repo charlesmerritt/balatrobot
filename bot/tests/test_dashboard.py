@@ -594,13 +594,11 @@ def test_what_a_rollback_threw_away_is_gone_from_the_page(tmp_path: Path):
         update(version, games)
     log.evaluation([lost] * 3, version=1)
     log.evaluation([won] * 3, version=3)
-    time.sleep(0.002)  # times are to a thousandth
     log.event("resume", version=1, hparams={})
     snap = RunStore(tmp_path).snapshot("r")
     # before the next evaluation too
     assert snap["headline"]["versions"] == [1, 1] and snap["headline"]["wins"] == 0
     assert [g["won"] for g in RunStore(tmp_path).outcomes("r")] == [False] * 3
-    time.sleep(0.002)
     for version, games in ((2, 180), (3, 260)):
         update(version, games)
     snap = RunStore(tmp_path).snapshot("r")

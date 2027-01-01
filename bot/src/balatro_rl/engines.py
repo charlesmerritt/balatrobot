@@ -19,7 +19,7 @@ from typing import Any, Protocol, cast
 from jackdaw import _core  # ty: ignore[unresolved-import]
 from jackdaw.bridge import live
 from jackdaw.bridge.backend import BAD_REQUEST, NOT_ALLOWED, RPCError, SimBackend
-from jackdaw.bridge.deviations import CATALOG, Deviation, Mode, StepContext
+from jackdaw.bridge.deviations import CATALOG
 from jackdaw.core import Game, IllegalActionError, Legality
 from jackdaw.engine.actions import (
     BuyAndUse,
@@ -145,13 +145,27 @@ def _check_cards(game: Game, cards: list[int] | None) -> list[int]:
     hand = game.to_dict()["areas"]["hand"]
     if min(cards) < 0 or max(cards) >= len(hand):
         raise Refused("a card index is out of range", BAD_REQUEST)
-    marked = [i for i, c in enumerate(hand) if c["ability"]["forced_selection"]]
-    shown = game.bot_view()["hand"]["cards"]
-    forced = [i for i in marked if (shown[i]["state"] or {}).get("highlight")]
-    for i in forced or marked[:1]:
+    for i in _held(game):
         if i not in cards:
             raise Refused(f"card {i} is always selected")
     return cards
+
+
+def _marked(game: Game) -> list[int]:
+    hand = game.to_dict()["areas"]["hand"]
+    return [i for i, c in enumerate(hand) if c["ability"]["forced_selection"]]
+
+
+def _held(game: Game) -> list[int]:
+    """The hand cards that Cerulean Bell keeps selected: its card, and a card that Death made a copy of it.
+    A Cryptid copy carries the mark without being selected. With none selected, the game selects the first."""
+    marked = _marked(game)
+    if not marked:
+        return []
+    shown = game.bot_view()["hand"]["cards"]
+    return [i for i in marked if (shown[i]["state"] or {}).get("highlight")] or marked[
+        :1
+    ]
 
 
 def _swaps(order: list[int]) -> list[Any]:
@@ -339,7 +353,12 @@ class Session:
                 and _reorder_consumables(game, asked["consumables"])
             ):
                 return True, _core.BotSession.from_game(game._g, *self._options)
-            if method == "pack" and asked == {"skip": True} and skip_without_hand(game):
+            if (
+                method == "pack"
+                and asked.get("skip")
+                and "card" not in asked
+                and skip_without_hand(game)
+            ):
                 return True, _core.BotSession.from_game(game._g, *self._options)
             actions = added_actions(game, method, asked)
             if actions is None:
@@ -356,14 +375,29 @@ class Session:
         return True, _core.BotSession.from_game(game._g, *self._options)
 
     def call(self, method: str, params: str) -> tuple[bool, str]:
+        run = self._inner.game() if method == "use" else None
+        held = _held(Game(run)) if run is not None else []
         out = self._added(method, params)
         if out is None:
-            return self._inner.call(method, params)
-        ok, result = out
-        if not ok:
-            return False, result
-        self._inner = result
-        return self._inner.call("gamestate", "{}")
+            ok, text = self._inner.call(method, params)
+        elif out[0]:
+            self._inner = out[1]
+            ok, text = self._inner.call("gamestate", "{}")
+        else:
+            return out
+        if ok and len(held) > 1 and self._select_again(len(held)):
+            return self._inner.call("gamestate", "{}")
+        return ok, text
+
+    def _select_again(self, held: int) -> bool:
+        """After a consumable without targets jackdaw shows one of two cards that Cerulean Bell holds
+        selected, Balatro both. Replacing the state by itself selects every marked card."""
+        game = Game(self._inner.game())
+        if not len(_held(game)) < len(_marked(game)) == held:
+            return False
+        game.replace_state(game.to_dict())
+        self._inner = _core.BotSession.from_game(game._g, *self._options)
+        return True
 
     def check(self, method: str, params: str) -> tuple[bool, str]:
         out = self._added(method, params)
@@ -429,14 +463,27 @@ def refusal(game: Game, action: Any) -> str | None:
     return None if ok else json.loads(text)["message"]
 
 
+def possible_actions(game: Game) -> list[tuple[Any, str | None]]:
+    """The moves the game allows here, each with why the API can't make it, or None."""
+    known = set(game.legal_actions(Legality.BALATROBOT))
+    held = None
+    out = []
+    for a in game.legal_actions(Legality.VANILLA):
+        trusted = a in known
+        if isinstance(a, UseConsumable) and a.target_indices:
+            held = _held(game) if held is None else held
+            if not set(held) <= set(a.target_indices):
+                # jackdaw's example leaves out a card that can't be deselected
+                a, trusted = UseConsumable(a.card_index, tuple(held)), False
+                if refusal(game, a) is not None:
+                    continue
+        out.append((a, None if trusted else refusal(game, a)))
+    return out
+
+
 def legal_actions(game: Game) -> list[Any]:
     """The moves the API can make here."""
-    known = set(game.legal_actions(Legality.BALATROBOT))
-    out = [
-        a
-        for a in game.legal_actions(Legality.VANILLA)
-        if a in known or refusal(game, a) is None
-    ]
+    out = [a for a, why in possible_actions(game) if why is None]
     if game.phase.name == "PACK_OPENING" and SkipPack() not in out:
         out += [SkipPack()] if _without_hand(game.to_dict()) else []
     return out
@@ -445,28 +492,7 @@ def legal_actions(game: Game) -> list[Any]:
 # Differences in jackdaw's catalogue that this repository's mod no longer has: `skip` waits for a tag's
 # pack, and `play` for the round's total. One that comes back is a new difference.
 FIXED_HERE = frozenset({"BB-SKIP-PACK", "BB-CASHOUT-RACE"})
-
-
-def _several_marked(ctx: StepContext) -> bool:
-    hand = ctx.post_snapshot["areas"]["hand"]
-    return sum(bool(c["ability"]["forced_selection"]) for c in hand) > 1
-
-
-# Death can turn a selected card into a copy of Cerulean Bell's. Balatro keeps both selected. After a
-# consumable without targets jackdaw shows the first only. Which cards must be played goes by the marks.
-DEATH_UNDER_BELL = Deviation(
-    "DEATH-UNDER-BELL",
-    "Cerulean Bell's card and Death's copy of it: both stay selected, jackdaw shows one",
-    "bot/HANDOFF.md",
-    Mode.IGNORE,
-    paths=("hand.cards[*].state.highlight",),
-    trigger=_several_marked,
-    accepts=lambda diff, _: diff.live is True,
-)
-KNOWN_DIFFERENCES = (
-    *(d for d in CATALOG if d.id not in FIXED_HERE),
-    DEATH_UNDER_BELL,
-)
+KNOWN_DIFFERENCES = tuple(d for d in CATALOG if d.id not in FIXED_HERE)
 
 
 class Lockstep(live.LiveAdapter):

@@ -251,16 +251,21 @@ class Advisor:
     def status(self, name: str) -> dict:
         s = self.settings(name)
         rounds = self.rounds(name)
-        total = len(self.store.outcomes(name))
+        games = self.store.outcomes(name)
         last = next((r for r in reversed(rounds) if r.get("state") == "done"), None)
+        seen = 0
+        if last is not None:
+            # a run that went back to an older checkpoint has lost some of the games counted then
+            left = sum(1 for g in games if (g.get("ts") or 0) <= (last.get("ts") or 0))
+            seen = min(last.get("games_total", 0), left)
         with self.lock:
             pend = dict(self.pending[name]) if name in self.pending else None
         return {
             "configured": self.configured(),
             **s,
             "pending": pend,
-            "games_total": total,
-            "games_since": total - (last or {}).get("games_total", 0),
+            "games_total": len(games),
+            "games_since": len(games) - seen,
             "rounds": [
                 {k: v for k, v in r.items() if k != "prompt"}
                 | {"has_prompt": bool(r.get("prompt"))}
