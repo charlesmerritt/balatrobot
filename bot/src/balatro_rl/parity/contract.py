@@ -55,11 +55,12 @@ def read_endpoint(lua: str) -> dict[str, Any]:
     declared = re.search(r"\bschema\s*=\s*\{\s*(\}?)", code)
     # every parameter there is, however it is indented: what is left without the tables in it
     written, nested = schema.group(1) if schema else "", 1
+    # a key can also be written ["name"], which nothing here reads
+    bracketed = "[" in re.sub(r'"[^"\n]*"', "", written)
     while nested:
         written, nested = re.subn(r"\{[^{}]*\}", "", written)
     unread = declared and not declared.group(1) and not params
-    quoted = re.search(r"\[\s*[\"']", schema.group(1) if schema else "")
-    if unread or quoted or len(re.findall(r"\w\s*=", written)) != len(params):
+    if unread or bracketed or len(re.findall(r"\w\s*=", written)) != len(params):
         raise ValueError(f"{name.group(1)}: a schema this reader doesn't understand")
     return {
         "name": name.group(1),

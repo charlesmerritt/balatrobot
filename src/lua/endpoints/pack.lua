@@ -401,7 +401,9 @@ endpoint = {
           local expected_hand_size = math.min(deck_size, hand_limit)
 
           -- Calculate minimum required cards based on target indices
-          local min_required = 1
+          -- No card is needed for a pick without targets once one was made: Immolate may have destroyed them all
+          local picked = #G.pack_cards.cards < BB_BOOSTER.size(opened)
+          local min_required = picked and 0 or 1
           if args.targets and #args.targets > 0 then
             for _, target_idx in ipairs(args.targets) do
               local required = target_idx + 1 -- 0-based to 1-based
@@ -422,7 +424,8 @@ endpoint = {
             and G.hand.T.x -- Positioned
 
           -- Also check that cards are actually positioned in the hand
-          local cards_positioned = hand_ready and G.hand.cards[1] and G.hand.cards[1].T and G.hand.cards[1].T.x
+          local first = hand_ready and G.hand.cards[1]
+          local cards_positioned = first and first.T and first.T.x or hand_ready and min_required == 0
 
           -- Early return to ensure hand is ready before target index validation
           if not hand_ready or not cards_positioned then

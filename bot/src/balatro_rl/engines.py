@@ -27,6 +27,7 @@ from jackdaw.engine.actions import (
     PickPackCard,
     RerollBoss,
     SellCard,
+    SkipPack,
     SwapJokersRight,
     UseConsumable,
 )
@@ -274,6 +275,20 @@ def _reorder_consumables(game: Game, order: list[int]) -> bool:
     return True
 
 
+def _skip_without_hand(game: Game) -> bool:
+    """Skip a pack whose hand is gone. Steamodded lets the player, jackdaw doesn't."""
+    snapshot = game.to_dict()
+    areas, pack = snapshot["areas"], snapshot["pack"]
+    dealt = pack and pack["kind"] in ("Arcana", "Spectral")
+    if not (dealt and areas["pack_cards"] and areas["deck"]) or areas["hand"]:
+        return False
+    # held for the skip, the deck's bottom card goes back to the bottom
+    areas["hand"].append(areas["deck"].pop(0))
+    game.replace_state(snapshot)
+    game.step(SkipPack())
+    return True
+
+
 class Session:
     """jackdaw's `BotSession`, taking this repository's requests too."""
 
@@ -306,6 +321,12 @@ class Session:
                 and asked.keys() == {"consumables"}
                 and game.phase.name in ("BLIND_SELECT", "ROUND_EVAL")
                 and _reorder_consumables(game, asked["consumables"])
+            ):
+                return True, _core.BotSession.from_game(game._g, *self._options)
+            if (
+                method == "pack"
+                and asked == {"skip": True}
+                and _skip_without_hand(game)
             ):
                 return True, _core.BotSession.from_game(game._g, *self._options)
             actions = added_actions(game, method, asked)

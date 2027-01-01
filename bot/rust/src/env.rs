@@ -8,7 +8,7 @@
 use jackdaw_core::action::Action;
 use jackdaw_core::area::AreaId;
 use jackdaw_core::card::{Card, EditionKind, Facing, set_base};
-use jackdaw_core::game::Game;
+use jackdaw_core::game::{Game, LuaState};
 use jackdaw_core::rng::Rng;
 use jackdaw_core::run::RunSpec;
 use jackdaw_core::state::{BlindSlot, GameState, HandSort, Phase};
@@ -24,8 +24,8 @@ use crate::reward::{Outcome, Reward, RewardSpec, StepEvents, reward};
 /// Vanilla's seed alphabet: digits 1-9 and A-Z without O.
 const SEED_ALPHABET: &[u8] = b"123456789ABCDEFGHIJKLMNPQRSTUVWXYZ";
 
-/// Forced steps taken in a row at most. Each one changes the phase or brings Cerulean Bell's card one
-/// place nearer, so this is never reached.
+/// Forced steps taken in a row at most. Each one changes the phase, uses a card up or brings Cerulean
+/// Bell's card one place nearer, so no run gets near this.
 const MAX_FORCED_STEPS: usize = 1000;
 
 /// Which moves count as legal.
@@ -329,6 +329,12 @@ impl SingleEnv {
         let val: serde_json::Value =
             serde_json::from_str(json).map_err(|e| format!("invalid snapshot: {e}"))?;
         let mut game = Game::from_snapshot(&val).map_err(|e| format!("invalid snapshot: {e}"))?;
+        let hand = game.gs.areas.hand();
+        if !same_run && hand.iter().filter(|c| c.ability.forced_selection).count() > 1 {
+            return Err(
+                "several cards marked by Cerulean Bell: which are selected isn't saved".into(),
+            );
+        }
         if same_run {
             // Snapshots leave out that a joker shakes because it is ready, which the player sees.
             let before = &self.game.gs.areas;
@@ -719,6 +725,9 @@ impl SingleEnv {
                         mask[id] = 1;
                     }
                 }
+                if self.skips_without_hand() {
+                    mask[ACT_SKIP_PACK] = 1;
+                }
                 if free && gs.phase == Phase::PackOpening {
                     self.mark_hand_swaps(mask);
                 }
@@ -773,20 +782,12 @@ impl SingleEnv {
         let window = n_hand.min(HAND_WINDOW);
         let forced = self.forced_cards();
         let can_play = u8::from(gs.current_round.hands_left > 0.0);
-        // DNA copies a first card played alone: Cerulean Bell's isn't to be copied (see `can_aim`)
-        let first = gs.current_round.hands_played == 0.0;
-        let copied = first && window > 1 && self.game.has_joker_center(centers::J_DNA);
-        let alone = if copied && !forced.is_empty() {
-            0
-        } else {
-            can_play
-        };
         let can_discard = u8::from(gs.current_round.discards_left > 0.0);
         if forced.iter().all(|&f| f < HAND_WINDOW) {
             let forced = forced.iter().fold(0u16, |bits, f| bits | 1 << f);
             for (s, e) in SUBSETS.iter().enumerate() {
                 if usize::from(e.max_idx) < window && e.bitmask & forced == forced {
-                    mask[ACT_PLAY_START + s] = if e.len == 1 { alone } else { can_play };
+                    mask[ACT_PLAY_START + s] = can_play;
                     mask[ACT_DISCARD_START + s] = can_discard;
                 }
             }
@@ -1019,6 +1020,9 @@ impl SingleEnv {
                 self.pending = None;
                 free_move = free;
                 let hand_sort = self.game.gs.hand_sort;
+                if action == Action::SkipPack && self.skips_without_hand() {
+                    self.game.rt.state = LuaState::BuffoonPack; // one that deals no hand
+                }
                 if let Err(e) = self.game.step(&action) {
                     // A legal move the engine then refuses is a bug here or in the engine: fail
                     // loudly instead of training on it.
@@ -1058,8 +1062,8 @@ impl SingleEnv {
 
         let gs = &self.game.gs;
         let won = is_run_won(gs);
-        // A Spectral pack can't be skipped with no card in hand, and one destroyed by Immolate may leave
-        // only cards that need some: Balatro hangs there too. The run is lost.
+        // Immolate can destroy the hand of a Spectral pack and leave only cards that need one. Without
+        // Steamodded, Balatro hangs there: the run is lost.
         let stuck = gs.phase == Phase::PackOpening
             && gs.areas.hand().is_empty()
             && self.pending.is_none()
@@ -1099,6 +1103,19 @@ impl SingleEnv {
             ep_passed: self.blinds_passed as f32,
             ep_steps: self.step_count,
         }
+    }
+
+    /// Whether an open pack can be skipped though the hand it dealt is gone: Steamodded lets the player,
+    /// Balatro alone and jackdaw don't.
+    fn skips_without_hand(&self) -> bool {
+        let areas = &self.game.gs.areas;
+        self.spec.legality != Legality::Vanilla
+            && matches!(
+                self.game.rt.state,
+                LuaState::TarotPack | LuaState::SpectralPack
+            )
+            && areas.hand().is_empty()
+            && !areas.pack_cards().is_empty()
     }
 
     fn has_move(&self) -> bool {

@@ -1048,12 +1048,12 @@ fn a_sort_takes_no_swap_away() {
     assert!(!env.step(ACT_SWAP_HAND_RIGHT_START).refused);
 }
 
-/// Cryptid and DNA would copy the mark of Cerulean Bell's card onto a card that isn't selected.
+/// Cryptid would copy the mark of Cerulean Bell's card onto a card that isn't selected.
 #[test]
 fn a_forced_card_is_not_to_be_copied() {
     let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
     env.step(ACT_SELECT_BLIND);
-    for key in ["c_cryptid", "j_dna"] {
+    for key in ["j_dna", "c_cryptid"] {
         let op = serde_json::json!({"op": "add", "key": key});
         env.game.apply_setup_op(&op).unwrap();
     }
@@ -1068,22 +1068,40 @@ fn a_forced_card_is_not_to_be_copied() {
     force(&mut env, 0);
     env.clear_free_moves();
     env.write_action_mask(&mut mask);
-    assert_eq!([cryptid, play(1), play(3)].map(|a| mask[a]), [0, 0, 1]);
-    // DNA copies only from the first hand of a round
-    env.game.gs.current_round.hands_played = 1.0;
-    env.write_action_mask(&mut mask);
     assert_eq!([cryptid, play(1), play(3)].map(|a| mask[a]), [0, 1, 1]);
+    // DNA copies the card once its mark is gone
+    let held = env.game.gs.areas.deck().len() + env.game.gs.areas.hand().len();
+    assert!(!env.step(play(1)).refused);
+    let gs = &env.game.gs;
+    assert_eq!(gs.areas.deck().len() + gs.areas.hand().len(), held);
+    assert!(env.forced_cards().is_empty());
+}
+
+/// A saved state marks Cerulean Bell's card and its copies alike.
+#[test]
+fn a_saved_state_with_several_marked_cards_is_refused() {
+    let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+    env.step(ACT_SELECT_BLIND);
+    for (i, taken) in [(1, true), (4, false)] {
+        force(&mut env, i);
+        let json = env.game.snapshot().to_string();
+        assert_eq!(env.restore(&json, None, false).is_ok(), taken);
+        assert!(env.restore(&json, None, true).is_ok());
+    }
 }
 
 /// Immolate can take the last cards of the hand that a Spectral pack dealt. What is left in the pack may
-/// all need one, and without a hand the pack can't be skipped.
+/// all need one. Steamodded lets the player skip it. Balatro alone doesn't, and hangs.
 #[test]
-fn a_pack_that_leaves_no_move_loses_the_run() {
-    for (left, lost) in [
-        (["c_aura", "c_cryptid"], true),
-        (["c_aura", "c_black_hole"], false),
+fn a_pack_without_a_hand_can_be_skipped() {
+    let (none, hole) = (["c_aura", "c_cryptid"], ["c_aura", "c_black_hole"]);
+    for (legality, left, lost) in [
+        (Legality::Balatrobot, none, false),
+        (Legality::Balatrobot152, none, false),
+        (Legality::Vanilla, none, true),
+        (Legality::Vanilla, hole, false),
     ] {
-        let mut env = SingleEnv::new(0, 1, spec(Legality::Balatrobot, false), false);
+        let mut env = SingleEnv::new(0, 1, spec(legality, false), false);
         env.step(ACT_SELECT_BLIND);
         let set = serde_json::json!({"op": "set", "chips": 1e6, "dollars": 100});
         env.game.apply_setup_op(&set).unwrap();
@@ -1120,6 +1138,16 @@ fn a_pack_that_leaves_no_move_loses_the_run() {
         );
         env.write_action_mask(&mut mask);
         assert_eq!(mask.contains(&1), !lost);
+        let skips = legality != Legality::Vanilla;
+        assert_eq!(mask[ACT_SKIP_PACK] != 0, skips);
+        if skips {
+            let size = env.game.gs.hand_size;
+            assert!(!env.step(ACT_SKIP_PACK).refused);
+            assert_eq!(
+                (env.game.gs.phase, env.game.gs.hand_size),
+                (Phase::Shop, size)
+            );
+        }
     }
 }
 

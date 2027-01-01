@@ -179,7 +179,9 @@ def test_the_configs_in_the_repository_load(path):
         ({"value": {"template": "scalar", "bins": 0}}, "bins"),
         ({"value": {"bins": 2}}, "bins"),
         ({"reward": {"free_move": 3e35}}, "a million"),
-        ({"reward": {"free_moves_charged": -1}}, "negative"),
+        ({"reward": {"free_moves_charged": -1}}, "10,000"),
+        ({"reward": {"free_moves_charged": 2**32}}, "10,000"),
+        ({"reward": {"template": "win_only", "win": 1e-9, "blind": 1.0}}, "tell"),
         ({"evaluation": {"games": 1001}}, "at most"),
         ({"credit": {"template": "two_timescale", "gamma": 0.9}}, "single_chain"),
         (

@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from balatro_rl.dashboard import RunStore, data, make_server, serve_in_thread, stats
+from balatro_rl.dashboard import RunStore, make_server, serve_in_thread, stats
 from balatro_rl.dashboard.data import JsonlTail, fill_clock_times, parent_run, wilson
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -570,12 +570,36 @@ def test_post_paths_name_every_route():
     assert set(_routes(none, none, none)) == set(POST_PATHS)
 
 
-def test_progress_after_going_back_to_an_older_checkpoint():
-    def update(version: int, games: int) -> dict:
-        return {"version": version, "train_games": games}
+def test_what_a_rollback_threw_away_is_gone_from_the_page(tmp_path: Path):
+    from balatro_rl.config import build
+    from balatro_rl.evaluate import GameRecord
+    from balatro_rl.runlog import RunLog
+    from balatro_rl.templates import Engine
 
-    tries = [update(1, 100), update(2, 300), update(3, 400), update(2, 180)]
-    kept = data._in_force([*tries, update(3, 260)], lambda u: u["version"])
-    x = RunStore._progress([{"name": "r", "updates": kept}])
-    assert [x("r", v) for v in (1, 2, 3)] == [100, 180, 260]
-    assert tries[2] not in kept
+    exp = build({"name": "r"})
+    log = RunLog(tmp_path, exp)
+    log.create(exp)
+    log.event("start", version=0, hparams={})
+    won, lost = (
+        GameRecord(f"7K2M9QA{w}", "RED", "WHITE", Engine.JACKDAW, w, 8, 24, 400)
+        for w in (True, False)
+    )
+
+    def update(version: int, games: int) -> None:
+        log.metrics({"version": version, "decisions": games, "train_games": games})
+
+    for version, games in ((1, 100), (2, 300), (3, 400)):
+        update(version, games)
+    log.evaluation([lost] * 3, version=1)
+    log.evaluation([won] * 3, version=3)
+    time.sleep(0.11)  # times are to a tenth
+    log.event("resume", version=1, hparams={})
+    snap = RunStore(tmp_path).snapshot("r")
+    # before the next evaluation too
+    assert snap["headline"]["versions"] == [1, 1] and snap["headline"]["wins"] == 0
+    time.sleep(0.11)
+    for version, games in ((2, 180), (3, 260)):
+        update(version, games)
+    snap = RunStore(tmp_path).snapshot("r")
+    assert [u["train_games"] for u in snap["updates"]] == [100, 180, 260]
+    assert [e["versions"] for e in snap["evals"]] == [[1, 1]]

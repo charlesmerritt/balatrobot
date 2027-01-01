@@ -358,15 +358,23 @@ def _tail_lines(path: Path, n: int, max_bytes: int = 64_000) -> list[str]:
     return lines[-n:]
 
 
-def _in_force(records: list[dict], version: Callable[[dict], Any]) -> list[dict]:
-    """Without the records of later versions than one that was written after them."""
-    out: list[dict] = []
-    for r in records:
-        v = version(r)
-        while isinstance(v, int) and out and (version(out[-1]) or 0) > v:
-            out.pop()
-        out.append(r)
-    return out
+def _in_force(events: list[dict]) -> Callable[[Any, Any], bool]:
+    """Whether what a run recorded for a version at a time still holds: where the run went on from an
+    older checkpoint, what had come after that one is of weights that are gone."""
+    back = [
+        (e["ts"], e["version"])
+        for e in events
+        if e.get("kind") == "resume"
+        and isinstance(e.get("ts"), (int, float))
+        and isinstance(e.get("version"), int)
+    ]
+
+    def holds(version: Any, ts: Any) -> bool:
+        if not isinstance(version, int) or not isinstance(ts, (int, float)):
+            return True
+        return not any(ts <= t and version > v for t, v in back)
+
+    return holds
 
 
 class RunStore:
@@ -509,9 +517,11 @@ class RunStore:
         )
         updates = [dict(m) for m in self._records(rd / "metrics.jsonl", _slim_metrics)]
         fill_clock_times(updates, t0)
-        # a run that went on from an older checkpoint has left what came after it
-        updates = _in_force(updates, lambda u: u.get("version"))
-        evals = _in_force(evals, lambda e: (e.get("versions") or [None])[-1])
+        holds = _in_force(events)
+        updates = [u for u in updates if holds(u.get("version"), u.get("t"))]
+        evals = [
+            e for e in evals if holds((e.get("versions") or [None])[-1], e.get("t"))
+        ]
         for u in updates:
             u["run"] = name
         if not any(
@@ -534,6 +544,7 @@ class RunStore:
             "config": cfg,
             "t0": t0,
             "evals": evals,
+            "holds": holds,
             "updates": updates,
             "events": events,
         }
@@ -723,14 +734,16 @@ class RunStore:
             me = parts[-1]
             cfg = me["config"]
             x_of = self._progress(parts)
-            games = self._records(
-                self.root / "eval" / f"rl_{name}_eval.jsonl", _slim_game
-            )
+
+            def played(part: dict) -> list[dict]:
+                path = self.root / "eval" / f"rl_{part['name']}_eval.jsonl"
+                found = self._records(path, _slim_game)
+                return [g for g in found if part["holds"](g["version"], g["ts"])]
+
+            games = played(me)
             lineage_games = []
             for part in parts:
-                for g in self._records(
-                    self.root / "eval" / f"rl_{part['name']}_eval.jsonl", _slim_game
-                ):
+                for g in played(part):
                     lineage_games.append(
                         {
                             **g,

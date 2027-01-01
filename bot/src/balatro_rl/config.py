@@ -199,7 +199,13 @@ def build(raw: Mapping[str, Any]) -> Experiment:
                 f"stage {i} is shorter than one update ({update:,} decisions)"
             )
         start = stage.until
-    return Experiment(**scalars, **specs, evaluation=evaluation, stages=tuple(stages))
+    exp = Experiment(**scalars, **specs, evaluation=evaluation, stages=tuple(stages))
+    lo, hi = exp.value_range()
+    if any(hi - lo > 1e5 * (s.reward.win - s.reward.loss) for s in stages):
+        raise ConfigError(
+            "reward: winning is worth too little beside the rest for a critic to tell it"
+        )
+    return exp
 
 
 def load(path: str | Path, overrides: list[str] | None = None) -> Experiment:

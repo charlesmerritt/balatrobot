@@ -342,6 +342,30 @@ def test_a_negative_joker_in_a_pack_brings_one_slot():
             assert ok is picked, more
 
 
+def test_a_pack_whose_hand_is_gone_can_be_skipped():
+    jackdaw = Jackdaw()
+    case = next(c for c in cases.CASES if c.name.startswith("use a Tarot card on the"))
+    jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": case.seed})
+    opened = next(i for i, (_, p) in enumerate(case.requests) if "pack" in (p or {}))
+    for method, params in case.requests[: opened + 1]:
+        jackdaw.handle(method, params)
+    game = jackdaw.game
+    assert game
+    snapshot = game.to_dict()
+    hand = snapshot["areas"]["hand"]
+    assert hand and snapshot["pack"]["kind"] == "Arcana"
+    snapshot["areas"]["deck"] += hand
+    snapshot["areas"]["hand"] = []
+    game.replace_state(snapshot)
+    session = Session.from_game(game._g)
+    assert session.check("pack", json.dumps({"skip": True}))[0]
+    ok, view = session.call("pack", json.dumps({"skip": True}))
+    assert ok and json.loads(view)["state"] == "SHOP"
+    left = Game(session.game()).to_dict()
+    assert left["pack"] is None
+    assert left["areas"]["deck"] == snapshot["areas"]["deck"]
+
+
 def test_a_consumable_that_costs_too_much_is_a_bad_request():
     jackdaw = Jackdaw()
     jackdaw.handle("start", {"deck": "RED", "stake": "WHITE", "seed": "TEST123"})
@@ -405,6 +429,7 @@ _JOKER = """
         "{" + _JOKER + '\n     target = { type = "integer" },\n  }',
         "{" + _JOKER + '\n    ["target"] = { type = "integer" },\n  }',
         "{" + _JOKER.replace("required", '["required"]') + "\n  }",
+        "{" + _JOKER + '\n    [("target")] = { type = "integer" },\n  }',
     ],
 )
 def test_a_schema_that_can_t_be_read_is_an_error(schema):

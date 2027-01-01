@@ -171,8 +171,8 @@ class RewardSpec:
         amounts = [v for v in dataclasses.asdict(self).values() if isinstance(v, float)]
         if max(map(abs, amounts)) > 1e6:
             raise ConfigError("reward: no part can be more than a million")
-        if self.free_moves_charged < 0:
-            raise ConfigError("reward.free_moves_charged can't be negative")
+        if not 0 <= self.free_moves_charged <= 10_000:
+            raise ConfigError("reward.free_moves_charged must be 0 to 10,000")
         if self.fade_end and not 0 <= self.fade_start < self.fade_end <= 1:
             raise ConfigError("reward needs 0 <= fade_start < fade_end <= 1")
         if self.fade_start and not self.fade_end:
